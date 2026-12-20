@@ -232,10 +232,29 @@ cli="$work/race"
     declare -f field image_entity verify_card
     cat <<'DRIVER'
 reads=0
+# Change only the generated input, during the real post-approval card scan.
+change_source_during_scan() {
+    if [[ ${phase:-} == verify && $1 == fingerprint && $2 == "$card/old-file.mp3" ]]; then
+        local file="$work/input/$RACE/one.mp3"
+        case "$RACE" in
+            source-replace)
+                cp "$file" "$work/input/replacement.mp3" &&
+                    mv "$work/input/replacement.mp3" "$file" || return 1 ;;
+            source-move) mv "$file" "$work/input/moved.mp3" || return 1 ;;
+            *) return 1 ;;
+        esac
+        echo "injected-$RACE" >&2
+    fi
+    "$real_io" "$@"
+}
 read_source() {
     /bin/cat "$1" >/dev/null || return 1
     reads=$((reads+1))
     (( reads == 2 )) || return 0
+    if [[ $RACE == source-* ]]; then
+        real_io=$io; io=change_source_during_scan
+        return 0
+    fi
     (
         cd "$card" && verify_card || exit 1
         case "$RACE" in
@@ -279,6 +298,18 @@ for RACE in root child replace full;do
     )
     old_intact || fail 'late validation modified the card'
 done
+for RACE in source-replace source-move; do
+    export RACE
+    mkdir "$RACE"
+    cp "$work/old.mp3" "$RACE/one.mp3"
+    run_cli "$input/$RACE" "late-$RACE" inject
+    log="$out/late-$RACE.log"
+    grep -Fq "injected-$RACE" "$log"
+    grep -Fq "$input/$RACE/one.mp3" "$log"
+    ! grep -Eq '^(START|REMOVED|COPY) ' "$log" || fail 'source changed but erasure began'
+    old_intact && [[ ! -e $card/one.mp3 ]] || fail 'late source change damaged the card'
+done
+echo 'PASS source replacement and removal during exFAT verification preserve all old contents'
 unset RACE
 cli=$real_cli
 echo 'PASS post-approval root and nested additions, same-name substitution and capacity loss'

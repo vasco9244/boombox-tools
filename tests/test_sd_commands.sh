@@ -261,3 +261,52 @@ printf old > late/album/a.mp3
     grep -q '1/2' after.log
 )
 echo 'PASS partial cleanup reports its extent and never recursively removes new files'
+
+# A change after the full input read must still stop approval. Use ordinary
+# folders, a constant medium identity, and the packaged fingerprint routine.
+for change in unchanged replace remove; do (
+    source "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd"
+    source_dir="$work/verify-$change/src"
+    destination_dir="$work/verify-$change/dst"
+    mkdir -p "$source_dir" "$destination_dir"
+    cp original.mp3.backup "$source_dir/new.mp3"
+    cp original.mp3.backup "$destination_dir/old.mp3"
+    original_device=$(/usr/bin/stat -f '%d' "$destination_dir")
+    allocation=4096 filesystem=ExFAT medium=fixture
+    resolver="$BOOMBOX_TEST_PACKAGE/libexec/boombox-config"
+    settings=$("$resolver" resolve writesd)
+    test_profile() {
+        if [[ $1 == medium ]]; then printf '%s\n' "$medium"; else "$resolver" "$@"; fi
+    }
+    profile=test_profile
+    planning=1 inspected=1
+    copy_tree "$source_dir" "$destination_dir" ascending
+    planning=0
+    card_state plan
+    [[ $plan_count == 1 && $erase_count == 1 ]]
+    real_io=$io
+    io=fingerprint_during_scan
+    fingerprint_during_scan() {
+        if [[ $1 == fingerprint && $2 == "$destination_dir/old.mp3" ]]; then
+            case "$change" in
+                replace)
+                    cp original.mp3.backup "$work/replacement" || return 1
+                    mv "$work/replacement" "$source_dir/new.mp3" || return 1 ;;
+                remove) mv "$source_dir/new.mp3" "$work/moved" || return 1 ;;
+            esac
+            : > "$work/scan-$change" || return 1
+        fi
+        "$real_io" "$@"
+    }
+    status=0
+    confirm_plan || status=$?
+    [[ -f "$work/scan-$change" ]]
+    if [[ $change == unchanged ]]; then
+        [[ $status == 0 ]]
+    else
+        [[ $status != 0 ]] || { echo "FAIL approved late source $change" >&2; exit 1; }
+    fi
+    cmp original.mp3.backup "$destination_dir/old.mp3"
+    [[ ! -e "$destination_dir/new.mp3" ]]
+); done
+echo 'PASS source replacement and removal during card scan stop approval'

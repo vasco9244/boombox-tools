@@ -33,7 +33,7 @@ source_snapshot() {
 }
 read_source() { /bin/cat "$1" >/dev/null; }
 validate_plan() {
-    local i current
+    local i current mode=${1:-full}
     for ((i=0; i<source_count; i++)); do
         [[ ! -L ${source_dirs[i]} && $(/usr/bin/stat -f '%d:%i' "${source_dirs[i]}") == "${source_ids[i]}" ]] || {
             printf 'ERROR [source.changed] コピー元のフォルダが変わりました\n' >&2; return 1
@@ -41,7 +41,9 @@ validate_plan() {
     done
     for ((i=0; i<plan_count; i++)); do
         [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { printf 'ERROR 読み取れません: %s\n' "${plan_sources[i]}" >&2; return 1; }
-        read_source "${plan_sources[i]}" || return 1
+        if [[ $mode != metadata-only ]]; then
+            read_source "${plan_sources[i]}" || return 1
+        fi
         current=$(source_snapshot "${plan_sources[i]}") || return 1
         [[ "$current" == "${plan_stats[i]}" ]] || { printf 'ERROR 確認中に元ファイルが変更されました: %s\n' "${plan_sources[i]}" >&2; return 1; }
     done
@@ -514,7 +516,10 @@ confirm_plan() {
         current=$("$profile" medium "$settings") && [[ $current == "$medium" ]] &&
         check_retained_targets "$destination_dir" "$source_dir" &&
         card_state verify && check_cleanup_capacity "$destination_dir" &&
-        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]]
+        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]] &&
+        # The card scan can take minutes. Recheck all source identities after
+        # the scan, without reading the audio payloads a third time.
+        validate_plan metadata-only
 }
 main() {
     local source_dir destination_dir order profile settings medium filesystem volume original_device allocation answer capacity i
