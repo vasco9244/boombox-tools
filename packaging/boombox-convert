@@ -7,7 +7,7 @@ usage() {
   --bitrate kbps  新規MP3のCBR（既定はVBR V0）。新規AACはAAC-LC、目標256 kbps。
   --passthrough aac,mp3  無変換を追加許可する形式（none で解除）
   --copy-only  対応4形式を無変換のみで選曲
-  --max-bitrate kbps（既存MP3・AAC） --max-sample-rate Hz --max-bit-depth bit
+  --max-bitrate kbps（既存および変換後のMP3・AAC） --max-sample-rate Hz --max-bit-depth bit
   --channels preserve|stereo|exclude   多チャンネルを維持・ステレオ化・除外
 現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）から work/ に階層を保って保存します。
 元音源と既存の出力は保持します。旧出力は後で書き込み対象になるため事前に確認してください。
@@ -48,7 +48,7 @@ check_packets() {
 
 audio_plan() {
     ffprobe -v error -protocol_whitelist file -format_whitelist mov,mp3,flac -show_streams -show_format -of json -i "$1" |
-        "$profile" decide "$settings" "${1##*.}" convert
+        "$profile" decide "$settings" "${1##*.}" "${2:-convert}"
 }
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then printf 'ERROR FFmpegが必要です。\n' >&2; exit 1; fi
 temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') || exit 1
@@ -99,6 +99,9 @@ while IFS= read -r -d '' input; do
             failed=$((failed+1)); continue
         fi
         printf 'EXCLUDE %s [%s] %s → %s\n' "$(describe "$input")" "$reason" "$kind" "$format" >&2
+        if [[ $reason == audio.bitrate ]]; then
+            printf 'INFO ビットレートが上限を超えるか取得できません。上限または出力形式を確認してください。\n' >&2
+        fi
         excluded=$((excluded + 1)); continue
     fi
     plans[count]=$plan
@@ -337,6 +340,18 @@ convert_audio() {
 pcm_hash() {
     ffmpeg -nostdin -v error -xerror -i "$1" -map 0:a:0 -c:a pcm_s32le -f hash -hash sha256 -
 }
+# Use the same receiver policy as writesd, including the measured bitrate of
+# VBR and AAC. Never publish an encode that would be excluded on the card.
+transferable() {
+    local result decision code
+    result=$(audio_plan "$ready" writesd) || return 1
+    read -r decision code _ <<< "$result"
+    if [[ $decision != copy ]]; then
+        printf 'ERROR [%s] %s 変換結果が書き込み条件外です。ビットレートの目標・上限やチャンネル設定を確認してください。\n' \
+            "$code" "$(describe "$input")" >&2
+        return 1
+    fi
+}
 converted=0 skipped=0
 for ((i=0; i<count; i++)); do
     input=${inputs[i]}
@@ -364,7 +379,7 @@ for ((i=0; i<count; i++)); do
     printf 'START %s\n' "$input" >&2
     copy="$temp_dir/source/${input##*/}"
     if token=$("$native" copy-input "$input" "$copy") && [[ -n $token ]] &&
-        convert_audio "$input" "$copy" "$token"; then
+        convert_audio "$input" "$copy" "$token" && transferable; then
         if same_parent && "$native" "$save" "$ready" "$output" "$input" "$token"
         then
             printf 'SAVED %s\n' "$output" >&2

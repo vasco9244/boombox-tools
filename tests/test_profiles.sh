@@ -114,3 +114,33 @@ ffprobe -v error -show_streams -show_format -of json video.m4a > probe.json
 reject "$resolver" decide "$("$resolver" resolve writesd --aac)" m4a writesd < probe.json
 grep -Fq audio.invalid failed
 echo 'PASS MP3 ceiling without a separate encoding target and movie rejection'
+
+# The encoder target and the ceiling on playable files are distinct.
+printf '%s\n' '{"schema_version":1,"default_profile":"","profiles":{"Bad":{"format":"mp3","bitrate":320,"max_bitrate":192}}}' >bad.json
+cp "$path" initial.json
+reject "$config" --import bad.json
+grep -Fq '[config.invalid]' failed
+reject "$config" --new Bad <<< $'mp3\n-\nn\n320\n192\n\n\n\n\n\ny'
+grep -Fq '[config.invalid]' failed
+cmp "$path" initial.json
+for tool in "$card" "$convert";do
+    reject "$tool" --mp3 --bitrate 320 --max-bitrate 192
+    grep -Fq '[config.invalid]' failed
+    reject "$tool" --aac --max-bitrate 192
+    grep -Fq '[config.invalid]' failed
+done
+mkdir vbr small-aac target
+media -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 target/noise.flac
+media -i target/noise.flac -c:a aac -b:a 256k small-aac/song.m4a
+cp target/noise.flac vbr/
+(cd target; "$convert" --bitrate 192 --max-bitrate 192
+ ffprobe -v error -show_streams -of json work/noise.mp3 | check '.streams[0].bit_rate=="192000"')
+(cd vbr; reject "$convert" --max-bitrate 32
+ grep -Fq '[audio.bitrate]' failed
+ grep -Fq 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 1件' failed
+ [[ ! -e work/noise.mp3 ]])
+(cd small-aac; reject "$convert" --aac --max-bitrate 192
+ [[ ! -e work/song.m4a ]]
+ "$convert" --aac --copy-only --max-bitrate 192 2>plan.log
+ grep -Fq '[audio.bitrate]' plan.log; [[ ! -e work/song.m4a ]])
+echo 'PASS contradictory rates, actual VBR ceiling, AAC target and copy-only'

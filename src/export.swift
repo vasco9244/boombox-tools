@@ -65,7 +65,8 @@ func trimCopy(_ track: Track, source: URL, destination: URL, log: URL,
         throw Failure(message: "再エンコードなしの切り出しに失敗しました。ログ: \(log.path)")
     }
 }
-func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil, shouldCancel: () -> Bool = { cancellation.requested }) throws -> (Int, Int, Int) {
+func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
+               artwork: ((Track, URL) -> Data?)? = nil, shouldCancel: () -> Bool = { cancellation.requested }) throws -> (Int, Int, Int) {
     // 未マウントのボリューム名のフォルダを勝手に作らない。
     try checkOutputVolume(output)
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
@@ -116,11 +117,10 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
                     reason = plan.track.trimDescription
                 } else { try fm.copyItem(at: source, to: staged) }
-                Cover.update(staged, ext:destination.pathExtension, id:plan.track.id,
-                             load:{ Cover.library(plan.track.mediaItem,id:plan.track.id) }, log:report)
-                guard lstat(staged.path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFREG, entry.st_size > 0 else {
-                    throw Failure(message: "コピーした音源が空、または通常ファイルではありません")
-                }
+                entry = try Cover.update(staged, ext:destination.pathExtension, id:plan.track.id, load:{
+                    if let artwork { return artwork(plan.track, staged) }
+                    return Cover.library(plan.track.mediaItem,id:plan.track.id)
+                }, log:report)
                 if source.pathExtension.lowercased() == "mp4" {
                     guard try readAssetProtection(staged) == .unflagged, try isSurroundALAC(staged) else {
                         throw Failure(message: "書き出したファイルを保護されていない5.1ch ALACとして確認できません")
@@ -344,14 +344,14 @@ func selfTest() throws {
         throw Failure(message: "既存項目をログとして開いてしまいました")
     }
     var polls = 0, inserted = false
-    let conflicts = try copyPlans([plans[0], plans[2], plans[4]], to: conflict) {
+    let conflicts = try copyPlans([plans[0], plans[2], plans[4]], to: conflict, shouldCancel: {
         polls += 1
         if polls == 2 {
             // Another publisher obtains this name after the copy and just before publication.
             inserted = (try? sentinel.write(to: raced, options: .withoutOverwriting)) != nil
         }
         return false
-    }
+    })
     guard inserted, conflicts == (0, 0, 3), try Data(contentsOf: raced) == sentinel,
           try Data(contentsOf: marker) == sentinel,
           try fm.destinationOfSymbolicLink(atPath: symlink.path) == absent.path,
@@ -423,6 +423,59 @@ func testTrimCopy() throws {
         report("INFO 開始・終了指定テスト: \(codec)")
         let source = root.appendingPathComponent("source-\(codec).\(ext)")
         _ = try command("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=44100:duration=3", "-c:a", codec, "-metadata", "title=テスト曲", source.path])
+        if codec == "aac" {
+            let other = root.appendingPathComponent("other.m4a")
+            _ = try command("ffmpeg", ["-v","error","-f","lavfi","-i","sine=frequency=440:duration=2","-c:a","aac",other.path])
+            let jpeg = try command("ffmpeg",["-v","error","-f","lavfi","-i","color=blue:s=80x64","-frames:v","1","-c:v","mjpeg","-f","image2pipe","-"])
+            let png = try command("ffmpeg",["-v","error","-f","lavfi","-i","color=red:s=80x64","-frames:v","1","-c:v","png","-f","image2pipe","-"])
+            func tags(_ url:URL) throws -> Data {
+                try command("ffprobe",["-v","error","-show_entries","format_tags","-of","json",url.path])
+            }
+            for trim in [false,true] {
+                let folder = root.appendingPathComponent(trim ? "range" : "whole")
+                let tracks = ["JPEG","Swap","PNG","SwapMissing"].enumerated().map { i, title in
+                    Track(title:title,id:String(i+1),protected:false,song:true,location:source,
+                          startTime:trim ? 0.537 : 0,stopTime:trim ? 1.537 : 0,totalTime:3)
+                }
+                let plans = try makePlans(tracks)
+                let list = try PlaylistOutput(id:"AB",name:"Fixture",tracks:tracks,output:folder)
+                var callbacks = 0
+                var originals = [String:Data]()
+                try withPlaylist(list) {
+                    let result = try copyPlans(plans,to:folder,playlist:list,artwork:{ track,stage in
+                        callbacks += 1
+                        if track.title.hasPrefix("Swap") {
+                            let replacement = folder.appendingPathComponent(UUID().uuidString)
+                            do { try fm.copyItem(at:other,to:replacement) } catch { return nil }
+                            guard rename(replacement.path,stage.path) == 0 else { return nil }
+                            return track.title == "Swap" ? jpeg : nil
+                        }
+                        originals[track.id] = try? Data(contentsOf:stage)
+                        return track.title == "JPEG" ? jpeg : png
+                    })
+                    guard callbacks == 4, result == (2,0,2) else { throw Failure(message:"表紙取得中の音源変更を検出できません") }
+                }
+                let names = plans.map { $0.filename }
+                let lines = try String(contentsOf:folder.appendingPathComponent("playlist-AB.m3u8"),encoding:.utf8)
+                let state = try JSONSerialization.jsonObject(with:Data(contentsOf:folder.appendingPathComponent(".playlist-AB.json"))) as? [String:Any]
+                guard lines == "#EXTM3U\n./\(names[0])\n./\(names[2])\n",
+                      let entries = state?["completed"] as? [String:Any], Set(entries.keys) == ["001","003"],
+                      !fm.fileExists(atPath:folder.appendingPathComponent(names[1]).path),
+                      !fm.fileExists(atPath:folder.appendingPathComponent(names[3]).path) else {
+                    throw Failure(message:"差し替え音源の完成記録または参照が残りました")
+                }
+                for i in [0,2] {
+                    let before = folder.appendingPathComponent("before-\(i).m4a")
+                    guard let bytes = originals[tracks[i].id] else { throw Failure(message:"表紙更新前の音源を取得できません") }
+                    try bytes.write(to:before,options:.withoutOverwriting)
+                    let after = folder.appendingPathComponent(names[i])
+                    let art = try command("ffmpeg",["-v","error","-i",after.path,"-map","0:v","-c","copy","-f","image2pipe","-"])
+                    guard try packets(before) == packets(after), try tags(before) == tags(after),
+                          try art == (i == 0 ? jpeg : Cover.jpeg(png).bytes) else { throw Failure(message:"表紙前後で音声・タグ・画像が不一致") }
+                }
+            }
+            print("PASS full and trimmed AAC, JPEG, PNG, staged replacement and M3U8")
+        }
         let out = root.appendingPathComponent(codec)
         try fm.createDirectory(at: out, withIntermediateDirectories: true)
         let track = Track(title: "Test", id: "1", protected: false, song: true, location: source,

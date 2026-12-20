@@ -73,6 +73,7 @@ planning=1
 copy_tree "$2" "$3" descending
 [[ "$plan_count" == 2 && "$plan_bytes" == 3 && "${plan_sources[0]}" == "$2/b.MP3" ]]
 validate_plan
+allocation=4096
 if check_plan_capacity 1; then exit 90; fi
 check_plan_capacity 10000000
 chmod 000 "$2/a.mp3"
@@ -129,7 +130,18 @@ echo 'PASS SD parent replacement and equal-size source changes stop copying'
 # Exercise shuffle planning/copying only in ordinary disposable folders.
 bash "$root/tests/test_shuffle_flat.sh"
 
-# Exercise only the post-confirmation erase helper, against disposable directories.
+# Give the deletion primitive a fixed inventory of synthetic paths, even
+# those rejected by normal eligibility (non-audio and link fixtures).
+fixture_inventory() {
+    local phase=plan cursor=0 other=0
+    erase_root=$1
+    erase_identity=$(stat -f '%d:%i' "$1")
+    original_device=${erase_identity%%:*}
+    probe_song() { return 0; }
+    card_entries "$1"
+    erase_count=$cursor
+}
+export -f fixture_inventory
 mkdir -p card/old/.Spotlight-V100 card/.personal outside
 system_dirs=(.Spotlight-V100 .Trashes .fseventsd .TemporaryItems .DocumentRevisions-V100)
 for name in "${system_dirs[@]}"; do
@@ -145,7 +157,7 @@ printf keep > outside/sentinel
 (
     trap 'chmod 700 card/.Spotlight-V100' EXIT
     chmod 000 card/.Spotlight-V100
-    /bin/bash -e -c 'source "$1"; clear_card_contents "$2"' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/card"
+    /bin/bash -e -c 'source "$1"; fixture_inventory "$2"; clear_card_contents "$2"' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/card"
 )
 for name in "${system_dirs[@]}"; do [[ $(cat "card/$name/sentinel") == system ]]; done
 [[ ! -e card/old && ! -e card/.personal && ! -e card/.DS_Store && ! -e card/._sidecar && ! -e card/song.mp3 ]]
@@ -154,7 +166,7 @@ mkdir card-links
 ln -s "$work/outside" card-links/.Spotlight-V100
 ln -s "$work/missing" card-links/.Trashes
 printf old > card-links/.fseventsd
-/bin/bash -e -c 'source "$1"; clear_card_contents "$2"' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/card-links"
+/bin/bash -e -c 'source "$1"; fixture_inventory "$2"; clear_card_contents "$2"' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/card-links"
 [[ ! -L card-links/.Spotlight-V100 && ! -L card-links/.Trashes && ! -e card-links/.fseventsd ]]
 [[ $(cat outside/sentinel) == keep ]]
 echo 'PASS erasure preserves only real root-level system directories and never follows links'
@@ -170,6 +182,7 @@ printf replacement > next/new.mp3
         source "$1"
         planning=1
         copy_tree "$2" "$3" ascending
+        fixture_inventory "$3"
         if clear_card_contents "$3"; then execute_plan; else exit 1; fi
     ' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/next" "$work/locked-card" 2> erase-error.log
 )
@@ -181,9 +194,12 @@ mkdir -p nearly-full/.TRASHES
 /bin/bash -e -c '
     source "$1"
     available_bytes() { echo 0; }
-    plan_count=1
+    allocation=4096 plan_count=1 plan_dir_count=1
+    plan_stats=("1:1:1:0:0")
+    fixture_inventory "$2"
     if check_cleanup_capacity "$2"; then exit 1; fi
     mv "$2/.TRASHES/retained" "$2/old.mp3"
+    fixture_inventory "$2"
     check_cleanup_capacity "$2"
 ' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/nearly-full"
 echo 'PASS capacity only counts space reclaimable from ordinary data'
@@ -211,9 +227,37 @@ ln -s "$work/symlink-out" symlink-dest/album
     planning=1
     copy_tree "$2" "$3" ascending
     [[ -L "$3/album" ]]
+    fixture_inventory "$3"
     clear_card_contents "$3"
     execute_plan
 ' test "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd" "$work/symlink-src" "$work/symlink-dest"
 [[ ! -L symlink-dest/album && $(cat symlink-out/track.mp3/sentinel) == preserve ]]
 cmp symlink-src/album/track.mp3 symlink-dest/album/track.mp3
 echo 'PASS replaced directory symlink without following it'
+
+(
+    source "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd"
+    plan_count=200 plan_dir_count=1
+    for ((i=0;i<200;i++));do plan_stats[i]="1:$i:4195328:0:0";done
+    for allocation in 65536 131072 262144;do
+        check_plan_capacity $((870*1024*1024))
+        if check_plan_capacity $((805*1024*1024));then exit 1;fi
+        if (( allocation == 65536 ));then
+            check_plan_capacity $((816*1024*1024))
+        elif check_plan_capacity $((816*1024*1024));then exit 1;fi
+    done
+    for allocation in '' 0 4097 invalid;do if check_plan_capacity 999999999;then exit 1;fi;done
+)
+echo 'PASS per-file cluster rounding, metadata, 64/128/256 KiB, unavailable cluster'
+mkdir -p late/album
+printf old > late/album/a.mp3
+(
+    source "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd"
+    fixture_inventory "$work/late"
+    # Even after the last full check, rmdir must leave unapproved children intact.
+    printf new >late/album/keep.txt
+    if clear_card_contents "$work/late" >after.log 2>&1;then exit 1;fi
+    [[ ! -e late/album/a.mp3 && $(cat late/album/keep.txt) == new ]]
+    grep -q '1/2' after.log
+)
+echo 'PASS partial cleanup reports its extent and never recursively removes new files'

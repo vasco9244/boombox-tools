@@ -68,11 +68,31 @@ enum Cover {
         return result.data
     }
 
-    static func update(_ file:URL, ext:String, id:String, load:() -> Data?, log:(String)->Void) {
+    struct Changed: LocalizedError {
+        var errorDescription: String? { "[audio.changed] 表紙処理中に作業音源が変更されたため保存を中止しました" }
+    }
+
+    // Hold the original inode across callbacks. A failed artwork lookup is
+    // recoverable only while this exact audio file is still in place.
+    @discardableResult
+    static func update(_ file:URL, ext:String, id:String, load:() -> Data?, log:(String)->Void) throws -> stat {
+        let fd = open(file.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw Changed() }
+        defer { close(fd) }
+        var expected = stat()
+        guard fstat(fd,&expected) == 0, expected.st_mode & S_IFMT == S_IFREG,
+              expected.st_nlink == 1, expected.st_size > 0 else { throw Changed() }
+        let original = try Data(contentsOf:file,options:.uncached)
+        func require(_ identity: stat, bytes: Data) throws {
+            var now = stat()
+            guard lstat(file.path,&now) == 0, now.st_mode & S_IFMT == S_IFREG, now.st_nlink == 1,
+                  now.st_dev == identity.st_dev, now.st_ino == identity.st_ino,
+                  now.st_size == identity.st_size, now.st_mtimespec.tv_sec == identity.st_mtimespec.tv_sec,
+                  now.st_mtimespec.tv_nsec == identity.st_mtimespec.tv_nsec,
+                  (try? Data(contentsOf:file, options:.mappedIfSafe)) == bytes else { throw Changed() }
+        }
+        var expectedBytes = original
         do {
-            var info = stat()
-            guard lstat(file.path,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { throw Issue.write }
-            let original = try Data(contentsOf:file,options:.mappedIfSafe)
             var state = "artwork.preserved"
             func prepare(_ existing: Data?) throws -> Picture {
                 guard let raw = existing ?? load() else { throw Issue.missing }
@@ -89,17 +109,28 @@ enum Cover {
             default: throw Issue.unsupported
             }
             if let result {
-                var now = stat()
-                guard lstat(file.path,&now) == 0, now.st_ino == info.st_ino, now.st_dev == info.st_dev,
-                      now.st_size == info.st_size, now.st_nlink == 1, now.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec,
-                      now.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec else { throw Issue.write }
-                try result.write(to:file,options:.atomic)
+                // Only a replacement we created can become the publication baseline.
+                let fresh = file.deletingLastPathComponent().appendingPathComponent(".cover-" + UUID().uuidString)
+                try result.write(to:fresh,options:.withoutOverwriting)
+                defer { _ = unlink(fresh.path) }
+                var created = stat()
+                guard lstat(fresh.path,&created) == 0, created.st_mode & S_IFMT == S_IFREG,
+                      created.st_nlink == 1, created.st_size == result.count else { throw Changed() }
+                try require(expected,bytes:original)
+                guard rename(fresh.path,file.path) == 0 else { throw Issue.write }
+                expected = created
+                expectedBytes = result
             }
+            try require(expected,bytes:expectedBytes)
             log("INFO [\(state)] \(id) 表紙を\(state == "artwork.preserved" ? "保持" : "JPEGで保存")しました")
+        } catch is Changed {
+            throw Changed()
         } catch {
+            try require(expected,bytes:original)
             let issue = error as? Issue ?? .write
             log("WARN [\(issue.rawValue)] \(id) 表紙の取得・変換または安全な格納ができないため元の音声と画像を保持します")
         }
+        return expected
     }
     typealias Prepare = (Data?) throws -> Picture
     private static func number(_ n:Int,_ count:Int = 4, sync:Bool = false) throws -> Data {

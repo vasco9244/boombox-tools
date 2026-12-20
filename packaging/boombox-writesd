@@ -31,6 +31,7 @@ source_snapshot() {
     # Whole seconds miss in-place edits made while the plan is being built.
     /usr/bin/stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$1"
 }
+read_source() { /bin/cat "$1" >/dev/null; }
 validate_plan() {
     local i current
     for ((i=0; i<source_count; i++)); do
@@ -40,17 +41,29 @@ validate_plan() {
     done
     for ((i=0; i<plan_count; i++)); do
         [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { printf 'ERROR 読み取れません: %s\n' "${plan_sources[i]}" >&2; return 1; }
-        /bin/cat "${plan_sources[i]}" >/dev/null || return 1
+        read_source "${plan_sources[i]}" || return 1
         current=$(source_snapshot "${plan_sources[i]}") || return 1
         [[ "$current" == "${plan_stats[i]}" ]] || { printf 'ERROR 確認中に元ファイルが変更されました: %s\n' "${plan_sources[i]}" >&2; return 1; }
     done
 }
 check_plan_capacity() {
-    local capacity="$1" required
+    local capacity=$1 unit=${allocation:-} required i size
     (( plan_count > 0 )) || { printf 'ERROR 対象が0件のため削除しません。\n' >&2; return 1; }
-    # ファイル末尾の割当・フォルダ領域として余裕を確保（64KiB単位＋1MiB）。
-    required=$((plan_bytes + (plan_count + plan_dir_count) * 65536 + 1048576))
-    (( required <= capacity )) || { printf 'ERROR 容量不足: 必要見積 %s bytes / 利用可能 %s bytes\n' "$required" "$capacity" >&2; return 1; }
+    [[ $unit =~ ^[1-9][0-9]{2,7}$ && $capacity =~ ^[0-9]+$ ]] &&
+        (( unit >= 512 && unit <= 33554432 && (unit & (unit-1)) == 0 )) || {
+        printf 'ERROR [media.capacity] 容量または割当単位を確認できません。\n' >&2; return 1
+    }
+    # One initial/rounding cluster per directory (incl. root), up to 1 KiB
+    # per FAT/exFAT long name and a separate reserve for filesystem metadata.
+    required=$((plan_dir_count * unit + (plan_count + plan_dir_count) * 1024 + 1048576))
+    for ((i=0; i<plan_count; i++)); do
+        size=${plan_stats[i]#*:*:}; size=${size%%:*}
+        [[ $size =~ ^[0-9]+$ ]] && (( size <= 9223372036854775807 - required - unit )) || return 1
+        required=$((required + (size + unit - 1) / unit * unit))
+    done
+    (( required <= capacity )) || {
+        printf 'ERROR [media.capacity] 容量不足: 必要見積 %s bytes / 利用可能 %s bytes / 割当単位 %s bytes\n' "$required" "$capacity" "$unit" >&2; return 1
+    }
 }
 # FAT may return any capitalization. Keep the label confirmation case-sensitive.
 is_managed_name() (
@@ -67,22 +80,9 @@ available_bytes() {
     /bin/df -Pk "$1" | /usr/bin/awk 'NR == 2 && $4 ~ /^[0-9]+$/ {printf "%.0f\n", $4 * 1024; found=1} END {exit !found}'
 }
 check_cleanup_capacity() {
-    local root="$1" available device entry reclaimable
-    available=$(available_bytes "$root") || return 1
-    # Most cards already have enough free space; never descend into a kept folder.
-    if (( plan_count > 0 )) && ! check_plan_capacity "$available" 2>/dev/null; then
-        device=$(/usr/bin/stat -f '%d' "$root") || return 1
-        reclaimable=$(
-            for entry in "$root"/*; do
-                keep_card_directory "$entry" && continue
-                [[ $(/usr/bin/stat -f '%d' "$entry") == "$device" ]] || exit 1
-                # Only count allocated blocks of regular files that have one link.
-                /usr/bin/find -x "$entry" -type f -links 1 -exec /usr/bin/stat -f '%b' {} + || exit 1
-            done | /usr/bin/awk '{blocks+=$1} END {printf "%.0f", blocks * 512}'
-        ) || { printf 'ERROR 削除で利用可能になる容量を確認できません。\n' >&2; return 1; }
-        available=$((available + reclaimable))
-    fi
-    check_plan_capacity "$available"
+    local available
+    available=$(available_bytes "$1") || { printf 'ERROR [media.capacity] 空き容量を確認できません。\n' >&2; return 1; }
+    check_plan_capacity "$((available + reclaimable))"
 }
 # The planned names must coexist after erasure. Ask the filesystem driver to
 # create names in the actual copy order, without writing even a probe to the card.
@@ -195,20 +195,40 @@ check_volume_names() (
     mkdir "$mount/planned" || return 1
     check_name_tree "$mount/planned" "$root" "$source_root"
 )
+# Only approved leaf names are unlinked. Work relative to a pinned, checked
+# parent. An added child makes rmdir fail; it never joins the erase plan.
+erase_entry() (
+    local i=$1 entry=${erase_paths[$1]} leaf token
+    leaf=./${entry##*/}
+    cd -P -- "${entry%/*}" || return 1
+    [[ "$PWD" == "${entry%/*}" && $(/usr/bin/stat -f '%d:%i' .) == "${erase_parents[i]}" ]] || return 1
+    if [[ ${erase_kinds[i]} == d ]]; then
+        [[ ! -L $leaf && -d $leaf && $(/usr/bin/stat -f '%d:%i' "$leaf") == "${erase_ids[i]}" ]] || return 1
+        /bin/rmdir "$leaf"
+    else
+        if [[ ${erase_kinds[i]} == f ]]; then
+            token=$("$io" fingerprint "$leaf") && [[ $token == "${erase_hashes[i]}" ]] || return 1
+        fi
+        [[ $(source_snapshot "$leaf") == "${erase_stats[i]}" ]] || return 1
+        /bin/unlink "$leaf"
+    fi
+)
 clear_card_contents() {
-    local root="$1" entry device
-    device=$(/usr/bin/stat -f '%d' "$root") || return 1
-    [[ -d $root && ! -L $root && $device == "${2:-$device}" ]] || { printf 'ERROR SDカードの接続状態が変わりました。\n' >&2; return 1; }
+    local root=$1 i entry
+    [[ $root == "$erase_root" && ! -L $root && $(/usr/bin/stat -f '%d:%i' "$root") == "$erase_identity" ]] || return 1
+    for ((i=0; i<erase_count; i++)); do
+        if ! erase_entry "$i"; then
+            printf 'ERROR [media.changed] 削除できません: %q（削除済み %d/%d項目、コピー未開始）\n' "${erase_paths[i]}" "$i" "$erase_count" >&2
+            return 1
+        fi
+        printf 'REMOVED %q\n' "${erase_paths[i]}"
+    done
+    [[ ! -L $root && -r $root && -x $root && $(/usr/bin/stat -f '%d:%i' "$root") == "$erase_identity" ]] || return 1
     for entry in "$root"/*; do
-        keep_card_directory "$entry" && continue
-        if [[ $(/usr/bin/stat -f '%d' "$entry") != "$device" ]]; then
-            printf 'ERROR 削除対象の媒体を確認できません: %s\n' "$entry" >&2
+        keep_card_directory "$entry" || {
+            printf 'ERROR [media.changed] 未承認の項目を保持: %q（削除済み %d項目、コピー未開始）\n' "$entry" "$erase_count" >&2
             return 1
-        fi
-        if ! /bin/rm -rfx -- "$entry"; then
-            printf 'ERROR 削除できません: %s（コピー未開始。一部の旧データは削除された可能性があります）\n' "$entry" >&2
-            return 1
-        fi
+        }
     done
 }
 shuffle_plan_to_root() {
@@ -422,43 +442,84 @@ probe_song() {
     ffprobe -v error -protocol_whitelist file -format_whitelist mov,mp3,flac -show_streams -show_format -of json -i "$1" |
         "$profile" decide "$settings" "${1##*.}" writesd
 }
-# Only files positively identified as supported audio can be erased.
-# Never descend into a protected directory or across mount points.
+# Immutable in-memory approval list, in postorder. Never parse a path from
+# display text. Fingerprint even on FAT where IDs and timestamps can repeat.
+io="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/native-io"
+erase_paths=() erase_stats=() erase_parents=() erase_kinds=() erase_ids=() erase_hashes=()
+erase_root= erase_identity= erase_count=0 reclaimable=0
 card_entries() {
-    local dir=$1 entry stamp
+    local dir=$1 entry stamp token kind parent id blocks links
     [[ -r $dir && -x $dir && ! -L $dir ]] || return 1
+    parent=$(/usr/bin/stat -f '%d:%i' "$dir") || return 1
     for entry in "$dir"/*; do
-        if [[ $dir == "$destination_dir" ]] && keep_card_directory "$entry"; then continue; fi
+        if [[ $dir == "$erase_root" ]] && keep_card_directory "$entry"; then continue; fi
         stamp=$(source_snapshot "$entry") || return 1
-        [[ ${stamp%%:*} == "$original_device" && ! -L $entry ]] || {
-            printf 'ERROR [media.changed] リンクまたは別媒体 %s\n' "$entry" >&2; return 1
-        }
-        printf '%s\0%s\0' "$entry" "$stamp"
-        if [[ -d $entry ]]; then
-            card_entries "$entry" || return 1
-        elif [[ -f $entry && ${entry##*/} == ._* && -e ${entry%/*}/${entry##*/._} ]] &&
-            [[ $(/usr/bin/od -An -tx1 -N8 "$entry" | /usr/bin/tr -d " ") == 0005160700020000 ]]; then
-            : # Verified AppleDouble metadata associated with an existing item.
-        elif [[ -f $entry ]] && probe_song "$entry" >/dev/null 2>&1; then
-            :
+        [[ ${stamp%%:*} == "$original_device" ]] || return 1
+        token=
+        if [[ -L $entry ]]; then
+            kind=l; other=$((other+1))
+        elif [[ -d $entry ]]; then
+            kind=d; card_entries "$entry" || return 1
+        elif [[ -f $entry ]]; then
+            kind=f
+            token=$("$io" fingerprint "$entry") || return 1
+            if [[ $phase == plan ]]; then
+                if [[ ${entry##*/} == ._* && -e ${entry%/*}/${entry##*/._} ]] &&
+                    [[ $(/usr/bin/od -An -tx1 -N8 "$entry" | /usr/bin/tr -d " ") == 0005160700020000 ]]; then
+                    : # AppleDouble metadata of an existing item
+                elif ! probe_song "$entry" >/dev/null 2>&1; then
+                    printf 'WARN [media.other] 音源として確認できません %q\n' "$entry" >&2
+                    other=$((other+1))
+                fi
+            fi
+            blocks=$(/usr/bin/stat -f '%l:%b' "$entry") || return 1
+            links=${blocks%%:*}; blocks=${blocks#*:}
+            if (( links == 1 )); then reclaimable=$((reclaimable + blocks * 512)); fi
         else
-            printf 'WARN [media.other] 音源として確認できません %s\n' "$entry" >&2
-            other=$((other+1))
+            return 1
         fi
+        [[ $(source_snapshot "$entry") == "$stamp" ]] || return 1
+        if [[ $phase == plan ]]; then
+            id=$(/usr/bin/stat -f '%d:%i' "$entry") || return 1
+            erase_paths[cursor]=$entry erase_stats[cursor]=$stamp erase_parents[cursor]=$parent
+            erase_ids[cursor]=$id erase_hashes[cursor]=$token erase_kinds[cursor]=$kind
+        else
+            (( cursor < erase_count )) && [[ ${erase_paths[cursor]} == "$entry" &&
+                ${erase_stats[cursor]} == "$stamp" && ${erase_parents[cursor]} == "$parent" &&
+                ${erase_kinds[cursor]} == "$kind" && ${erase_hashes[cursor]} == "$token" ]] || return 1
+        fi
+        cursor=$((cursor+1))
     done
 }
 card_state() {
-    {
-        local other=0
-        card_entries "$destination_dir" || return 1
+    local phase=$1 cursor=0 other=0 identity
+    identity=$(/usr/bin/stat -f '%d:%i' "$destination_dir") || return 1
+    [[ ${identity%%:*} == "$original_device" ]] || return 1
+    if [[ $phase == plan ]]; then
+        erase_root=$destination_dir erase_identity=$identity
+    else
+        [[ $identity == "$erase_identity" && $erase_root == "$destination_dir" ]] || return 1
+    fi
+    reclaimable=0
+    card_entries "$destination_dir" || return 1
+    if [[ $phase == plan ]]; then
         printf 'INFO 音楽以外の利用者ファイル: %d件\n' "$other" >&2
-        (( other == 0 )) || return 1
-    } | /usr/bin/shasum -a 256
+        erase_count=$cursor
+    fi
+    (( other == 0 && cursor == erase_count ))
+}
+confirm_plan() {
+    local current
+    validate_plan &&
+        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]] &&
+        check_retained_targets "$destination_dir" "$source_dir" &&
+        card_state verify && check_cleanup_capacity "$destination_dir" &&
+        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]]
 }
 main() {
-    local source_dir destination_dir order profile settings medium filesystem volume original_device old answer capacity i
+    local source_dir destination_dir order profile settings medium filesystem volume original_device allocation answer capacity i
     if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage >&3; return 0; fi
-    profile="$(dirname "$0")/boombox-config"
+    profile="${io%/*}/boombox-config"
     settings=$("$profile" resolve writesd "$@") || return $?
     printf 'INFO 設定 %s\n' "$settings"
     order=$(/usr/bin/jq -er .order <<< "$settings")
@@ -467,6 +528,7 @@ main() {
     printf 'INFO 媒体 %s\n' "$medium"
     filesystem=$(/usr/bin/jq -er .format <<< "$medium")
     original_device=$(/usr/bin/jq -er .dev <<< "$medium")
+    allocation=$(/usr/bin/jq -er .allocation <<< "$medium")
     inspected=1
     command -v ffprobe >/dev/null || return 1
     # Command substitution strips trailing newlines and could select a sibling.
@@ -500,7 +562,7 @@ main() {
     printf 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / 除外 %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
     for ((i=0;i<plan_count;i++)); do printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
     printf 'INFO 消去範囲 %s 内の直下のmacOS管理フォルダを除く全項目\n' "$destination_dir"
-    old=$(card_state) || { echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
+    card_state plan || { echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
     check_cleanup_capacity "$destination_dir"
     check_retained_targets "$destination_dir" "$source_dir"
     check_volume_names "$destination_dir" "$source_dir"
@@ -523,16 +585,12 @@ main() {
         return 0
     fi
 
-    check_cleanup_capacity "$destination_dir"
-    check_retained_targets "$destination_dir" "$source_dir"
-    local current
-    current=$(card_state) && [[ $current == "$old" ]] && validate_plan &&
-        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]] || {
+    confirm_plan || {
         printf 'ERROR [media.changed] 媒体または内容が変わったため中止します。\n' >&2
         return 1
     }
     printf 'START SDカードの利用者データを削除しています。\n'
-    clear_card_contents "$destination_dir" "$original_device" || return 1
+    clear_card_contents "$destination_dir" || return 1
     if [[ -L $destination_dir || $(/usr/bin/stat -f '%d' "$destination_dir") != "$original_device" ]]; then
         printf 'ERROR 消去後にSDカードの接続状態が変わったため、コピーを中止します。\n' >&2
         return 1

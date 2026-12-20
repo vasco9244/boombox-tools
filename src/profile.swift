@@ -57,6 +57,13 @@ func validated(_ input: Fields) throws -> Fields {
     if p["copy_only"] as? Bool == true, p["channels"] as? String == "stereo" || p["bitrate"] != nil || p["quality"] != nil {
         throw Problem("copy_only とステレオ化・新規エンコード設定は併用できません")
     }
+    if let cap = integer(p["max_bitrate"]), let target = integer(p["bitrate"]), target > cap {
+        throw Problem("新規MP3の目標 \(target) kbps が上限 \(cap) kbps を超えます。bitrate を下げるか max_bitrate を見直してください")
+    }
+    if p["format"] as? String == "aac", p["copy_only"] as? Bool != true,
+       let cap = integer(p["max_bitrate"]), cap < 256 {
+        throw Problem("新規AACの目標は256 kbpsです。max_bitrate を256以上にするか、無変換だけなら --copy-only を指定してください")
+    }
     if p["disk_uuid"] != nil && p["volume_uuid"] == nil { throw Problem("volume_uuid がありません") }
     if p["format"] as? String == "mp3", p["bitrate"] == nil, p["copy_only"] as? Bool != true {
         return p.merging(["quality":"V0"]) { a,_ in a }
@@ -301,7 +308,11 @@ func Medium(_ label:String) throws -> Fields {
     }
     var device = stat()
     guard lstat(node,&device) == 0, device.st_rdev == s.st_dev else { throw changed("デバイス不一致") }
-    var result:Fields = ["volume":label,"device":node,"uuid":uuid,"format":fs,"bytes":size,
+    guard let unit = integer(d["VolumeAllocationBlockSize"]), (512...33_554_432).contains(unit),
+          unit.nonzeroBitCount == 1 else {
+        throw Problem("割当単位を確認できません。媒体の形式と接続を確認してください","media.capacity")
+    }
+    var result:Fields = ["allocation":unit,"volume":label,"device":node,"uuid":uuid,"format":fs,"bytes":size,
                         "model":(d["MediaName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? bus,"bus":bus,"dev":Int(s.st_dev),
                         "generation":"\(device.st_ino)-\(device.st_ctimespec.tv_sec)-\(device.st_ctimespec.tv_nsec)"]
     result["partition"] = d["DiskUUID"] as? String
@@ -358,6 +369,10 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
     if allowed && constraint == nil { return line("copy","audio.compatible") }
     if copyOnly || card { return line("exclude",constraint ?? "audio.format") }
     if lossy && ["alac","flac"].contains(target) { return line("exclude","convert.lossy_to_lossless") }
+    // An AAC file already above the ceiling has no lower target to request.
+    if kind == "aac" && target == "aac", let cap, bps == 0 || bps > cap * 1000 {
+        return line("exclude","audio.bitrate")
+    }
     if kind == "mp3" && target == "aac" { return line("exclude","convert.mp3_to_aac") }
     if target == "mp3" && channels > 2 || channels > 8 { return line("exclude","audio.channels") }
     if target == "alac" && ![16,24].contains(bits) { return line("exclude","audio.depth") }

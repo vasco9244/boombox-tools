@@ -334,6 +334,10 @@ if args.count == 3 && args[0] == "check-packets" && ["AAC", "ALAC", "MP3"].conta
 }
 if args.count == 3 && args[0] == "save" { exit(saveAudio(args[1], args[2])) }
 do {
+    if args.count == 2 && args[0] == "fingerprint" {
+        print(try inspectInput(args[1]).token)
+        exit(0)
+    }
     if args.count == 3 && args[0] == "copy-input" {
         print(try inspectInput(args[1], copyTo: args[2]).token)
         exit(0)

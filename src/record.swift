@@ -541,7 +541,7 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
                       album: album, track: originalTrack ?? number, discNumber: discNumber,
                       gain: gain, log: log, timeout: timeout)
         if let artwork {
-            Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report)
+            try Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report)
         }
         stage = "ALAC検証"
         try cancellation.check()

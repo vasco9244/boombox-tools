@@ -9,6 +9,7 @@ work=$(mktemp -d "$root/build/tests/shuffle-flat.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 fail() { printf 'FAIL flat shuffle: %s\n' "$*" >&2; exit 1; }
 source "$impl"
+allocation=4096
 
 reset_plan() {
     planning=1

@@ -8,7 +8,7 @@ struct Check {
         let source = args[2]
         var calls = 0
         var message = ""
-        Cover.update(file,ext:file.pathExtension,id:"0000000000000001",load:{
+        try Cover.update(file,ext:file.pathExtension,id:"0000000000000001",load:{
             calls += 1
             return source == "-" ? nil : FileManager.default.contents(atPath:source)
         },log:{ message = $0 })

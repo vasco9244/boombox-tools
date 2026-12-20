@@ -50,7 +50,7 @@
 | passthrough | 追加で無変換を許す形式の配列。既定は空。`--passthrough aac,mp3`、解除は none |
 | copy_only | 真偽値、既定 false。`--copy-only` は全対応形式を対象に上限内だけコピー。ステレオ化や新規符号化設定と併用不可 |
 | quality / bitrate | 新規MP3は V0 または `--bitrate` でCBR（32/40/48/56/64/80/96/112/128/160/192/224/256/320 kbps）。新規AACは目標256 kbps |
-| max_bitrate | `--max-bitrate` 既存MP3・AACの無変換上限、8〜9999 kbps |
+| max_bitrate | `--max-bitrate` MP3・AACの無変換と変換後の転送上限、8〜9999 kbps |
 | max_sample_rate / max_bit_depth | `--max-sample-rate` 8000〜384000 Hz、`--max-bit-depth` 16/24/32 bit。未指定は上限なし |
 | channels | `--channels` 多チャンネルの維持 preserve（既定）、2ch化 stereo、除外 exclude |
 | volume | `--volume` ラベル。既定 SCR-B2 |
@@ -58,8 +58,12 @@
 
 convert と writesd は組込値、標準または `--profile 名前`、今回の指定の順に適用し、個人設定へ書き戻しません。媒体と順序・`--dry-run` は writesd 専用です。無変換の上限を超えた曲は許された変換だけを試みます。設定不正・矛盾・未登録媒体のまま代替設定へ切り替えません。
 
+新規MP3のCBR目標が上限を超える場合や、AACを作る設定で上限が256 kbps未満の場合は保存・取り込み・実行時に config.invalid で停止します。目標だけを指定しても既存音源の上限にはなりません。既存AACでビットレートを確認できないか上限を超え、AACを指定した場合は audio.bitrate で除外します。変換結果は保存前に writesd と同じ条件で実ファイルを照合します。転送不可の場合は変換失敗です。
+
+媒体の割当単位は diskutil の VolumeAllocationBlockSize を使用します。取得不能・容量不足は media.capacity。消去の再照合と部分完了の表示は[媒体の手順](SD-CARD.md)に従います。
+
 ## 表紙と処理判定
 
-export の一時コピーと record のALAC確定前に表紙を確認します。JPEGを再圧縮せず、PNG・WebPは白背景のJPEGにし、欠落時は同じ曲のライブラリ画像、続いて永続IDでミュージックの画像を参照します。裏表紙を代用しません。画像取得や安全な格納ができない場合は曲を特定して警告し、元の音声と画像で続行します。既存出力は変更しないため、新しい保存先で再実行してください。
+export の一時コピーと record のALAC確定前に表紙を確認します。JPEGを再圧縮せず、PNG・WebPは白背景のJPEGにし、欠落時は同じ曲のライブラリ画像、続いて永続IDでミュージックの画像を参照します。裏表紙を代用しません。画像取得や安全な格納ができない場合は曲を特定して警告し、元の音声と画像で続行します。作業音源の同一性を失った場合は audio.changed でその曲の確定を拒否します。既存出力は変更しないため、新しい保存先で再実行してください。
 
 内部の設定・判定は表示文から独立しています。設定違反は config.invalid、媒体の相違は media.changed で停止。音声の判定は copy / encode / exclude と入力形式、出力形式、Hz・チャンネル数・bit、理由（audio.compatible、audio.rate、audio.depth、audio.channels、audio.bitrate、convert.lossy_to_lossless、convert.mp3_to_aac など）を渡します。意図した除外は失敗に含めません。無音は数値欄で -inf と表し、表示語を解析しません。artwork.added / artwork.jpeg は補完・変換、artwork.unavailable 等は音声保存を妨げない警告です。これらは公開JSONモードを追加するものではありません。

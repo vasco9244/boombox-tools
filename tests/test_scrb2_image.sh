@@ -53,8 +53,9 @@ cleanup() {
     local rc=$? pair image mount node
     trap - EXIT
     cd "$out" || exit 1
-    for pair in card input; do
-        if [[ $pair == card ]]; then image=$card_image; mount=$card; else image=$input_image; mount=$input; fi
+    for pair in card input swap; do
+        if [[ $pair == swap ]];then image="$work/second.dmg";mount=$card;
+        elif [[ $pair == card ]]; then image=$card_image; mount=$card; else image=$input_image; mount=$input; fi
         if node=$(image_entity "$image" "$mount"); then /usr/bin/hdiutil detach -quiet "$node" || rc=1; fi
     done
     # Do not recurse through a mount, or remove images still attached elsewhere.
@@ -106,7 +107,14 @@ run_cli() (
                 # Change only a generated source, leaving the destination untouched.
                 cp "$work/old.mp3" "$dir/change.mp3"
                 printf 'SCR-B2\n' >&3
-            elif [[ $action == approve ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
+            elif [[ $action == exchange ]];then
+                hdiutil detach -quiet "$(image_entity "$card_image" "$card")"
+                [[ ! -e $card && ! -L $card ]]
+                card_image=$swap_image
+                hdiutil attach -quiet -nobrowse "$card_image"
+                (cd "$card";verify_card;cp "$work/sentinel.mp3" old-file.mp3)
+                printf 'SCR-B2\n' >&3
+            elif [[ $action == approve || $action == inject ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
             break
         fi
         kill -0 "$pid" 2>/dev/null || break
@@ -117,7 +125,7 @@ run_cli() (
     trap - EXIT
     tr -d '\r' < "$work/terminal" > "$log"
     exec 3>&-
-    if [[ $action == change ]]; then
+    if [[ $action == change || $action == inject || $action == exchange ]]; then
         [[ $rc != 0 ]] && grep -q 'と入力してください:' "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
     elif [[ $action == reject ]]; then
         [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
@@ -212,6 +220,85 @@ cp "$work/sentinel.mp3" change/change.mp3
 run_cli "$input/change" changed-source change
 run_cli "$input/empty" empty reject
 old_intact || fail 'source change or empty input damaged previous contents'
+# Inject a deterministic change inside the second input read. The harness
+# sources the installed implementation, uses its ordinary TTY prompt and
+# checks the backing image before touching any synthetic media contents.
+real_cli=$cli
+cli="$work/race"
+{
+    echo '#!/bin/bash'
+    printf 'source %q\n' "$impl"
+    declare -p work card card_image
+    declare -f field image_entity verify_card
+    cat <<'DRIVER'
+reads=0
+read_source() {
+    /bin/cat "$1" >/dev/null || return 1
+    reads=$((reads+1))
+    (( reads == 2 )) || return 0
+    (
+        cd "$card" && verify_card || exit 1
+        case "$RACE" in
+            root) printf new > note.txt ;;
+            child) printf new > track.mp3/note.txt ;;
+            replace) cp "$work/old.mp3" replacement && mv replacement old-file.mp3 ;;
+            full) : ;;
+            *) exit 1 ;;
+        esac
+        echo "injected-$RACE" >&2
+    )
+}
+if [[ $RACE == full ]];then
+    available_bytes() { if ((reads >= 2));then echo 0;else echo 10000000;fi; }
+fi
+main "$@" 3>&1 >&2
+DRIVER
+} > "$cli"
+chmod 700 "$cli"
+mkdir race
+cp "$work/old.mp3" race/one.mp3
+for RACE in root child replace full;do
+    export RACE
+    run_cli "$input/race" "late-$RACE" inject
+    grep -Fq "injected-$RACE" "$out/late-$RACE.log"
+    ! grep -Eq '^(START|REMOVED|COPY) ' "$out/late-$RACE.log" || fail 'unexpected erase or copy'
+    verify_card && [[ ! -e $card/one.mp3 ]] || fail 'copy began'
+    (
+        cd "$card";verify_card
+        case "$RACE" in
+            root|child)
+                f=note.txt; if [[ $RACE == child ]];then f=track.mp3/note.txt;fi
+                old_intact && [[ $(cat "$f") == new ]] || fail 'old or new data lost'
+                unlink "$f" ;;
+            replace)
+                cmp old-file.mp3 "$work/old.mp3"
+                cmp track.mp3/old.mp3 "$work/old.mp3"
+                cp "$work/sentinel.mp3" old-file.mp3 ;;
+            full) grep -Fq '[media.capacity]' "$out/late-full.log" ;;
+        esac
+    )
+    old_intact || fail 'late validation modified the card'
+done
+unset RACE
+cli=$real_cli
+echo 'PASS post-approval root and nested additions, same-name substitution and capacity loss'
+
+# Exchange only our own images. The second disk has the exact same label.
+swap_image="$work/second.dmg"
+hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname SCR-B2 "$swap_image"
+run_cli "$input/race" exchange exchange
+grep -Fq 'media.changed' "$out/exchange.log"
+(
+    card_image=$swap_image
+    verify_card
+    cmp "$card/old-file.mp3" "$work/sentinel.mp3"
+    [[ ! -e $card/one.mp3 ]]
+    hdiutil detach -quiet "$(image_entity "$card_image" "$card")"
+)
+[[ ! -e $card && ! -L $card ]]
+hdiutil attach -quiet -nobrowse "$card_image"
+old_intact || fail 'exchange changed original'
+echo 'PASS same-label image exchange before confirmation'
 run_cli "$input/valid" shuffle-cancel cancel --shuffle
 grep -Fq ABORT "$out/shuffle-cancel.log"
 if grep -Eq '^(START|COPY) ' "$out/shuffle-cancel.log"; then fail 'shuffle cancellation started a destructive operation'; fi
@@ -275,6 +362,22 @@ grep -q media.changed "$out/unregistered.log"
 verify_card
 printf 'REGISTER\n' | "$cfg" --register Mix
 plan() { verify_card && (cd "$input/library" && "$cli" --dry-run "$@") > "$out/$1.log" 2>&1; }
+mkdir capped
+ffmpeg -nostdin -v error -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 capped/f.flac
+ffmpeg -nostdin -v error -i capped/f.flac -c:a aac -b:a 256k capped/a.m4a
+printf '%s\n' '{"schema_version":1,"default_profile":"","profiles":{"Capped":{"format":"mp3","bitrate":192,"max_bitrate":192,"volume":"SCR-B2"}}}' > "$work/capped.json"
+"$cfg" --import "$work/capped.json"
+verify_card
+printf 'REGISTER\n' | "$cfg" --register Capped
+(cd capped; "${real_cli%/*}/boombox-convert" --profile Capped
+ cd work; [[ -s f.mp3 && -s a.mp3 ]]
+ "$real_cli" --dry-run --profile Capped > "$out/same-profile.log" 2>&1
+ [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]]
+ cp ../a.m4a extra.m4a
+ "$real_cli" --dry-run --profile Capped > "$out/extra.log" 2>&1
+ grep -Eq 'EXCLUDE .*audio.bitrate.*extra.m4a' "$out/extra.log"
+ [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]])
+echo 'PASS measured rates on converted files and exclusions on the same registered profile'
 plan --aac; plan --alac; plan --flac
 for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/--$format.log") == 1 ]]; done
 grep -q '^PLAN .*two.m4a' "$out/--aac.log"
