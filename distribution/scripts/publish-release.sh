@@ -16,9 +16,11 @@ product_names() {
     [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'expected a numeric product release tag vX.Y.Z'
     version=${tag#v}
     release_tag="$product-$tag"
-    notes="Boombox Tools $version prepares MP3 or AAC files from a Mac music library and writes MP3 files to SD cards for boomboxes.
+    notes="Boombox Tools $version は Apple Silicon 搭載 Mac（macOS 27 以降）用の10コマンドを収録しています。
 
-The prebuilt archives contain nine commands for Apple Silicon Macs running macOS 27 or later.
+- 個人用プロファイルで変換と書き込みの条件を共用できます。変換入力は M4A（AAC・ALAC）、FLAC、MP3 です。MP3 から AAC、MP3・AAC からロスレスへの変換は行いません。
+- MP3・AAC・FLAC・ALAC を対応する SDカード・USBメモリーに書き込めます。再生可能な形式と曲順は機器によって異なります。消去前にバックアップを取り、完了まで音源と媒体を変更しないでください。
+- 書き出し・録音時に不足するアートワークを同じ曲から補完し、PNG・WebP を JPEG に変換します。
 
 [Corresponding source, including build and installation scripts](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)"
     raw="$product-$version-arm64.tar.gz"
@@ -41,9 +43,9 @@ review_subject() {
     jq -n --arg repository "$repository" --arg product "$product" --arg tag "$release_tag" \
        --arg commit "$(jq -er .commit "$verified/verification.json")" --arg raw "$(hash_file "$assets/$raw")" \
        --arg bottle "$(hash_file "$assets/$bottle")" --arg sums "$(hash_file "$assets/SHA256SUMS")" \
-       --arg notes "$notes" --arg formula "$(hash_file "$verified/$product.rb")" \
+       --arg acceptance "$(hash_file "$verified/acceptance.json")" --arg notes "$notes" --arg formula "$(hash_file "$verified/$product.rb")" \
        '{repository:$repository,product:$product,tag:$tag,release_notes:$notes,source_commit:$commit,
-         raw_sha256:$raw,bottle_sha256:$bottle,checksums_sha256:$sums,formula_sha256:$formula}'
+         acceptance_sha256:$acceptance,raw_sha256:$raw,bottle_sha256:$bottle,checksums_sha256:$sums,formula_sha256:$formula}'
 }
 prepare() {
     [[ $# == 6 ]] || fail 'usage: publish-release.sh prepare PRODUCT_REPO vX.Y.Z CI_DIR FINAL_BOTTLES ACCEPTANCE.json NEW_PRIVATE_STAGE'
@@ -226,13 +228,19 @@ publish() {
         tags=$(tags_for_release)
         if [[ $(jq length <<<"$tags") != 0 ]]; then check_tag_target "$tags"; fi
         [[ $(remote_head) == "$tip" ]] || fail 'tap changed during upload; review before publishing draft'
-        release=$(api "$api_root/releases/$release_id" -X PATCH -F draft=false -f make_latest=false)
+        release=$(api "$api_root/releases/$release_id" -X PATCH -F draft=false -f make_latest=true)
     fi
     check_release "$release"
     jq -e '.draft==false and .immutable==true' <<<"$release" >/dev/null || fail 'published release is not immutable'
     tags=$(tags_for_release)
     check_tag_target "$tags"
     asset_checks complete "$(asset_snapshot)"
+    # Never promote an existing release again. A retry after publication
+    # must see the intended Latest before advancing the Formula.
+    if [[ $same_formula == false ]]; then
+        api "$api_root/releases/latest" | jq -e --arg tag "$release_tag" --argjson id "$release_id" \
+            '.id==$id and .tag_name==$tag' >/dev/null || fail 'Latest does not match the published release'
+    fi
     for file in "${expected_names[@]}"; do
         public_download "https://github.com/$repository/releases/download/$release_tag/$file" "$work/download"
         cmp "$assets/$file" "$work/download" || fail "anonymous download disagrees for $file"

@@ -25,7 +25,7 @@ refuse() {
 pack "$work/stage/$raw"
 digest=$(public_hash "$work/stage/$raw")
 printf '%s  %s\n' "$digest" "$raw" > "$work/stage/SHA256SUMS"
-jq --arg sha "$digest" '{version,commit,sha256:$sha,automated:"passed"}' "$work/pkg/manifest.json" > "$work/stage/verification.json"
+jq --arg sha "$digest" '{version,commit,sha256:$sha,automated:"passed",manual:"unverified"}' "$work/pkg/manifest.json" > "$work/stage/verification.json"
 bash scripts/audit-public-archives.sh --raw "$work/stage/$raw" "$product" "$version"
 
 # The manifest alone cannot vouch for the grant. Reject a rewritten notice
@@ -108,6 +108,8 @@ if [[ $1 == -C ]]; then shift 2; fi
 case "$1 $2" in
     'rev-parse refs/heads/main') echo "$TEST_MAIN" ;;
     'rev-parse refs/tags/'*) echo "$TEST_TAG" ;;
+    'merge-base --is-ancestor') [[ $3 == "$TEST_TAG" && $4 == "$TEST_TAG" ]] ;;
+    'diff --no-ext-diff') exit 0 ;;
     'rev-list -1') echo "$TEST_MAIN ${TEST_PARENTS:-$TEST_TAG}" ;;
     'diff-tree -r') printf '%s\n' "${TEST_PATHS:-Formula/boombox-tools.rb}" ;;
     'ls-tree '*) printf '%s blob %s\tFormula/boombox-tools.rb\n' "${TEST_MODE:-100644}" "$TEST_TAG" ;;
@@ -137,12 +139,47 @@ done
 TEST_MAIN=other refuse promote "$work/accepted.json" "$work/rejected"
 [[ ! -e $work/rejected ]]
 
+# Owner review is a separate path. A reviewed commit may be the final
+# commit itself. Exercise the actual delivery gate, including private proof.
+echo "Passed review for $commit" > "$work/review.md"
+jq -n --arg c "$commit" --arg h "$digest" --arg b "$bottle_digest" --arg v "$version" \
+    --arg doc "$(public_hash "$work/review.md")" --arg ci "$(public_hash "$work/stage/verification.json")" \
+    --arg delta "$(printf '' | shasum -a 256 | cut -d' ' -f1)" '
+    {method:"review",version:$v,manual:"unverified",decision:"accepted",owner_approved:true,
+     accepted_at:"2026-01-01T00:00:00Z",commit:$c,sha256:$h,bottle_sha256:$b,verification_sha256:$ci,
+     review:{commit:$c,sha256:$doc,verdict:"passed"},diff_checked:true,diff_sha256:$delta,
+     revalidation:{dev_ci:"passed",numeric_ci:"passed",distribution:"passed",fresh:"passed",upgrade:"passed",virtual_media:"passed"},
+     untested:["device"]}' > "$work/reviewed.json"
+promote "$work/reviewed.json" "$work/by-review"
+cmp "$work/review.md" "$work/by-review/review.md"
+cmp "$work/promoted/$product.rb" "$work/by-review/$product.rb"
+for change in 'del(.review)' 'del(.method)' '.method="unknown"' '.version="0.0.0"' '.decision="pending"' \
+    '.owner_approved=false' '.accepted_at="invalid"' '.commit="other"' '.review.commit="other"' \
+    '.review.verdict="pending"' '.manual="accepted"' '.checks=["library"]' '.diff_checked=false' \
+    '.diff_sha256=""' '.verification_sha256=""' '.sha256=""' '.bottle_sha256=""' \
+    '.revalidation.upgrade="failed"' 'del(.revalidation.virtual_media)' '.untested=[]'; do
+    jq "$change" "$work/reviewed.json" > "$work/wrong.json"
+    refuse promote "$work/wrong.json" "$work/rejected"
+    [[ ! -e $work/rejected ]]
+done
+mv "$work/review.md" "$work/proof"
+refuse promote "$work/reviewed.json" "$work/rejected"
+printf '%s\n' "Changed review for $commit" > "$work/review.md"
+refuse promote "$work/reviewed.json" "$work/rejected"
+mv "$work/proof" "$work/review.md"
+cp "$work/stage/verification.json" "$work/ci.json"
+jq '.automated="failed"' "$work/ci.json" > "$work/stage/verification.json"
+refuse promote "$work/accepted.json" "$work/rejected"
+refuse promote "$work/reviewed.json" "$work/rejected"
+mv "$work/ci.json" "$work/stage/verification.json"
+echo 'PASS manual and review gates, missing proof, rejected decisions and mismatched candidates'
+
 # An already verified stage may be checked again after a lost publication reply.
 # New promotions must still use the tagged commit as main.
 tip=1111111111111111111111111111111111111111
 recheck() {
     env PATH="$work/refs:$PATH" TEST_TAG="$commit" TEST_MAIN="$tip" TEST_FORMULA="${TEST_FORMULA:-$work/final.rb}" \
-        bash scripts/deliver.sh "v$version" "$work/promoted" "$work/ready" "$work/promoted/acceptance.json" "$1" "${@:2}"
+        bash scripts/deliver.sh "v$version" "${accepted_stage:-$work/promoted}" "$work/ready" "${accepted_stage:-$work/promoted}/acceptance.json" "$1" "${@:2}"
 }
 refuse recheck "$work/rejected"
 refuse recheck "$work/rejected" --recheck-published "$commit"
@@ -156,6 +193,10 @@ TEST_FORMULA="$work/good-recipe" refuse retry "$work/rejected"
 [[ ! -e $work/rejected ]]
 retry "$work/rechecked"
 diff -qr "$work/promoted" "$work/rechecked"
+accepted_stage="$work/by-review" retry "$work/rechecked-review"
+diff -qr "$work/by-review" "$work/rechecked-review"
+echo changed >> "$work/by-review/review.md"
+accepted_stage="$work/by-review" refuse retry "$work/rejected"
 echo 'PASS exact one-Formula publication retry and strict normal promotion'
 
 # Unknown files, free-form private data, link targets and owner metadata fail

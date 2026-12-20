@@ -63,13 +63,17 @@ when ["GET", "/immutable-releases"]
 when ["GET", "/releases?per_page=100"]
   abort unless ARGV.include?("--paginate") && ARGV.include?("--slurp")
   [database.values]
+when ["GET", "/releases/latest"]
+  abort if File.exist?("#{state}/wrong-latest")
+  database.fetch(File.read("#{state}/latest"))
 when ["POST", "/releases"]
+  abort unless field(ARGV, "make_latest") == "false"
   tag = field(ARGV, "tag_name")
   abort if database.key?(tag) || field(ARGV, "draft") != "true"
   Dir.mkdir("#{state}/#{tag}")
   database[tag] = { "tag_name" => tag, "id" => database.length+1, "draft" => true, "immutable" => false,
      "target_commitish" => field(ARGV, "target_commitish"), "prerelease" => false,
-     "name" => field(ARGV, "name"), "body" => field(ARGV, "body") }
+     "name" => field(ARGV, "name"), "body" => field(ARGV, "body").force_encoding("UTF-8") }
 when ["POST", "/git/trees"]
   abort unless body["tree"].size == 1
   entry = body["tree"].first
@@ -119,6 +123,8 @@ else
     elsif method == "GET" && !match[2]
       entry
     elsif method == "PATCH" && !match[2] && entry["draft"] && field(ARGV, "draft") == "false"
+      abort unless field(ARGV, "make_latest") == "true"
+      File.write("#{state}/latest", entry.fetch("tag_name"))
       entry["draft"] = false
       entry["immutable"] = true
       entry

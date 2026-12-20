@@ -67,7 +67,8 @@ remote_tip() { git --git-dir="$work/service/tap.git" rev-parse main; }
 fixture "$product" 2.0.0
 stage=input-$product-2.0.0-a/stage
 jq -e '.subject | .release_notes |
-    contains("GPL-3.0-or-later") and
+    contains("10コマンド") and contains("プロファイル") and contains("MP3・AAC・FLAC・ALAC") and
+    contains("USBメモリー") and contains("JPEG") and contains("GPL-3.0-or-later") and
     contains("https://github.com/vasco9244/boombox-tools/archive/refs/tags/boombox-tools-v2.0.0.tar.gz")' "$stage/review.json" >/dev/null
 private=input-$product-2.0.0-a
 approve "$product" 2.0.0
@@ -104,6 +105,7 @@ raw="$product-2.0.0-arm64.tar.gz"; bottle="$product-2.0.0.arm64_golden_gate.bott
 release="service/$product-v2.0.0"
 touch "service/pause-$bottle"; reject publish "$product" 2.0.0; rm "service/pause-$bottle"
 test -f "$release/$raw"
+[[ ! -e service/latest ]]
 touch "$release/extra"; reject publish "$product" 2.0.0; rm "$release/extra"
 echo 'collision' > "$release/$raw"; reject publish "$product" 2.0.0
 [[ ! -e $release/$bottle && $(remote_tip) == "$initial" ]] || exit 1
@@ -116,6 +118,8 @@ echo "incorrect checksums" > "$release/SHA256SUMS"
 reject publish "$product" 2.0.0
 jq -e --arg tag "$product-v2.0.0" '.[$tag].draft' service/database.json >/dev/null
 cp "$stage/assets/SHA256SUMS" "$release/SHA256SUMS"
+touch service/wrong-latest; reject publish "$product" 2.0.0; rm service/wrong-latest
+[[ $(remote_tip) == "$initial" && $(cat service/latest) == "$product-v2.0.0" ]]
 touch service/unavailable; reject publish "$product" 2.0.0; rm service/unavailable
 jq -e --arg tag "$product-v2.0.0" '.[$tag].immutable and (.[$tag].draft|not)' service/database.json >/dev/null
 touch service/changed; reject publish "$product" 2.0.0; rm service/changed
@@ -130,7 +134,9 @@ reject publish "$product" 2.0.0
 mv tap stale-tap
 git clone -q --no-local "$work/service/tap.git" tap
 git -C tap remote set-url origin https://github.com/vasco9244/boombox-tools.git
+echo newer > service/latest
 publish "$product" 2.0.0
+[[ $(cat service/latest) == newer ]]
 [[ $(remote_tip) == "$first" ]] || exit 1
 cmp "tap/Formula/$product.rb" "$stage/verified/$product.rb"
 
@@ -165,6 +171,7 @@ grep -F 'release target differs from the verified source commit' "$work/rejectio
 mv saved "$next/approval"
 publish "$product" 2.0.1
 sync_tap
+[[ $(cat service/latest) == "$product-v2.0.1" ]]
 cmp "tap/Formula/$product.rb" "$next/stage/verified/$product.rb"
 jq -e --arg tip "$(remote_tip)" --arg doc "$doc_tip" '
     .formula.commit==$tip and .formula.observed_main==$tip and .formula.action=="advanced"
@@ -173,6 +180,7 @@ reject publish "$product" 2.0.0
 records=("$stage"/publication-results/*/result.json)
 [[ ${#records[@]} == 2 ]] || exit 1
 fixture "$product" 2.0.1 other; approve "$product" 2.0.1 other; reject publish "$product" 2.0.1 other
+[[ $(cat service/latest) == "$product-v2.0.1" ]]
 [[ $(git -C tap rev-list --count HEAD) == 4 ]] || exit 1
 [[ $(git -C tap ls-tree --name-only -r HEAD | sort) == "$(printf 'Formula/%s.rb\nREADME.md' "$product")" ]] || exit 1
 git -C tap diff --exit-code "$doc_tip" HEAD -- README.md

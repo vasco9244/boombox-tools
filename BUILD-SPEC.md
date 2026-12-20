@@ -45,7 +45,7 @@ bash scripts/ci.sh "$(cat VERSION)"
 
 - 検証専用のHomebrewとキャッシュを使い、Formula `boombox-tools` から最終配布用のbottleを導入する。10コマンドのリンク先、版、コミットを確認する。
 - コマンド名の衝突は対象Macで `type -a`、インストール済みのパッケージとリンク、登録tap、`brew search` のFormulaとCask、`brew which-formula` の実行名索引を照合する。検索できない項目は未確認と記録し、強制リンクや上書きは行わない。
-- [実機試験](tests/MANUAL.md)の結果には、検証したコミットと原本・最終bottleのSHA-256を記録する。配布物やビルド元を変更したら再検証する。
+- [実機試験](tests/MANUAL.md)の結果には、検証したコミットと原本・最終bottleのSHA-256を記録する。配布物やビルド元を変更したら再検証する。所有者がレビューでの受入を明示した場合は、[受入記録](distribution/README.md#受入記録)に従い、実機の未確認範囲を残して最終版を再検証する。
 
 ## 公開前の確認
 

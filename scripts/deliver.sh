@@ -1,6 +1,7 @@
 #!/bin/bash
 # Local promotion of exact, previously accepted bytes. Creates no tags or installs.
 set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
 cd "$(dirname "$0")/.."
 [[ $# == 5 || ( $# == 7 && $6 == --recheck-published && $7 =~ ^[0-9a-f]{40}$ ) ]] ||
     { echo 'Usage: deliver.sh TAG CANDIDATE BOTTLE_DIR ACCEPTANCE.json NEW_ABSOLUTE_DIRECTORY' >&2; exit 2; }
@@ -31,14 +32,45 @@ cp "$bottles/$bottle_name.json" "$bottles/$bottle_name.tar.gz" "$scratch/bottle/
 cd "$scratch/release"
 digest=$(shasum -a 256 < "$archive"); digest=${digest%% *}
 [[ $(cat SHA256SUMS) == "$digest  $archive" ]] || exit 1
-jq -e --arg sha "$sha" --arg v "$version" --arg d "$digest" '.commit==$sha and .version==$v and .sha256==$d and .automated=="passed"' verification.json >/dev/null
+jq -es --arg sha "$sha" --arg v "$version" --arg d "$digest" '
+    length==1 and (.[0] | .commit==$sha and .version==$v and .sha256==$d and .automated=="passed")
+' verification.json >/dev/null
 bottle_digest=$(shasum -a 256 < "$scratch/bottle/$bottle_name.tar.gz"); bottle_digest=${bottle_digest%% *}
-jq -e --arg sha "$sha" --arg d "$digest" --arg b "$bottle_digest" '
-    .commit==$sha and .sha256==$d and .bottle_sha256==$b and .manual=="accepted" and
-    (.tested_at|type=="string" and length>0) and
-    (.checks|type=="array" and all(.[]; type=="string" and length>0) and
-             index("library")!=null and index("convert")!=null and index("write-sd")!=null)
+jq -es --arg sha "$sha" --arg v "$version" --arg d "$digest" --arg b "$bottle_digest" '
+    length==1 and (.[0] | .commit==$sha and .sha256==$d and .bottle_sha256==$b and
+        ((has("version") | not) or .version==$v))
 ' acceptance.json >/dev/null
+case "$(jq -er 'if has("method") then .method else "manual" end' acceptance.json)" in
+manual)
+    jq -e '
+        .manual=="accepted" and (has("review")|not) and
+        (.tested_at|type=="string" and length>0) and
+        (.checks|type=="array" and all(.[]; type=="string" and length>0) and
+                 index("library")!=null and index("convert")!=null and index("write-sd")!=null)
+    ' acceptance.json >/dev/null ;;
+review)
+    # Keep the reviewed source and the final deliverables distinct. Repeat
+    # these checks on the private staged copy on every publication attempt.
+    proof=${acceptance%/*}/review.md
+    [[ -s $proof && -f $proof && ! -L $proof ]] || exit 1
+    cp "$proof" review.md
+    reviewed=$(jq -er '.review.commit | select(test("^[0-9a-f]{40}$"))' acceptance.json)
+    grep -Fq "$reviewed" review.md
+    git -C "$tools/.." merge-base --is-ancestor "$reviewed" "$sha"
+    delta=$(git -C "$tools/.." diff --no-ext-diff --no-textconv --binary --no-renames "$reviewed" "$sha" |
+            shasum -a 256 | cut -d' ' -f1)
+    jq -e --arg v "$version" --arg delta "$delta" --arg proof "$(shasum -a 256 < review.md | cut -d' ' -f1)" \
+        --arg ci "$(shasum -a 256 < verification.json | cut -d' ' -f1)" --slurpfile ci_data verification.json '
+        .version==$v and .method=="review" and .decision=="accepted" and .owner_approved==true and
+        .manual=="unverified" and $ci_data[0].manual=="unverified" and (has("checks")|not) and
+        (.accepted_at | fromdateiso8601 | todateiso8601) == .accepted_at and
+        .review.sha256==$proof and .review.verdict=="passed" and
+        .diff_checked==true and .diff_sha256==$delta and .verification_sha256==$ci and
+        (.revalidation | [.dev_ci,.numeric_ci,.distribution,.fresh,.upgrade,.virtual_media] | all(.=="passed")) and
+        (.untested | type=="array" and length>0 and all(.[];type=="string" and test("\\S")))
+    ' acceptance.json >/dev/null ;;
+*) exit 1 ;;
+esac
 
 bash "$tools/unpack.sh" "$archive" "$digest" "$scratch/check"
 jq -e --arg sha "$sha" --arg v "$version" '.commit==$sha and .version==$v and .dirty==false' "$scratch/check/manifest.json" >/dev/null
