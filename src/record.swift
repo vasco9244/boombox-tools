@@ -684,6 +684,7 @@ final class MusicControl {
     private let playlistID: String?
     private var saved: [(String, String, NSAppleEventDescriptor)] = []
     private var modified = false
+    private var playbackStopped = false
     init(playlistID: String? = nil, sender: Sender? = nil) { self.playlistID = playlistID; self.sender = sender }
 
     func connect() throws {
@@ -896,6 +897,8 @@ final class MusicControl {
             let reason = actual.valid && planned.valid ? "一致しない" : "不正な"
             throw Failure(message: "再生範囲が\(reason)ため停止します（予定 \(planned) / 実際 \(actual)）。Musicの開始・終了位置を確認してください")
         }
+        // A failed response can still mean Music received the Play command.
+        playbackStopped = false
         _ = try event("hook", "Play", parameters: [("----", track), ("POne", NSAppleEventDescriptor(boolean: true))])
         return actual
     }
@@ -927,10 +930,19 @@ final class MusicControl {
                             position: try get("pPos").doubleValue)
     }
     func stop() throws { _ = try event("hook", "Stop") }
+
+    // Back-to-back Stop events can leave Music paused with no current track.
+    // Normal completion, cancellation cleanup and restore share one successful
+    // Stop per take. A rejected Stop must still be retried during cleanup.
+    func finishPlayback() throws {
+        guard !playbackStopped else { return }
+        try stop()
+        playbackStopped = true
+    }
     func restore() -> [String] {
         guard modified else { return [] }
         var errors: [String] = []
-        do { try stop() }
+        do { try finishPlayback() }
         catch { errors.append("Musicの再生停止に失敗しました: \(error.localizedDescription)") }
         for (key, name, value) in saved.reversed() {
             do { try set(key, to: value) }
@@ -1041,7 +1053,7 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
     } else {
         capture = try DirectCapture(raw: raw, log: logs.appendingPathComponent("\(prefix)-capture.log"))
     }
-    defer { _ = capture.stop(); try? music.stop() }
+    defer { _ = capture.stop(); try? music.finishPlayback() }
     try capture.ready()
     let bounds = try music.start(song.id, planned: song.planned)
     let deadline = now() + bounds.duration + 120
@@ -1059,7 +1071,7 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
         if state.id == song.id && state.state == "playing" {
             if state.position > bounds.start + 0.05 && activeAt == nil { activeAt = now() }
             if state.position > maximumPosition + 0.02 { maximumPosition = state.position; lastAdvance = now() }
-            if let activeAt, let testSeconds, now() - activeAt >= testSeconds { try music.stop(); break }
+            if let activeAt, let testSeconds, now() - activeAt >= testSeconds { break }
             if activeAt != nil && now() - lastAdvance > 45 { throw Failure(message: "再生位置が45秒以上進みません。録音を停止しました") }
         } else if let activeAt {
             if state.state == "stopped" &&
@@ -1073,7 +1085,7 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
         if now() > deadline { throw Failure(message: "再生終了を検出できません。録音を停止しました") }
         try wait(0.15)
     }
-    try music.stop()
+    try music.finishPlayback()
     try wait(0.35)
     guard capture.stop() == 0 else { throw Failure(message: "録音の終了処理に失敗しました。録音ログを確認してください") }
     try finishCapture(song, prefix: prefix, ffmpeg: ffmpeg, output: output, raw: raw)
@@ -1790,8 +1802,15 @@ func selfTest(_ ffmpeg: String) throws {
     let track = try MusicControl.object("cTrk", form: "indx", selector: NSAppleEventDescriptor(int32: 7),
         container: MusicControl.object("cLiP", form: "indx", selector: NSAppleEventDescriptor(int32: 1)))
     var searched = false, played = false
+    var stopping = false, rejectStop = false, stopCount = 0
     let control = MusicControl(sender: { suite, command, parameters in
-        if suite == "hook", command == "Stop" { return .null() }
+        if suite == "hook", command == "Stop" {
+            if stopping {
+                stopCount += 1
+                if rejectStop { throw Failure(message: "停止拒否") }
+            }
+            return .null()
+        }
         guard let ref = parameters.first(where: { $0.0 == "----" })?.1 else {
             throw Failure(message: "曲検索の参照がありません")
         }
@@ -1827,6 +1846,21 @@ func selfTest(_ ffmpeg: String) throws {
     })
     let bounds = try control.start(songID, planned: PlaybackBounds(total: 180))
     guard searched, played, bounds.duration == 180 else { throw Failure(message: "曲ID検索と再生の検証に失敗しました") }
+    stopping = true
+    try control.finishPlayback()
+    try control.finishPlayback()
+    guard stopCount == 1 else { throw Failure(message: "録音終了時の停止重複") }
+    stopping = false
+    _ = try control.start(songID, planned: PlaybackBounds(total: 180))
+    stopping = true
+    rejectStop = true
+    do { try control.finishPlayback() }
+    catch let failure as Failure where failure.message == "停止拒否" {}
+    rejectStop = false
+    try control.finishPlayback()
+    try control.finishPlayback()
+    guard stopCount == 3 else { throw Failure(message: "次の曲の停止または拒否後の再試行が不正です") }
+    print("PASS single Stop per playback and retry after rejection")
     let playlistRef = try MusicControl.object("cPly", form: "indx", selector: NSAppleEventDescriptor(int32: 7))
     var fallbackPlayed = false, fallbackQueries = 0
     let fallback = MusicControl(playlistID: "PLAYLIST", sender: { suite, command, parameters in
