@@ -11,5 +11,5 @@
 <key>NSAppleMusicUsageDescription</key>
 <string>アルバムやプレイリストの曲順、ファイルの場所、DRM状態を読み取り、保護されていない音楽をコピーします。</string>
 <key>NSAppleEventsUsageDescription</key>
-<string>アルバムの書き出し対象を確認するため、「ミュージック」の現在の曲一覧と曲情報を読み取ります。</string>
+<string>アルバムの書き出し対象を確認するため、「ミュージック」の現在の曲一覧、曲情報と表紙を読み取ります。</string>
 </dict></plist>

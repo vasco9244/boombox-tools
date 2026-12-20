@@ -25,7 +25,7 @@ for kind in tracks export record orphans; do
         if [[ $kind == tracks ]]; then
             sources+=(src/source_format.swift src/package_audio.swift src/track_table.swift)
         else
-            sources+=(src/common/playlist_output.swift)
+            sources+=(src/common/{playlist_output,cover}.swift)
         fi
         if [[ $kind == record ]]; then
             sources+=(src/common/{audio_conversion,audio_verify}.swift)

@@ -116,6 +116,8 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
                     reason = plan.track.trimDescription
                 } else { try fm.copyItem(at: source, to: staged) }
+                Cover.update(staged, ext:destination.pathExtension, id:plan.track.id,
+                             load:{ Cover.library(plan.track.mediaItem,id:plan.track.id) }, log:report)
                 guard lstat(staged.path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFREG, entry.st_size > 0 else {
                     throw Failure(message: "コピーした音源が空、または通常ファイルではありません")
                 }

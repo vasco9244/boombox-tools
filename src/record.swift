@@ -518,7 +518,7 @@ func runFFmpeg(_ ffmpeg: String, _ arguments: [String], log: URL,
 }
 func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
             artist: String, album: String, number: Int, discNumber: Int? = nil, originalTrack: Int? = nil,
-            artwork: URL? = nil, log: URL, checkLog: URL, timeout: TimeInterval = 300) throws {
+            artwork: Data? = nil, log: URL, checkLog: URL, timeout: TimeInterval = 300) throws {
     let check = try logHandle(checkLog)
     defer { try? check.close() }
     func note(_ line: String) throws { try check.write(contentsOf: Data((line + "\n").utf8)) }
@@ -538,8 +538,11 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
         stage = "24bit ALAC変換"
         try cancellation.check()
         try writeALAC(ffmpeg, raw: raw, destination: destination, title: title, artist: artist,
-                      album: album, track: originalTrack ?? number, discNumber: discNumber, artwork: artwork,
+                      album: album, track: originalTrack ?? number, discNumber: discNumber,
                       gain: gain, log: log, timeout: timeout)
+        if let artwork {
+            Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report)
+        }
         stage = "ALAC検証"
         try cancellation.check()
         let input = try AVAudioFile(forReading: raw)
@@ -564,14 +567,11 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
 }
 
 private func writeALAC(_ ffmpeg: String, raw: URL, destination: URL, title: String, artist: String,
-                       album: String, track: Int, discNumber: Int?, artwork: URL?, gain: Double,
+                       album: String, track: Int, discNumber: Int?, gain: Double,
                        log: URL, timeout: TimeInterval) throws {
     var arguments = ["-n", "-xerror", "-i", raw.path]
-    if let artwork { arguments += ["-i", artwork.path] }
     arguments += ["-map", "0:a:0", "-c:a", "alac"] + (try AudioConversion.alacOptions(gain: gain))
-    if artwork != nil {
-        arguments += ["-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
-    } else { arguments += ["-vn"] }
+    arguments += ["-vn"]
     arguments += [
         "-metadata", "title=\(title)", "-metadata", "artist=\(artist)",
         "-metadata", "album=\(album)", "-metadata", "track=\(track)",
@@ -1022,18 +1022,6 @@ func testRecordingSelection() throws {
     }
     print("DRM曲のみ選択・欠番維持・from/limit/testの選択: OK")
 }
-func artworkPNG(_ data: Data) -> Data? {
-    guard let bitmap = NSBitmapImageRep(data: data) else { return nil }
-    return bitmap.representation(using: .png, properties: [:])
-}
-func saveArtwork(_ song: Song, to url: URL) -> URL? {
-    guard let data = song.mediaItem?.artwork?.imageData, let png = artworkPNG(data) else {
-        report("INFO \(song.ordinal) アートワークを取得できませんでした（画像なしで保存します）")
-        return nil
-    }
-    do { try png.write(to: url, options: .withoutOverwriting); return url }
-    catch { report("INFO アートワークの保存に失敗しました（画像なしで保存します）: \(error.localizedDescription)"); return nil }
-}
 func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
                 music: MusicControl, output: URL, testSeconds: Double?) throws -> PlaybackBounds {
     try cancellation.check()
@@ -1097,8 +1085,8 @@ func finishCapture(_ song: Song, prefix: String, ffmpeg: String, output: URL, ra
     let logs = output.appendingPathComponent("logs")
     let destination = output.appendingPathComponent("\(prefix) \(safeTitle(song.title)).m4a")
     try requireFreeRecordingName(destination)
-    let artwork = saveArtwork(song, to: output.appendingPathComponent("raw/\(prefix)-artwork.png"))
-    defer { if let artwork { try? fm.removeItem(at: artwork) } }
+    let artwork = Cover.library(song.mediaItem,id:song.id)
+    if artwork == nil { report("WARN [artwork.unavailable] \(song.ordinal) 表紙を取得できませんでした") }
     try encode(ffmpeg, raw: raw, destination: destination, title: song.title, artist: song.artist,
                album: song.album, number: song.ordinal, discNumber: song.originalDisc > 0 ? song.originalDisc : nil,
                originalTrack: song.originalTrack > 0 ? song.originalTrack : nil, artwork: artwork,
@@ -1932,9 +1920,8 @@ func selfTest(_ ffmpeg: String) throws {
                               bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
                               isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 24, bitsPerPixel: 24)!
     memset(art.bitmapData!, 127, 8 * 24)
-    let artData = artworkPNG(art.representation(using: .png, properties: [:])!)!
-    let artURL = root.appendingPathComponent("cover.png")
-    try artData.write(to: artURL)
+    let png = art.representation(using:.png,properties:[:])!
+    let artData = try Cover.jpeg(png).bytes
     let nativeALAC = root.appendingPathComponent("native-test.m4a")
     do {
         try encode(ffmpeg, raw: pcmURL, destination: nativeALAC, title: "Timeout", artist: "", album: "", number: 1,
@@ -1946,7 +1933,7 @@ func selfTest(_ ffmpeg: String) throws {
         }
     }
     try encode(ffmpeg, raw: pcmURL, destination: nativeALAC, title: "PCM検証", artist: "Test", album: "Test", number: 1, discNumber: 2, originalTrack: 3,
-               artwork: artURL, log: root.appendingPathComponent("native-encode.log"),
+               artwork: png, log: root.appendingPathComponent("native-encode.log"),
                checkLog: root.appendingPathComponent("native-check.log"))
     let metadataLog = root.appendingPathComponent("album-metadata.log")
     try runFFmpeg(ffmpeg, ["-i", nativeALAC.path, "-map", "0:a:0", "-f", "null", "-"], log: metadataLog)
@@ -1955,7 +1942,7 @@ func selfTest(_ ffmpeg: String) throws {
           metadataText.range(of: #"disc\s*:\s*2"#, options: .regularExpression) != nil else {
         throw Failure(message: "アルバム元ディスク・トラックタグを保存できません")
     }
-    let recoveredArt = root.appendingPathComponent("recovered-cover.png")
+    let recoveredArt = root.appendingPathComponent("recovered-cover.jpg")
     try runFFmpeg(ffmpeg, ["-n", "-i", nativeALAC.path, "-map", "0:v:0", "-c:v", "copy", "-frames:v", "1", recoveredArt.path],
                   log: root.appendingPathComponent("artwork-check.log"))
     guard try Data(contentsOf: recoveredArt) == artData else {
