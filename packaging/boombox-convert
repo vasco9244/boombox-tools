@@ -36,7 +36,6 @@ if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then usage; exit 0; fi
 profile="$(dirname "$0")/boombox-config"
 settings=$("$profile" resolve convert "$@") || exit $?
 printf 'INFO 既存のworkは保持されます。書き込み前に残存音源を確認してください。\nINFO 設定 %s\n' "$settings" >&2
-bitrate=$(/usr/bin/jq -r '.bitrate // 0' <<< "$settings") || exit 1
 native="$(dirname "$0")/native-io"
 # Inspect physical packets on the private copy independently of decoding.
 # Edit lists change playback, not the number of packets in the sample table.
@@ -247,9 +246,9 @@ convert_audio() {
     local input=$1 copy=$2 token=$3 expected=0 gain=1 attempt stats samples over peak attenuation next declared first=
     local label probe_info kind original_rate rate channels frames=0 encoded=0
     label=$(describe "$input")
-    local action reason source_channels depth bits cover decoder
+    local action reason source_channels depth bits cover decoder bitrate
     probe_info=$(audio_plan "$copy") && [[ $probe_info == "${plans[i]}" ]] || return 1
-    read -r action reason kind original_rate source_channels depth declared format suffix rate channels bits cover <<< "$probe_info"
+    read -r action reason kind original_rate source_channels depth declared format suffix rate channels bits cover bitrate <<< "$probe_info"
     printf 'PLAN %s [%s] %s %s → %s (%s Hz / %s ch)\n' "$label" "$reason" "$action" "$kind" "$format" "$rate" "$channels" >&2
     ready="$temp_dir/output.$suffix"
     save=save-conversion

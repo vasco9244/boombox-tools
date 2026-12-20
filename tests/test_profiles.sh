@@ -104,3 +104,13 @@ mkdir fat-source fat-target
 )
 [[ ! -e fat-target/long.mp3 ]]
 echo 'PASS FAT boundary before copy'
+
+mkdir caponly
+cp mix/B.mp3 caponly/song.mp3
+(cd caponly; "$convert" --max-bitrate 192
+ ffprobe -v error -show_streams -of json work/song.mp3 | check '.streams[0].bit_rate=="192000"')
+media -f lavfi -i 'color=blue:s=32x32:d=1' -i mix/A.m4a -c:a copy -c:v mpeg4 -f mp4 video.m4a
+ffprobe -v error -show_streams -show_format -of json video.m4a > probe.json
+reject "$resolver" decide "$("$resolver" resolve writesd --aac)" m4a writesd < probe.json
+grep -Fq audio.invalid failed
+echo 'PASS MP3 ceiling without a separate encoding target and movie rejection'

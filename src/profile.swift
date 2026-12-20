@@ -340,10 +340,11 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
             (comment == "cover (front)" || (ext == "m4a" && comment.isEmpty) || (comment == "other" && streams.count == 2))
     }
     let cover = pictures.first?["index"] as? Int ?? -1
+    var kbps = integer(p["bitrate"]) ?? 0
     func line(_ action:String,_ code:String) -> String {
         let out = action == "copy" ? kind : target
         let suffix = ["aac","alac"].contains(out) ? "m4a" : out
-        return "\(action) \(code) \(kind.uppercased()) \(sr) \(ch) \(depth) \(declared) \(out.uppercased()) \(suffix) \(rate) \(channels) \(bits) \(cover)"
+        return "\(action) \(code) \(kind.uppercased()) \(sr) \(ch) \(depth) \(declared) \(out.uppercased()) \(suffix) \(rate) \(channels) \(bits) \(cover) \(kbps)"
     }
     let cap = integer(p["max_bitrate"])
     var constraint:String?
@@ -365,7 +366,16 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
             [96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350]
         guard let r = rates.first(where: { $0 <= rate }) else { return line("exclude","audio.rate") }
         rate = r
-        if target == "mp3", let kb = integer(p["bitrate"]), rate < 32000 && kb > 160 { return line("exclude","audio.bitrate") }
+        if target == "mp3" {
+            // Re-encoding an out-of-policy MP3 with unconstrained VBR can
+            // leave the result above the same player's passthrough ceiling.
+            if kind == "mp3", let cap {
+                let ceiling = min(cap, rate < 32000 ? 160 : 320, kbps == 0 ? 320 : kbps)
+                guard let allowed = bitrates.last(where: { $0 <= ceiling }) else { return line("exclude","audio.bitrate") }
+                kbps = allowed
+            }
+            if rate < 32000 && kbps > 160 { return line("exclude","audio.bitrate") }
+        }
     }
     return line("encode",constraint ?? "audio.format")
 }

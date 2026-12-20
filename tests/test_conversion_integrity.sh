@@ -44,7 +44,13 @@ run mixed 1 4 1 8
 cmp mixed/untagged.mp3 mixed/work/untagged.mp3
 cmp mixed/tiny.mp3 mixed/work/tiny.mp3
 [[ -s mixed/work/short.mp3 && -s mixed/work/ok.mp3 ]]
-run mixed 1 2 1 4 --aac
+# Even inputs outside the requested output format must pass integrity checks.
+run mixed 1 2 1 8 --aac
+[[ $(grep -c '^ERROR \[audio.invalid\].*\.mp3$' mixed.log) == 4 ]]
+[[ $(grep -c '^EXCLUDE .*\[convert.mp3_to_aac\]' mixed.log) == 2 ]]
+for f in cut-vbr cut-cbr partial-vbr partial-cbr; do
+    grep -F "[audio.invalid]" mixed.log | grep -F "./$f.mp3"
+done
 cmp mixed/short.m4a mixed/work/short.m4a
 [[ -s mixed/work/ok.m4a && -z $(find mixed/work \( -name 'cut-*' -o -name 'partial-*' \) -print) ]]
 shasum -a 256 -c before
