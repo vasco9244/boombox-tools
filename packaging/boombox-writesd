@@ -1,0 +1,498 @@
+#!/bin/bash
+# macOS標準のBashで実行できます。
+# カレントディレクトリ以下のMP3をSDカードへコピーします。シャッフル時は全曲を直下へ集約します。
+set -Eeuo pipefail
+export LC_ALL=C
+# リソースフォーク用の ._ ファイルをコピー時に生成しません。
+export COPYFILE_DISABLE=1
+shopt -s dotglob nullglob
+
+usage() {
+    cat <<'HELP'
+使い方: boombox-writesd [--ascending | --descending | --shuffle]
+  対象はMP3のみです。AAC（M4A）はコピーしません。
+  指定なし / --ascending  名前の昇順
+  --descending / -r       名前の降順（--reverseも使用可）
+  --shuffle / -s          全曲をシャッフルしてSD直下へ集約
+  --help / -h             この説明を表示
+対象は拡張子.mp3の通常ファイルのみです（.MP3など大文字・小文字は区別しません）。
+昇順・降順ではフォルダ構造を保ち、各フォルダ内で深さ優先で1つずつコピーします。
+シャッフルは全フォルダのMP3をまとめて1回並べ替え、SD直下へ順番にコピーします。
+シャッフル時の保存名は「001 元のファイル名.mp3」のように連番を先頭に追加します。
+連番は最低3桁で、全曲数に合わせて桁をそろえます。元音源の名前と内容は保持します。
+コピー前にSDカードの利用者データ（隠し項目を含む）を削除します。
+カード直下のmacOS管理フォルダ（Spotlight索引・ゴミ箱など）は保持します。
+確認で SCR-B2 と入力した場合だけ削除・コピーします。それ以外はキャンセルします。
+HELP
+}
+
+planning=0
+plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
+plan_operation_count=0
+plan_count=0 plan_bytes=0 plan_dir_count=0
+source_snapshot() {
+    # Whole seconds miss in-place edits made while the plan is being built.
+    /usr/bin/stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$1"
+}
+validate_plan() {
+    local i current
+    for ((i=0; i<plan_count; i++)); do
+        [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { printf 'ERROR 読み取れません: %s\n' "${plan_sources[i]}" >&2; return 1; }
+        /bin/cat "${plan_sources[i]}" >/dev/null || return 1
+        current=$(source_snapshot "${plan_sources[i]}") || return 1
+        [[ "$current" == "${plan_stats[i]}" ]] || { printf 'ERROR 確認中に元ファイルが変更されました: %s\n' "${plan_sources[i]}" >&2; return 1; }
+    done
+}
+check_plan_capacity() {
+    local capacity="$1" required
+    (( plan_count > 0 )) || { printf 'ERROR MP3が0件のため削除しません。\n' >&2; return 1; }
+    # ファイル末尾の割当・フォルダ領域として余裕を確保（64KiB単位＋1MiB）。
+    required=$((plan_bytes + (plan_count + plan_dir_count) * 65536 + 1048576))
+    (( required <= capacity )) || { printf 'ERROR 容量不足: 必要見積 %s bytes / 利用可能 %s bytes\n' "$required" "$capacity" >&2; return 1; }
+}
+# FAT may return any capitalization. Keep the label confirmation case-sensitive.
+is_managed_name() (
+    shopt -s nocasematch
+    case "$1" in
+        .Spotlight-V100|.Trashes|.fseventsd|.TemporaryItems|.DocumentRevisions-V100) return 0 ;;
+        *) return 1 ;;
+    esac
+)
+keep_card_directory() {
+    [[ ${1##*/} == .* && ! -L $1 && -d $1 ]] && is_managed_name "${1##*/}"
+}
+available_bytes() {
+    /bin/df -Pk "$1" | /usr/bin/awk 'NR == 2 && $4 ~ /^[0-9]+$/ {printf "%.0f\n", $4 * 1024; found=1} END {exit !found}'
+}
+check_cleanup_capacity() {
+    local root="$1" available device entry reclaimable
+    available=$(available_bytes "$root") || return 1
+    # Most cards already have enough free space; never descend into a kept folder.
+    if (( plan_count > 0 )) && ! check_plan_capacity "$available" 2>/dev/null; then
+        device=$(/usr/bin/stat -f '%d' "$root") || return 1
+        reclaimable=$(
+            for entry in "$root"/*; do
+                keep_card_directory "$entry" && continue
+                [[ $(/usr/bin/stat -f '%d' "$entry") == "$device" ]] || exit 1
+                # Only count allocated blocks of regular files that have one link.
+                /usr/bin/find -x "$entry" -type f -links 1 -exec /usr/bin/stat -f '%b' {} + || exit 1
+            done | /usr/bin/awk '{blocks+=$1} END {printf "%.0f", blocks * 512}'
+        ) || { printf 'ERROR 削除で利用可能になる容量を確認できません。\n' >&2; return 1; }
+        available=$((available + reclaimable))
+    fi
+    check_plan_capacity "$available"
+}
+# The planned names must coexist after erasure. Ask the filesystem driver to
+# create names in the actual copy order, without writing even a probe to the card.
+check_name_tree() {
+    local namespace=$1 root=$2 source_root=$3 operation index target relative input probe i n=0 kept
+    local checked_paths=() checked_inputs=()
+    for kept in "$root"/.*; do
+        keep_card_directory "$kept" || continue
+        mkdir "$namespace/${kept##*/}" || return 1
+        checked_paths[n]="$namespace/${kept##*/}"
+        checked_inputs[n]="保持するフォルダ $kept"
+        n=$((n + 1))
+    done
+    for operation in "${plan_operations[@]}"; do
+        index=${operation#*:}
+        case "$operation" in
+            d:0) continue ;;
+            d:*) target=${plan_dirs[index]} ;;
+            f:*) target=${plan_targets[index]} ;;
+        esac
+        relative=${target#"$root"/}
+        case "$operation" in
+            f:*) input=${plan_sources[index]} ;;
+            *) input="$source_root/$relative" ;;
+        esac
+        probe="$namespace/$relative"
+        if [[ -e $probe ]]; then
+            for ((i=0; i<n; i++)); do
+                if [[ $probe -ef ${checked_paths[i]} ]]; then
+                    printf 'ERROR コピー先の名前が競合します: %s\n  入力: %s\n  競合相手: %s\n' "$target" "$input" "${checked_inputs[i]}" >&2
+                    return 1
+                fi
+            done
+            printf 'ERROR コピー先の名前を使用できません: %s（入力: %s）\n' "$target" "$input" >&2
+            return 1
+        fi
+        case "$operation" in
+            d:*) mkdir "$probe" ;;
+            f:*) (set -C; : > "$probe") ;;
+        esac || { printf 'ERROR コピー先に作成できない名前です: %s（入力: %s）\n' "$target" "$input" >&2; return 1; }
+        checked_paths[n]=$probe
+        checked_inputs[n]=$input
+        n=$((n + 1))
+    done
+}
+
+# The card's existing short names may have been assigned when different files
+# occupied the root. Compare directory identities on the actual card too.
+check_retained_targets() {
+    local root=$1 source_root=$2 operation index target relative input kept
+    local retained=()
+    for kept in "$root"/.*; do
+        keep_card_directory "$kept" && retained[${#retained[@]}]=$kept
+    done
+    for operation in "${plan_operations[@]}"; do
+        index=${operation#*:}
+        case "$operation" in
+            d:0) continue ;;
+            d:*) target=${plan_dirs[index]} ;;
+            f:*) target=${plan_targets[index]} ;;
+        esac
+        relative=${target#"$root"/}
+        case "$operation" in
+            f:*) input=${plan_sources[index]} ;;
+            *) input="$source_root/$relative" ;;
+        esac
+        # Only root entries can survive. Never resolve an old symlink or its children.
+        [[ $relative != */* && ! -L $target && -d $target ]] || continue
+        for kept in ${retained[@]+"${retained[@]}"}; do
+            if [[ $target -ef $kept ]]; then
+                printf 'ERROR コピー先の名前が競合します: %s\n  入力: %s\n  競合相手: 保持するフォルダ %s\n' "$target" "$input" "$kept" >&2
+                return 1
+            fi
+        done
+    done
+}
+
+check_volume_names() (
+    local root=$1 source_root=$2 format work mount size attached=0
+    format=$(/usr/sbin/diskutil info -plist "$root" | /usr/bin/plutil -extract FilesystemName raw -) || return 1
+    # Use a sparse local image. Size directory entries, not the audio payload.
+    size=$((64 + plan_dir_count / 16 + plan_count / 256))
+    case "$format" in
+        'MS-DOS FAT12') size=2 ;;
+        'MS-DOS FAT16') size=32 ;;
+        'MS-DOS'|'MS-DOS FAT32'|ExFAT|APFS|'Case-sensitive APFS'|HFS+|'Case-sensitive HFS+'|'Journaled HFS+'|'Case-sensitive Journaled HFS+') ;;
+        *) printf 'ERROR このファイルシステムでは消去後の名前を確認できません: %s\n' "$format" >&2; return 1 ;;
+    esac
+    local temp_root
+    temp_root=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR) || return 1
+    work=$(mktemp -d "${temp_root%/}/scrb2-names.XXXXXXXX") || return 1
+    mount="$work/volume"
+    clean_name_image() {
+        local status=$?
+        trap - EXIT INT TERM
+        if (( attached )); then
+            /usr/bin/hdiutil detach -quiet "$mount" || { printf 'ERROR 名前の検証用イメージを取り外せません: %s\n' "$mount" >&2; exit 1; }
+        fi
+        # Never recursively delete a mountpoint, even after a failed attach.
+        rmdir "$mount" && /bin/rm -f "$work/names.sparseimage" && rmdir "$work" || status=1
+        exit "$status"
+    }
+    mkdir "$mount" || return 1
+    trap clean_name_image EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    /usr/bin/hdiutil create -quiet -type SPARSE -size "${size}m" -fs "$format" -volname NAMECHECK "$work/names.sparseimage" || return 1
+    /usr/bin/hdiutil attach -quiet -nobrowse -owners off -mountpoint "$mount" "$work/names.sparseimage" || return 1
+    attached=1
+    mkdir "$mount/planned" || return 1
+    check_name_tree "$mount/planned" "$root" "$source_root"
+)
+clear_card_contents() {
+    local root="$1" entry device
+    device=$(/usr/bin/stat -f '%d' "$root") || return 1
+    [[ -d $root && ! -L $root && $device == "${2:-$device}" ]] || { printf 'ERROR SDカードの接続状態が変わりました。\n' >&2; return 1; }
+    for entry in "$root"/*; do
+        keep_card_directory "$entry" && continue
+        if [[ $(/usr/bin/stat -f '%d' "$entry") != "$device" ]]; then
+            printf 'ERROR 削除対象の媒体を確認できません: %s\n' "$entry" >&2
+            return 1
+        fi
+        if ! /bin/rm -rfx -- "$entry"; then
+            printf 'ERROR 削除できません: %s（コピー未開始。一部の旧データは削除された可能性があります）\n' "$entry" >&2
+            return 1
+        fi
+    done
+}
+shuffle_plan_to_root() {
+    local destination_dir=$1 i j temporary prefix width=3
+    # Shuffle the complete file list once, keeping each source's snapshot with it.
+    for ((i=plan_count-1; i>0; i--)); do
+        j=$(((RANDOM * 32768 + RANDOM) % (i + 1)))
+        temporary=${plan_sources[i]}
+        plan_sources[i]=${plan_sources[j]}
+        plan_sources[j]=$temporary
+        temporary=${plan_stats[i]}
+        plan_stats[i]=${plan_stats[j]}
+        plan_stats[j]=$temporary
+    done
+    (( ${#plan_count} <= width )) || width=${#plan_count}
+    plan_dirs=("$destination_dir")
+    plan_dir_count=1
+    plan_targets=()
+    plan_operations=(d:0)
+    plan_operation_count=1
+    for ((i=0; i<plan_count; i++)); do
+        printf -v prefix '%0*d' "$width" "$((i + 1))" || return 1
+        plan_targets[i]="$destination_dir/$prefix ${plan_sources[i]##*/}"
+        plan_operations[plan_operation_count]="f:$i"
+        plan_operation_count=$((plan_operation_count + 1))
+    done
+}
+
+copy_tree() {
+    local source_dir="$1" destination_dir="$2" order="${3:-ascending}"
+    local entry name i j temporary size n=0
+    if [[ $order == shuffle ]]; then
+        if (( planning )); then
+            (( plan_operation_count == 0 )) || { printf 'ERROR シャッフル計画は空の状態から作成してください。\n' >&2; return 1; }
+            copy_tree "$source_dir" "$destination_dir" ascending || return 1
+            shuffle_plan_to_root "$destination_dir"
+        else
+            # The direct helper path also plans the whole tree before any copy.
+            (
+                planning=1
+                plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
+                plan_count=0 plan_bytes=0 plan_dir_count=0 plan_operation_count=0
+                copy_tree "$source_dir" "$destination_dir" shuffle || exit 1
+                [[ ! -L $destination_dir ]] || { printf 'ERROR コピー先フォルダがリンクです: %s\n' "$destination_dir" >&2; exit 1; }
+                mkdir -p "$destination_dir" || exit 1
+                execute_plan
+            )
+        fi
+        return
+    fi
+    [[ -r "$source_dir" && -x "$source_dir" ]] || { printf "ERROR フォルダを読めません: %s\n" "$source_dir" >&2; return 1; }
+    local entries=()
+    # globの名前順を基準にし、Macの管理用項目を先に除外します。
+    for entry in "$source_dir"/*; do
+        name="${entry##*/}"
+        if [[ $name == .* ]] && is_managed_name "$name"; then continue; fi
+        case "$name" in
+            .DS_Store|._*|.VolumeIcon.icns|.apdisk|.localized|\
+            .metadata_never_index|.com.apple.timemachine.donotpresent)
+                continue ;;
+        esac
+        if [[ -d "$entry" && ! -L "$entry" ]]; then
+            : # フォルダは再帰的に探索する。
+        elif [[ -f "$entry" && ! -L "$entry" ]]; then
+            case "$name" in
+                *.[mM][pP]3) ;;
+                *) continue ;;
+            esac
+        else
+            continue
+        fi
+        entries[n]="$entry"
+        n=$((n + 1))
+    done
+    case "$order" in
+        descending)
+            for ((i=0; i<n/2; i++)); do
+                j=$((n - 1 - i))
+                temporary="${entries[i]}"
+                entries[i]="${entries[j]}"
+                entries[j]="$temporary"
+            done ;;
+        ascending) ;;
+        *) printf 'ERROR 未対応の順序: %s\n' "$order" >&2; return 1 ;;
+    esac
+    if (( ! planning )) && [[ -L "$destination_dir" ]]; then
+        printf 'ERROR コピー先フォルダがリンクです: %s\n' "$destination_dir" >&2
+        return 1
+    fi
+    if (( planning )); then
+        plan_operations[plan_operation_count]="d:$plan_dir_count"
+        plan_operation_count=$((plan_operation_count + 1))
+        plan_dirs[plan_dir_count]="$destination_dir"
+        plan_dir_count=$((plan_dir_count + 1))
+    else
+        mkdir -p "$destination_dir" || return 1
+    fi
+    # macOSのBash 3.2でも空配列とset -uを両立させます。
+    for entry in ${entries[@]+"${entries[@]}"}; do
+        name="${entry##*/}"
+        if [[ -d "$entry" && ! -L "$entry" ]]; then
+            if (( ! planning )); then printf 'INFO フォルダ: %s\n' "$entry"; fi
+            copy_tree "$entry" "$destination_dir/$name" "$order" || return 1
+        else
+            # 同名のフォルダやリンクを経由した意図しない書き込みを防ぎます。
+            if (( ! planning )) && [[ -d "$destination_dir/$name" || -L "$destination_dir/$name" ]]; then
+                printf 'ERROR コピー先がフォルダまたはリンクです: %s\n' "$destination_dir/$name" >&2
+                return 1
+            fi
+            if (( ! planning )); then printf 'COPY %s\n' "$entry"; fi
+            if (( planning )); then
+                plan_operations[plan_operation_count]="f:$plan_count"
+                plan_operation_count=$((plan_operation_count + 1))
+                plan_sources[plan_count]="$entry"
+                plan_targets[plan_count]="$destination_dir/$name"
+                plan_stats[plan_count]=$(source_snapshot "$entry") || return 1
+                size=$(/usr/bin/stat -f '%z' "$entry") || return 1
+                plan_bytes=$((plan_bytes + size))
+                plan_count=$((plan_count + 1))
+            else
+                cp -pPX "$entry" "$destination_dir/$name" || return 1
+            fi
+        fi
+    done
+}
+
+execute_plan() {
+    local operation index current target parent i depth=-1 device=${1:-}
+    local ancestors=() identities=()
+    # Preserve the exact planned order, including directory creation.
+    for operation in "${plan_operations[@]}"; do
+        index="${operation#*:}"
+        # The traversal is depth-first. Keep the identities of the directories
+        # we created, and never follow a substituted parent into another tree.
+        if [[ $operation != d:0 ]]; then
+            case "$operation" in
+                d:*) target=${plan_dirs[index]} ;;
+                f:*) target=${plan_targets[index]} ;;
+                *) return 1 ;;
+            esac
+            parent=${target%/*}
+            while (( depth >= 0 )) && [[ ${ancestors[depth]} != "$parent" ]]; do depth=$((depth - 1)); done
+            (( depth >= 0 )) || return 1
+            for ((i=0; i<=depth; i++)); do
+                [[ ! -L ${ancestors[i]} ]] || { printf 'ERROR コピー先がリンクです: %s\n' "${ancestors[i]}" >&2; return 1; }
+            done
+            [[ $(/usr/bin/stat -f '%d:%i' "$parent") == "${identities[depth]}" ]] || {
+                printf 'ERROR コピー先フォルダが変更されました: %s\n' "$parent" >&2; return 1
+            }
+        fi
+        case "$operation" in
+            d:*)
+                [[ ! -L "${plan_dirs[index]}" ]] || { printf 'ERROR コピー先がリンクです。\n' >&2; return 1; }
+                if (( index == 0 )); then
+                    [[ -d "${plan_dirs[index]}" ]] || { printf 'ERROR コピー先のルートが見つかりません。\n' >&2; return 1; }
+                else
+                    # The parent was created earlier in the plan. Do not merge
+                    # into a retained folder through a FAT short-name alias.
+                    mkdir "${plan_dirs[index]}" || return 1
+                fi
+                depth=$((depth + 1))
+                ancestors[depth]=${plan_dirs[index]}
+                identities[depth]=$(/usr/bin/stat -f '%d:%i' "${ancestors[depth]}") || return 1
+                if [[ -z $device ]]; then device=${identities[depth]%%:*}; fi
+                [[ ! -L ${ancestors[depth]} && ${identities[depth]} == "$device:"* ]] || {
+                    printf 'ERROR コピー先の媒体またはフォルダが変更されました。\n' >&2; return 1
+                } ;;
+            f:*)
+                [[ -f "${plan_sources[index]}" && ! -L "${plan_sources[index]}" ]] || return 1
+                current=$(source_snapshot "${plan_sources[index]}") || return 1
+                [[ "$current" == "${plan_stats[index]}" ]] || { printf 'ERROR コピー中に元ファイルが変更されました: %s\n' "${plan_sources[index]}" >&2; return 1; }
+                [[ ! -e "${plan_targets[index]}" && ! -L "${plan_targets[index]}" ]] || { printf 'ERROR コピー先がすでに存在します: %s\n' "${plan_targets[index]}" >&2; return 1; }
+                printf 'COPY %s\n' "${plan_sources[index]}"
+                cp -pPX "${plan_sources[index]}" "${plan_targets[index]}" || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+main() {
+    local source_dir destination_dir mount_list order=ascending selected="" option
+    for option in "$@"; do
+        case "$option" in
+            --help|-h) usage >&3; return 0 ;;
+            --ascending) order=ascending ;;
+            --descending|--reverse|-r) order=descending ;;
+            --shuffle|-s) order=shuffle ;;
+            *) printf 'ERROR 不明な引数: %s\n' "$option" >&2; usage >&2; return 2 ;;
+        esac
+        if [[ -n "$selected" && "$selected" != "$order" ]]; then
+            printf 'ERROR コピー順は1種類だけ指定してください。\n' >&2
+            return 2
+        fi
+        selected="$order"
+    done
+    # Command substitution strips trailing newlines and could select a sibling.
+    cd -P . || return 1
+    source_dir=$PWD
+    [[ $source_dir != / && $source_dir -ef . ]] || { printf 'ERROR コピー元フォルダを確認できません。\n' >&2; return 1; }
+    destination_dir='/Volumes/SCR-B2'
+    mount_list="$(/sbin/mount)"
+
+    if [[ ! -d "$destination_dir" || -L "$destination_dir" ]] ||
+        ! printf '%s\n' "$mount_list" | /usr/bin/grep -Fq " on $destination_dir ("; then
+        printf 'ERROR SDカード「SCR-B2」が /Volumes/SCR-B2 にマウントされていません。\n' >&2
+        return 1
+    fi
+    destination_dir="$(cd "$destination_dir" && pwd -P)"
+    local answer original_device current_device
+    original_device=$(/usr/bin/stat -f '%d' "$destination_dir")
+
+    case "$destination_dir/" in
+        "$source_dir/"*)
+            printf 'ERROR コピー先がコピー元と同じか、その配下にあります。\n' >&2
+            return 1 ;;
+    esac
+    case "$source_dir/" in
+        "$destination_dir/"*)
+            printf 'ERROR SDカード内からは実行できません。\n' >&2
+            return 1 ;;
+    esac
+
+    printf 'INFO コピー元: %s\nINFO コピー先: %s\n' "$source_dir" "$destination_dir"
+    printf 'INFO コピー順: %s\n' "$order"
+    if [[ $order == shuffle ]]; then
+        printf 'INFO 配置: SDカード直下へ全曲を集約（連番 + 元のファイル名）\n'
+    fi
+
+    local capacity
+    planning=1
+    copy_tree "$source_dir" "$destination_dir" "$order"
+    planning=0
+    check_cleanup_capacity "$destination_dir"
+    check_retained_targets "$destination_dir" "$source_dir"
+    check_volume_names "$destination_dir" "$source_dir"
+    validate_plan
+    [[ ! -L $destination_dir && $(/usr/bin/stat -f '%d' "$destination_dir") == "$original_device" ]] || {
+        printf 'ERROR 事前検査中にSDカードが変更されました。\n' >&2
+        return 1
+    }
+    printf 'INFO 削除後のコピー対象: %s曲 / 合計 %s bytes\n' "$plan_count" "$plan_bytes"
+
+    if [[ ! -t 0 ]]; then
+        printf 'ERROR 削除確認にはターミナルからの実行が必要です。\n' >&2
+        return 1
+    fi
+    printf '\nINFO 警告: %s 内の利用者データ（隠し項目を含む）を削除します。直下のmacOS管理フォルダは保持します。\n' "$destination_dir"
+    printf 'INFO 本当に削除してよければ SCR-B2 と入力してください: '
+    if ! IFS= read -r answer || [[ "$answer" != 'SCR-B2' ]]; then
+        printf 'ABORT キャンセルしました。削除・コピーは行いません。\n'
+        return 0
+    fi
+
+    validate_plan
+    check_cleanup_capacity "$destination_dir"
+    # 確認中に取り外された場合などは削除しない。
+    mount_list="$(/sbin/mount)"
+    if [[ "$destination_dir" != '/Volumes/SCR-B2' ||
+          ! -d "$destination_dir" || -L "$destination_dir" ]] ||
+        ! printf '%s\n' "$mount_list" | /usr/bin/grep -Fq " on $destination_dir ("; then
+        printf 'ERROR SDカードの接続状態が変わったため中止します。\n' >&2
+        return 1
+    fi
+    current_device=$(/usr/bin/stat -f '%d' "$destination_dir")
+    if [[ "$original_device" != "$current_device" ]]; then
+        printf 'ERROR SDカードが変更されたため中止します。\n' >&2
+        return 1
+    fi
+
+    check_retained_targets "$destination_dir" "$source_dir"
+    printf 'START SDカードの利用者データを削除しています。\n'
+    clear_card_contents "$destination_dir" "$original_device" || return 1
+    if [[ -L $destination_dir || $(/usr/bin/stat -f '%d' "$destination_dir") != "$original_device" ]]; then
+        printf 'ERROR 消去後にSDカードの接続状態が変わったため、コピーを中止します。\n' >&2
+        return 1
+    fi
+    capacity=$(available_bytes "$destination_dir") || return 1
+    check_plan_capacity "$capacity"
+    printf 'INFO 削除が完了しました。MP3をコピーします。\n'
+    execute_plan "$original_device"
+    printf 'SUMMARY コピー完了: %s曲\n' "$plan_count"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    trap 'printf "ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n" "$LINENO" >&2' ERR
+    trap 'printf "ABORT 中断しました。\n" >&2; exit 130' INT
+    trap 'printf "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
+    main "$@" 3>&1 >&2
+fi

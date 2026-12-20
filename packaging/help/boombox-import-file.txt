@@ -1,0 +1,4 @@
+使い方: boombox-import-file [--dry-run] [--playlist NAME]
+カレントディレクトリ直下の音声ファイルと動画の音声をmacOSの「ミュージック」に登録します。元ファイルは変更しません。
+  --dry-run        登録予定を表示（登録なし）
+  --playlist NAME 通常プレイリストへ追加（なければ作成）

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.musicplaylist.recorder</string>
+<key>CFBundleName</key><string>Boombox Tools Record</string>
+<key>CFBundleExecutable</key><string>MusicPlaylistRecorder</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAppleMusicUsageDescription</key><string>アルバムやプレイリストの曲順とタイトルを読み、曲ごとの録音ファイルに番号を付けます。</string>
+<key>NSAppleEventsUsageDescription</key><string>アルバムの曲一覧と曲情報を「ミュージック」で確認し、録音時は曲ごとに再生と停止を制御します。</string>
+<key>NSAudioCaptureUsageDescription</key><string>「ミュージック」の再生音だけを取得し、アルバムやプレイリストの曲順に録音します。</string>
+<key>NSMicrophoneUsageDescription</key><string>BlackHoleの仮想オーディオ入力から「ミュージック」の再生音を録音します。</string>
+</dict></plist>

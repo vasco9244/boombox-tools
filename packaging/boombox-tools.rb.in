@@ -1,0 +1,37 @@
+class BoomboxTools < Formula
+  desc "Prepare music and write MP3 files to SD cards for boomboxes"
+  homepage "https://github.com/vasco9244/boombox-tools"
+  url "@RELEASE_ROOT@/boombox-tools-@VERSION@-arm64.tar.gz"
+  version "@VERSION@"
+  sha256 "@SHA256@"
+  license "GPL-3.0-or-later"
+  # Verified source commit: @COMMIT@
+  # BOTTLE
+  depends_on arch: :arm64
+  depends_on macos: :golden_gate
+  depends_on "ffmpeg"
+  depends_on "yt-dlp"
+
+  def install
+    files = %w[bin libexec Helpers Resources manifest.json]
+    libexec.install(*files)
+    bin.install_symlink Dir[libexec/"bin/*"]
+  end
+
+  test do
+    assert_predicate libexec/"Resources/LICENSE", :file?
+    assert_match "SPDX-License-Identifier: GPL-3.0-or-later", (libexec/"Resources/THIRD_PARTY_NOTICES.md").read
+    commands = %w[
+      boombox-tracks boombox-export boombox-record
+      boombox-import-file boombox-import-ytdlp boombox-info
+      boombox-orphans boombox-convert boombox-writesd
+    ]
+    assert_equal commands.sort, bin.children.map { |entry| entry.basename.to_s }.sort
+    commands.each do |command|
+      assert_equal "#{command} @VERSION@ (@COMMIT@)", shell_output("#{bin}/#{command} --version").strip
+    end
+    system bin/"boombox-tracks", "--self-test"
+    system bin/"boombox-convert"
+    system bin/"boombox-writesd", "--help"
+  end
+end

@@ -1,0 +1,261 @@
+#!/bin/bash
+# Prepare privately. Publication requires separate release and information approvals.
+set -euo pipefail
+export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
+umask 077
+repository=vasco9244/boombox-tools
+api_root="repos/$repository"
+fail() { echo "ERROR $*" >&2; exit 1; }
+hash_file() { shasum -a 256 < "$1" | cut -d' ' -f1; }
+sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]] || fail 'expected a full Git commit SHA'; }
+product_names() {
+    local templates=("$repo"/packaging/*.rb.in)
+    [[ ${#templates[@]} == 1 && -f ${templates[0]} ]] || fail 'expected one product template'
+    product=${templates[0]##*/}; product=${product%.rb.in}
+    case "$product" in boombox-tools) ;; *) fail 'unknown product';; esac
+    [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'expected a numeric product release tag vX.Y.Z'
+    version=${tag#v}
+    release_tag="$product-$tag"
+    notes="Boombox Tools $version prepares MP3 or AAC files from a Mac music library and writes MP3 files to SD cards for boomboxes.
+
+The prebuilt archives contain nine commands for Apple Silicon Macs running macOS 27 or later.
+
+[Corresponding source, including build and installation scripts](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)"
+    raw="$product-$version-arm64.tar.gz"
+    stem="$product--$version.arm64_golden_gate.bottle"
+    bottle="$product-$version.arm64_golden_gate.bottle.tar.gz"
+    recipe="Formula/$product.rb"
+    expected_names=("$raw" "$bottle" SHA256SUMS)
+}
+make_assets() {
+    local output=$1 verified=$2 name
+    mkdir "$output"
+    for name in "$raw" "$bottle"; do cp "$verified/$name" "$output/$name"; done
+    (cd "$output" && shasum -a 256 "$raw" "$bottle" > SHA256SUMS)
+    for name in "${expected_names[@]}"; do
+        [[ $(stat -f '%z' "$output/$name") -lt 2147483648 ]] || fail 'asset exceeds the GitHub file limit'
+    done
+}
+review_subject() {
+    local verified=$1 assets=$2
+    jq -n --arg repository "$repository" --arg product "$product" --arg tag "$release_tag" \
+       --arg commit "$(jq -er .commit "$verified/verification.json")" --arg raw "$(hash_file "$assets/$raw")" \
+       --arg bottle "$(hash_file "$assets/$bottle")" --arg sums "$(hash_file "$assets/SHA256SUMS")" \
+       --arg notes "$notes" --arg formula "$(hash_file "$verified/$product.rb")" \
+       '{repository:$repository,product:$product,tag:$tag,release_notes:$notes,source_commit:$commit,
+         raw_sha256:$raw,bottle_sha256:$bottle,checksums_sha256:$sums,formula_sha256:$formula}'
+}
+prepare() {
+    [[ $# == 6 ]] || fail 'usage: publish-release.sh prepare PRODUCT_REPO vX.Y.Z CI_DIR FINAL_BOTTLES ACCEPTANCE.json NEW_PRIVATE_STAGE'
+    repo=$(cd "$1" && pwd -P); tag=$2; product_names
+    local dest workdir
+    dest=$(cd "$(dirname "$6")" && pwd -P)/$(basename "$6")
+    [[ ! -e $dest && ! -L $dest ]] || fail 'stage already exists'
+    work=$(mktemp -d "${dest%/*}/.private-stage.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    workdir="$work/stage"
+    mkdir "$workdir"
+    bash "$repo/scripts/deliver.sh" "$tag" "$3" "$4" "$5" "$workdir/verified"
+    make_assets "$workdir/assets" "$workdir/verified"
+    review_subject "$workdir/verified" "$workdir/assets" | jq '{subject:.,features_approved:false,information_approved:false,
+        public_root:null,release_target:null,formula_base:null}' > "$workdir/review.json"
+    lockf -k "${dest%/*}/.release-stage.lock" /bin/bash -ec '[[ ! -e $2 && ! -L $2 ]] || exit 1; mv "$1" "$2"' save "$workdir" "$dest"
+    echo "Prepared private review $dest"
+}
+api() { gh api --hostname github.com "$@"; }
+remote_head() { api "$api_root/git/ref/heads/main" | jq -er '.object | select(.type=="commit") | .sha'; }
+release_lookup() {
+    # The authenticated listing includes drafts. Pagination and errors are significant.
+    api "$api_root/releases?per_page=100" --paginate --slurp | jq -ce --arg tag "$release_tag" \
+        '[.[][] | select(.tag_name==$tag)] | if length<=1 then (.[0] // {}) else error("duplicate release") end'
+}
+tags_for_release() {
+    api "$api_root/git/matching-refs/tags/$release_tag" | jq -ce --arg tag "refs/tags/$release_tag" '[.[]|select(.ref==$tag)]'
+}
+check_tag_target() {
+    local tags=$1 type point
+    jq -e 'length==1' <<<"$tags" >/dev/null || fail 'expected one release tag'
+    type=$(jq -er '.[0].object.type' <<<"$tags")
+    point=$(jq -er '.[0].object.sha' <<<"$tags"); sha "$point"
+    if [[ $type == tag ]]; then
+        point=$(api "$api_root/git/tags/$point" | jq -er --arg tag "$release_tag" 'select(.tag==$tag and .object.type=="commit") | .object.sha')
+    elif [[ $type != commit ]]; then
+        fail 'release tag does not refer to a commit'
+    fi
+    [[ $point == "$release_target" ]] || fail 'unexpected published tag target'
+}
+asset_snapshot() {
+    api "$api_root/releases/$release_id/assets?per_page=100" --paginate --slurp |
+        jq -ce 'add | if type=="array" then . else error("missing asset list") end'
+}
+asset_checks() {
+    local mode=$1 rows=$2 file digest
+    jq -e --arg raw "$raw" --arg bottle "$bottle" \
+        'all(.[]; .state=="uploaded" and (.label==null or .label=="") and (.name==$raw or .name==$bottle or .name=="SHA256SUMS"))
+         and ([.[].name]|length==(unique|length))' <<<"$rows" >/dev/null || fail 'unexpected asset or incomplete upload'
+    for file in "${expected_names[@]}"; do
+        digest=$(jq -r --arg f "$file" '.[]|select(.name==$f)|.digest' <<<"$rows")
+        if [[ -z $digest && $mode == partial ]]; then continue; fi
+        [[ $digest == "sha256:$(hash_file "$assets/$file")" ]] || fail "missing or conflicting asset $file"
+    done
+}
+check_release() {
+    jq -e --arg tag "$release_tag" --arg point "$release_target" --arg body "$notes" \
+        '.tag_name==$tag and .name==$tag and .target_commitish==$point and .prerelease==false and .body==$body
+         and (.id|type=="number")' <<<"$1" >/dev/null || fail 'existing release differs from reviewed metadata'
+}
+public_download() {
+    # Resolve curl before clearing the environment. -q disables the user config.
+    local curl_bin
+    curl_bin=$(command -v curl)
+    /usr/bin/env -i HOME="$work/empty" PATH=/usr/bin:/bin "$curl_bin" -q --fail --silent --show-error --location \
+        --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --output "$2" "$1"
+}
+check_formula() {
+    local head=$1 current prior
+    same_formula=false
+    if git -C "$tap" cat-file -e "$head:$recipe" 2>/dev/null; then
+        [[ $(git -C "$tap" ls-tree "$head" -- "$recipe") == '100644 blob '* ]] || fail 'unsafe current Formula mode'
+        git -C "$tap" show "$head:$recipe" > "$work/previous.rb"
+        if cmp -s "$work/previous.rb" "$verified/$product.rb"; then same_formula=true; return; fi
+        current=$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$work/previous.rb")
+        [[ $current =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'cannot establish the previous version'
+        prior=$(printf '%s\n' "$version" "$current" | sort -V | head -1)
+        [[ $prior == "$current" && $current != "$version" ]] || fail 'cannot replace a version or move a Formula backwards'
+    fi
+}
+update_formula() {
+    local head=$1 tree commit
+    [[ $(remote_head) == "$head" ]] || fail 'tap changed; fetch and review its new main before retrying'
+    if [[ $same_formula == true ]]; then
+        formula_commit=$(git -C "$tap" log -1 --first-parent --format=%H "$head" -- "$recipe")
+        sha "$formula_commit"
+        [[ $(git -C "$tap" rev-parse "$formula_commit:$recipe") == "$(git -C "$tap" rev-parse "$head:$recipe")" ]] || fail 'cannot identify the published Formula commit'
+        observed_main=$head; formula_action=already_current
+        echo "Already current $recipe $formula_commit"
+        return
+    fi
+    # Base the new tree on the whole audited public tree; change exactly one path.
+    tree=$(git -C "$tap" rev-parse "$head^{tree}")
+    jq -n --arg tree "$tree" --arg path "$recipe" --rawfile formula "$verified/$product.rb" \
+        '{base_tree:$tree,tree:[{path:$path,mode:"100644",type:"blob",content:$formula}]}' > "$work/tree.json"
+    cmp "$verified/$product.rb" <(jq -jr '.tree[0].content' "$work/tree.json") || fail 'Formula bytes changed in the API request'
+    tree=$(api "$api_root/git/trees" -X POST --input "$work/tree.json" | jq -er .sha); sha "$tree"
+    jq -n --arg tree "$tree" --arg parent "$head" --arg message "$release_tag" \
+        '{tree:$tree,parents:[$parent],message:$message,author:{name:"Homebrew Tap",email:"tap@example.invalid"},
+          committer:{name:"Homebrew Tap",email:"tap@example.invalid"}}' > "$work/commit.json"
+    commit=$(api "$api_root/git/commits" -X POST --input "$work/commit.json" | jq -er .sha); sha "$commit"
+    api "$api_root/git/refs/heads/main" -X PATCH -f sha="$commit" -F force=false |
+       jq -e --arg commit "$commit" '.object.sha==$commit' >/dev/null
+    formula_commit=$commit; observed_main=$commit; formula_action=advanced
+    echo "Updated $recipe $commit"
+}
+publish() {
+    [[ $# == 4 ]] || fail 'usage: publish-release.sh --publish PRODUCT_REPO PRIVATE_STAGE APPROVAL.json AUDITED_PUBLIC_REPO'
+    repo=$(cd "$1" && pwd -P)
+    local stage approval tip root remote tags rows file release
+    stage=$(cd "$2" && pwd -P); approval=$3; tap=$(cd "$4" && pwd -P)
+    [[ $stage != "$tap" && $stage != "$tap/"* ]] || fail 'private stage must be outside the public tap'
+    work=$(mktemp -d "${TMPDIR:-/tmp}/release-publish.XXXXXXXX")
+    record_dir=''
+    trap 'rm -rf -- "$work"; if [[ -n $record_dir ]]; then rm -f -- "$record_dir/.pending"; rmdir "$record_dir" 2>/dev/null || :; fi' EXIT
+    mkdir "$work/empty" "$work/bottles"
+    cp "$approval" "$work/approval.json"; approval="$work/approval.json"
+    tag="v$(jq -er '.version' "$stage/verified/verification.json")"; product_names
+    cp "$stage/verified/$stem.json" "$work/bottles/"
+    cp "$stage/verified/$bottle" "$work/bottles/$stem.tar.gz"
+    verified="$work/verified"; assets="$work/assets"
+    tip=$(git -C "$tap" rev-parse HEAD)
+    bash "$repo/scripts/deliver.sh" "$tag" "$stage/verified" "$work/bottles" "$stage/verified/acceptance.json" "$verified" \
+        --recheck-published "$tip"
+    make_assets "$assets" "$verified"
+    diff -qr "$assets" "$stage/assets" || fail 'reviewed assets have changed'
+    cmp "$verified/$product.rb" "$stage/verified/$product.rb" || fail 'reviewed Formula has changed'
+    review_subject "$verified" "$assets" > "$work/subject.json"
+    jq -e --slurpfile want "$work/subject.json" '.subject==$want[0] and .features_approved==true and .information_approved==true' \
+        "$approval" >/dev/null || fail 'feature and information publication approvals must match this release'
+    root=$(jq -er .public_root "$approval"); sha "$root"
+    release_target=$(jq -er .release_target "$approval"); sha "$release_target"
+    [[ $release_target == "$(jq -er .source_commit "$work/subject.json")" ]] || fail 'release target differs from the verified source commit'
+    base=$(jq -er .formula_base "$approval"); sha "$base"
+
+    [[ $(git -C "$tap" symbolic-ref --short HEAD) == main && -z $(git -C "$tap" status --porcelain --untracked-files=all) ]] || fail 'use a clean public main checkout'
+    remote=$(git -C "$tap" remote get-url origin)
+    case "$remote" in "https://github.com/$repository"|"https://github.com/$repository.git"|"git@github.com:$repository.git") ;; *) fail 'incorrect public tap origin';; esac
+    [[ $(git -C "$tap" rev-parse --is-shallow-repository) == false ]] || fail 'audit requires the full public history'
+    [[ $(git -C "$tap" rev-parse HEAD) == "$tip" ]] || fail 'publication checkout changed during recheck'
+    [[ $(git -C "$tap" rev-list --max-parents=0 "$tip") == "$root" ]] || fail 'unapproved tap history'
+    git -C "$tap" merge-base --is-ancestor "$release_target" "$base" || fail 'release tag target is outside approved history'
+    git -C "$tap" merge-base --is-ancestor "$base" "$tip" || fail 'checkout is outside approved history'
+    api "$api_root" | jq -e --arg repo "$repository" \
+       '.full_name==$repo and .private==false and .fork==false and .default_branch=="main"' >/dev/null || fail 'repository must already be the approved public tap'
+    [[ $(remote_head) == "$tip" ]] || fail 'fetch and fast-forward the audited public tap checkout before retrying'
+    check_formula "$tip"
+    [[ $base == "$tip" || $same_formula == true ]] || fail 'new main requires explicit Formula base review'
+    history="$stage/publication-results"
+    [[ ! -L $history ]] || fail 'private publication history may not be a symbolic link'
+    mkdir -p "$history"
+    record_dir=$(mktemp -d "$history/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+    release=$(release_lookup); tags=$(tags_for_release)
+    if [[ $release == '{}' ]]; then
+        [[ $same_formula == false && $(jq length <<<"$tags") == 0 ]] || fail 'unbound existing tag or Formula'
+        # Creating a release is permitted only if every required preflight passed.
+        api "$api_root/immutable-releases" | jq -e '.enabled==true' >/dev/null || fail 'repository release immutability is required'
+        release=$(api "$api_root/releases" -X POST -f tag_name="$release_tag" -f target_commitish="$release_target" \
+            -f name="$release_tag" -f body="$notes" -F draft=true -F prerelease=false -f make_latest=false)
+    fi
+    check_release "$release"
+    release_id=$(jq -r .id <<<"$release")
+    rows=$(asset_snapshot)
+    if [[ $(jq -r .draft <<<"$release") == true ]]; then
+        [[ $same_formula == false ]] || fail 'cannot repair a draft behind an active Formula'
+        if [[ $(jq length <<<"$tags") != 0 ]]; then check_tag_target "$tags"; fi
+        api "$api_root/immutable-releases" | jq -e '.enabled==true' >/dev/null || fail 'enable immutable releases before publishing'
+        asset_checks partial "$rows"
+        for file in "${expected_names[@]}"; do
+            if ! jq -e --arg file "$file" 'any(.[]; .name==$file)' <<<"$rows" >/dev/null; then
+                (cd "$assets" && gh release upload "$release_tag" "$file" --repo "github.com/$repository")
+            fi
+        done
+        release=$(api "$api_root/releases/$release_id")
+        check_release "$release"
+        [[ $(jq -r .draft <<<"$release") == true ]] || fail 'draft changed during upload'
+        asset_checks complete "$(asset_snapshot)"
+        # A tag can appear while a large upload is running. Verify the tag
+        # before the draft and its automatically generated source assets go live.
+        tags=$(tags_for_release)
+        if [[ $(jq length <<<"$tags") != 0 ]]; then check_tag_target "$tags"; fi
+        [[ $(remote_head) == "$tip" ]] || fail 'tap changed during upload; review before publishing draft'
+        release=$(api "$api_root/releases/$release_id" -X PATCH -F draft=false -f make_latest=false)
+    fi
+    check_release "$release"
+    jq -e '.draft==false and .immutable==true' <<<"$release" >/dev/null || fail 'published release is not immutable'
+    tags=$(tags_for_release)
+    check_tag_target "$tags"
+    asset_checks complete "$(asset_snapshot)"
+    for file in "${expected_names[@]}"; do
+        public_download "https://github.com/$repository/releases/download/$release_tag/$file" "$work/download"
+        cmp "$assets/$file" "$work/download" || fail "anonymous download disagrees for $file"
+    done
+    update_formula "$tip"
+    jq -n --slurpfile approval "$approval" --arg result_time "$(date -u +%FT%TZ)" \
+       --argjson id "$release_id" --arg url "https://github.com/$repository/releases/tag/$release_tag" \
+       --arg path "$recipe" --arg commit "$formula_commit" --arg head "$observed_main" --arg action "$formula_action" '
+       {schema_version:1,result:"verified",verified_at:$result_time,subject:$approval[0].subject,
+        features_approved:true,information_approved:true,public_root:$approval[0].public_root,
+        release_target:$approval[0].release_target,formula_base:$approval[0].formula_base,
+        release:{id:$id,url:$url},formula:{path:$path,commit:$commit,observed_main:$head,action:$action},
+        anonymous_assets:"passed"}' > "$record_dir/.pending"
+    mv "$record_dir/.pending" "$record_dir/result.json"
+    echo "Verified public release $release_tag"
+    echo "Private record $record_dir/result.json"
+    record_dir=''
+}
+main() {
+    case ${1:-} in
+        prepare) shift; prepare "$@";;
+        --publish) shift; publish "$@";;
+        *) fail 'use prepare for local review or --publish for an explicitly authorized release';;
+    esac
+}
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

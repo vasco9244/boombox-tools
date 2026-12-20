@@ -1,0 +1,3118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Boombox Tools CLI 1.0 envelope",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "command": {
+      "enum": [
+        "boombox-tracks",
+        "boombox-export",
+        "boombox-record",
+        "boombox-import-file",
+        "boombox-import-ytdlp",
+        "boombox-info",
+        "boombox-orphans",
+        "boombox-convert",
+        "boombox-writesd"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "enum": [
+        "query",
+        "plan",
+        "started",
+        "item_started",
+        "progress",
+        "item_finished",
+        "warning",
+        "result"
+      ]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "command",
+    "run_id",
+    "type",
+    "data"
+  ],
+  "$defs": {
+    "Library": {
+      "$defs": {
+        "Error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "item_id": {
+              "type": "string"
+            },
+            "stage": {
+              "type": "string"
+            },
+            "details": {
+              "type": "object",
+              "properties": {
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Collection"
+                  }
+                },
+                "os_status": {
+                  "type": "integer"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "exit_code": {
+                  "type": "integer"
+                }
+              },
+              "required": []
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ]
+        },
+        "Artifact": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "file",
+                "directory",
+                "log",
+                "session",
+                "protected_copy"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "item_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "item_id"
+          ]
+        },
+        "Collection": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "album",
+                "playlist"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9A-F]{16}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "artist": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "display_artist": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "name",
+            "artist",
+            "count"
+          ]
+        },
+        "Track": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9A-F]{16}$"
+            },
+            "title": {
+              "type": "string"
+            },
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "duration_seconds": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "source_sample_rate_hz": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "exclusiveMinimum": 0
+            },
+            "source_bit_depth": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "source_sample_format": {
+              "enum": [
+                "integer",
+                "float",
+                null
+              ]
+            },
+            "disc": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "track": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "ordinal",
+            "disc",
+            "track",
+            "duration_seconds",
+            "source_sample_rate_hz",
+            "source_bit_depth",
+            "source_sample_format"
+          ]
+        },
+        "Field": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "value"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "empty"
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "error"
+                },
+                "error": {
+                  "$ref": "#/$defs/Library/$defs/Error"
+                }
+              },
+              "required": [
+                "state",
+                "error"
+              ]
+            }
+          ]
+        },
+        "Selection": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "artist": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "class": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "persistent_id": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "database_id": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "cloud_status": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            },
+            "location": {
+              "$ref": "#/$defs/Library/$defs/Field"
+            }
+          },
+          "required": [
+            "name",
+            "artist",
+            "class",
+            "persistent_id",
+            "database_id",
+            "cloud_status",
+            "location"
+          ]
+        },
+        "Device": {
+          "type": "object",
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "sample_rate_hz": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "available": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "uid",
+            "name",
+            "sample_rate_hz",
+            "available"
+          ]
+        },
+        "Video": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string"
+            },
+            "video_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "artist": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?\\+09:00)?$"
+                }
+              ]
+            },
+            "source_codec": {
+              "type": "string"
+            },
+            "output_codec": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "site",
+            "video_id",
+            "title",
+            "artist",
+            "date",
+            "source_codec",
+            "output_codec"
+          ]
+        },
+        "Version": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "enum": [
+                "boombox-tracks",
+                "boombox-export",
+                "boombox-record",
+                "boombox-import-file",
+                "boombox-import-ytdlp",
+                "boombox-info",
+                "boombox-orphans"
+              ]
+            },
+            "version": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "schemas": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "version",
+            "commit",
+            "schemas",
+            "capabilities"
+          ]
+        },
+        "Check": {
+          "type": "object",
+          "properties": {
+            "component": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "component",
+            "state",
+            "required",
+            "message"
+          ]
+        },
+        "Orphan": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "classification": {
+              "enum": [
+                "candidate",
+                "missing_reference",
+                "unverified"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "classification"
+          ]
+        },
+        "Query": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "version"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Version"
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "environment"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Check"
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "collections"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Collection"
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "tracks"
+                },
+                "collection": {
+                  "$ref": "#/$defs/Library/$defs/Collection"
+                },
+                "track_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "total_duration_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "recording_duration_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "counts": {
+                  "type": "object",
+                  "required": [
+                    "export",
+                    "record",
+                    "excluded",
+                    "review"
+                  ],
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/Library/$defs/Track"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "enum": [
+                              "export",
+                              "record",
+                              "excluded",
+                              "review"
+                            ]
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "reason"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "collection",
+                "items",
+                "counts",
+                "track_count",
+                "total_duration_seconds",
+                "recording_duration_seconds"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "selection"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Selection"
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "devices"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Device"
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "video"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Video"
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "orphans"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Library/$defs/Orphan"
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            }
+          ]
+        },
+        "Target": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "album",
+                "playlist",
+                "file",
+                "directory",
+                "video",
+                "session"
+              ]
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "input_root": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output_root": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "name",
+            "input_root",
+            "output_root"
+          ]
+        },
+        "PlanItem": {
+          "type": "object",
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "action": {
+              "enum": [
+                "copy",
+                "record",
+                "import",
+                "add_to_playlist",
+                "mkdir",
+                "skip"
+              ]
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "path"
+              ]
+            },
+            "destination": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "item_id",
+            "ordinal",
+            "title",
+            "action",
+            "source",
+            "destination",
+            "reason_code"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "const": "skip"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reason_code": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Plan": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "enum": [
+                "export",
+                "record",
+                "import_file",
+                "import_video"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/Library/$defs/Target"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/PlanItem"
+              }
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "write_files",
+                  "control_music",
+                  "capture_audio",
+                  "add_to_music",
+                  "create_playlist",
+                  "add_to_playlist"
+                ]
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Error"
+              }
+            },
+            "mode": {
+              "const": "preview"
+            }
+          },
+          "required": [
+            "operation",
+            "target",
+            "digest",
+            "items",
+            "effects",
+            "warnings",
+            "mode"
+          ]
+        },
+        "Effect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "library_registration"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "verified",
+                    "failed",
+                    "unknown"
+                  ]
+                },
+                "track_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9A-F]{16}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "item_id",
+                "state",
+                "track_id",
+                "path"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "file_reference"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "verified",
+                    "failed",
+                    "unknown"
+                  ]
+                },
+                "track_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9A-F]{16}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "item_id",
+                "state",
+                "track_id",
+                "path"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "playlist_membership"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "verified",
+                    "failed",
+                    "unknown",
+                    "not_requested"
+                  ]
+                },
+                "track_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9A-F]{16}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "item_id",
+                "state",
+                "track_id",
+                "path"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "cloud_sync"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "const": "unknown"
+                },
+                "value": {
+                  "const": null
+                },
+                "observed_at": {
+                  "const": null
+                }
+              },
+              "required": [
+                "kind",
+                "item_id",
+                "state",
+                "value",
+                "observed_at"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "cloud_sync"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "const": "observed"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "observed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "kind",
+                "item_id",
+                "state",
+                "value",
+                "observed_at"
+              ]
+            }
+          ]
+        },
+        "Item": {
+          "type": "object",
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "succeeded",
+                "skipped",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Artifact"
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Error"
+              }
+            }
+          },
+          "required": [
+            "item_id",
+            "status",
+            "reason_code",
+            "artifacts",
+            "errors"
+          ]
+        },
+        "Result": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "succeeded",
+                "partial",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "reason": {
+              "enum": [
+                "completed",
+                "all_skipped",
+                "empty",
+                "partial",
+                "failed",
+                "usage",
+                "user_cancel",
+                "sigint",
+                "sigterm"
+              ]
+            },
+            "exit_code": {
+              "enum": [
+                0,
+                1,
+                2,
+                3,
+                130,
+                143
+              ]
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "succeeded": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "skipped": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cancelled": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "succeeded",
+                "skipped",
+                "failed",
+                "cancelled",
+                "pending"
+              ],
+              "additionalProperties": true
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Artifact"
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Error"
+              }
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Effect"
+              }
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Library/$defs/Item"
+              }
+            },
+            "query": {
+              "$ref": "#/$defs/Library/$defs/Query"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "exit_code",
+            "counts",
+            "artifacts",
+            "errors",
+            "effects"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "completed",
+                      "all_skipped",
+                      "empty"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "succeeded"
+                  },
+                  "exit_code": {
+                    "const": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "partial"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "partial"
+                  },
+                  "exit_code": {
+                    "const": 3
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "failed"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "exit_code": {
+                    "const": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "usage"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "exit_code": {
+                    "const": 2
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "sigint",
+                      "user_cancel"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "exit_code": {
+                    "const": 130
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "sigterm"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "exit_code": {
+                    "const": 143
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "query"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Library/$defs/Query"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "plan"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Library/$defs/Plan"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "export",
+                      "record",
+                      "import_file",
+                      "import_video"
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "operation",
+                  "total"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "item_started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "ordinal": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "ordinal"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "progress"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "completed": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unit": {
+                    "enum": [
+                      "items",
+                      "bytes",
+                      "seconds"
+                    ]
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "stage",
+                  "completed",
+                  "total",
+                  "unit"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "item_finished"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Library/$defs/Item"
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "warning"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Library/$defs/Error"
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "result"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Library/$defs/Result"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "result"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-tracks"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "collections",
+                      "tracks"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-export"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "collections",
+                      "export"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-record"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "collections",
+                      "devices",
+                      "record"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-info"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "selection"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-orphans"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "orphans"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-import-file"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "import_file"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-import-ytdlp"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "video",
+                      "import_video"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Card": {
+      "$defs": {
+        "Error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "item_id": {
+              "type": "string"
+            },
+            "stage": {
+              "type": "string"
+            },
+            "details": {
+              "type": "object",
+              "properties": {
+                "os_status": {
+                  "type": "integer"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "exit_code": {
+                  "type": "integer"
+                }
+              },
+              "required": []
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ]
+        },
+        "Artifact": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "file",
+                "directory",
+                "log"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "item_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "item_id"
+          ]
+        },
+        "Version": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "enum": [
+                "boombox-convert",
+                "boombox-writesd"
+              ]
+            },
+            "version": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "schemas": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "version",
+            "commit",
+            "schemas",
+            "capabilities"
+          ]
+        },
+        "Check": {
+          "type": "object",
+          "properties": {
+            "component": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "available",
+                "unavailable",
+                "unknown"
+              ]
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "component",
+            "state",
+            "required",
+            "message"
+          ]
+        },
+        "Query": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "version"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/Version"
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "environment"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/Check"
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "items"
+              ]
+            }
+          ]
+        },
+        "Target": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "file",
+                "directory",
+                "volume"
+              ]
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "input_root": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output_root": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "name",
+            "input_root",
+            "output_root"
+          ]
+        },
+        "PlanItem": {
+          "type": "object",
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "action": {
+              "enum": [
+                "copy",
+                "convert",
+                "mkdir",
+                "skip"
+              ]
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "path"
+              ]
+            },
+            "destination": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^/"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "item_id",
+            "ordinal",
+            "title",
+            "action",
+            "source",
+            "destination",
+            "reason_code"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "const": "skip"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reason_code": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "SD": {
+          "type": "object",
+          "properties": {
+            "volume_id": {
+              "type": "string"
+            },
+            "mount_path": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "label": {
+              "const": "SCR-B2"
+            },
+            "delete_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "delete_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "copy_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "copy_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "required_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "capacity_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "order": {
+              "enum": [
+                "ascending",
+                "descending",
+                "shuffle"
+              ]
+            }
+          },
+          "required": [
+            "volume_id",
+            "mount_path",
+            "label",
+            "delete_count",
+            "delete_bytes",
+            "copy_count",
+            "copy_bytes",
+            "required_bytes",
+            "capacity_bytes",
+            "order"
+          ]
+        },
+        "Plan": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "convert",
+                    "write_sd"
+                  ]
+                },
+                "target": {
+                  "$ref": "#/$defs/Card/$defs/Target"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/PlanItem"
+                  }
+                },
+                "effects": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "write_files",
+                      "erase_volume_contents"
+                    ]
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/Error"
+                  }
+                },
+                "mode": {
+                  "const": "preview"
+                },
+                "sd": {
+                  "$ref": "#/$defs/Card/$defs/SD"
+                }
+              },
+              "required": [
+                "operation",
+                "target",
+                "digest",
+                "items",
+                "effects",
+                "warnings",
+                "mode"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "const": "write_sd"
+                },
+                "target": {
+                  "$ref": "#/$defs/Card/$defs/Target"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/PlanItem"
+                  }
+                },
+                "effects": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "write_files",
+                      "erase_volume_contents"
+                    ]
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Card/$defs/Error"
+                  }
+                },
+                "mode": {
+                  "const": "prepared"
+                },
+                "sd": {
+                  "$ref": "#/$defs/Card/$defs/SD"
+                },
+                "plan_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "challenge": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "operation",
+                "target",
+                "digest",
+                "items",
+                "effects",
+                "warnings",
+                "mode",
+                "sd",
+                "plan_id",
+                "expires_at",
+                "challenge"
+              ]
+            }
+          ],
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "write_sd"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              },
+              "then": {
+                "required": [
+                  "sd"
+                ]
+              }
+            }
+          ]
+        },
+        "Effect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "sd_write"
+                },
+                "state": {
+                  "enum": [
+                    "unchanged",
+                    "changed",
+                    "unknown"
+                  ]
+                },
+                "deleted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "copied": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "state",
+                "deleted",
+                "copied"
+              ]
+            }
+          ]
+        },
+        "Item": {
+          "type": "object",
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "succeeded",
+                "skipped",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Artifact"
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Error"
+              }
+            }
+          },
+          "required": [
+            "item_id",
+            "status",
+            "reason_code",
+            "artifacts",
+            "errors"
+          ]
+        },
+        "Result": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "succeeded",
+                "partial",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "reason": {
+              "enum": [
+                "completed",
+                "all_skipped",
+                "empty",
+                "partial",
+                "failed",
+                "usage",
+                "user_cancel",
+                "sigint",
+                "sigterm"
+              ]
+            },
+            "exit_code": {
+              "enum": [
+                0,
+                1,
+                2,
+                3,
+                130,
+                143
+              ]
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "succeeded": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "skipped": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cancelled": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "succeeded",
+                "skipped",
+                "failed",
+                "cancelled",
+                "pending"
+              ],
+              "additionalProperties": true
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Artifact"
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Error"
+              }
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Effect"
+              }
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Card/$defs/Item"
+              }
+            },
+            "query": {
+              "$ref": "#/$defs/Card/$defs/Query"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "exit_code",
+            "counts",
+            "artifacts",
+            "errors",
+            "effects"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "completed",
+                      "all_skipped",
+                      "empty"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "succeeded"
+                  },
+                  "exit_code": {
+                    "const": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "partial"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "partial"
+                  },
+                  "exit_code": {
+                    "const": 3
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "failed"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "exit_code": {
+                    "const": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "usage"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "exit_code": {
+                    "const": 2
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "sigint",
+                      "user_cancel"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "exit_code": {
+                    "const": 130
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "sigterm"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "exit_code": {
+                    "const": 143
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "query"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Card/$defs/Query"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "plan"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Card/$defs/Plan"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "convert",
+                      "write_sd"
+                    ]
+                  },
+                  "total": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "operation",
+                  "total"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "item_started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "ordinal": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "ordinal"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "progress"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "completed": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unit": {
+                    "enum": [
+                      "items",
+                      "bytes",
+                      "seconds"
+                    ]
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "stage",
+                  "completed",
+                  "total",
+                  "unit"
+                ]
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "item_finished"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Card/$defs/Item"
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "warning"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Card/$defs/Error"
+              }
+            },
+            "required": [
+              "seq"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "result"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/Card/$defs/Result"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "result"
+              }
+            },
+            "not": {
+              "required": [
+                "seq"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-convert"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "convert"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "boombox-writesd"
+              },
+              "type": {
+                "enum": [
+                  "query",
+                  "plan",
+                  "started"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "version",
+                      "environment",
+                      "write_sd"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "command": {
+        "enum": [
+          "boombox-convert",
+          "boombox-writesd"
+        ]
+      }
+    }
+  },
+  "then": {
+    "$ref": "#/$defs/Card"
+  },
+  "else": {
+    "$ref": "#/$defs/Library"
+  }
+}

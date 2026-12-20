@@ -1,0 +1,240 @@
+#!/bin/bash
+# Exercise the ordinary CLI on images created by this process. Requires macOS.
+set -euo pipefail
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+case "${1:-}" in
+    --playlist) [[ $# == 4 ]]; audio=$(cd "$3" && pwd -P); out=$4 ;;
+    --collisions) [[ $# == 3 ]]; out=$3 ;;
+    *) fail 'usage: --collisions WRITE NEW_EVIDENCE | --playlist WRITE MP3_DIRECTORY NEW_EVIDENCE' ;;
+esac
+mode=$1
+cli=$2
+here=$(cd "$(dirname "$0")" && pwd -P)
+[[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]]
+card=/Volumes/SCR-B2
+[[ ! -e $card && ! -L $card ]] || fail 'SCR-B2 already present; refusing to use or detach it'
+mkdir "$out"; out=$(cd "$out" && pwd -P)
+work=$(mktemp -d "${TMPDIR:-/tmp}/scrb2-image.XXXXXXXX"); work=$(cd "$work" && pwd -P)
+mkdir "$work/input"
+input="$work/input"
+card_image="$work/card.dmg"; input_image="$work/source.dmg"
+field() { /usr/bin/plutil -extract "$2" raw -o - "$1" 2>/dev/null; }
+# Match the exact backing path and its entity. Do not trust a label or a reused disk number.
+image_entity() {
+    local image=$1 mount=$2 i=0 j path where node
+    /usr/bin/hdiutil info -plist > "$work/images.plist" || return 1
+    while path=$(field "$work/images.plist" "images.$i.image-path"); do
+        if [[ $path == "$image" ]]; then
+            j=0
+            while node=$(field "$work/images.plist" "images.$i.system-entities.$j.dev-entry"); do
+                where=$(field "$work/images.plist" "images.$i.system-entities.$j.mount-point") || where=
+                if [[ $where == "$mount" ]]; then printf '%s\n' "$node"; return 0; fi
+                j=$((j+1))
+            done
+        fi
+        i=$((i+1))
+    done
+    return 1
+}
+verify_card() {
+    local node
+    node=$(image_entity "$card_image" "$card") || return 1
+    [[ $node == /dev/disk* && ! -L $card ]] || return 1
+    /usr/sbin/diskutil info -plist "$card" > "$work/card.plist" || return 1
+    [[ $(field "$work/card.plist" DeviceNode) == "$node" &&
+       $(field "$work/card.plist" BusProtocol) == 'Disk Image' &&
+       $(field "$work/card.plist" MountPoint) == "$card" &&
+       $(field "$work/card.plist" FilesystemType) == exfat &&
+       $(field "$work/card.plist" VolumeName) == SCR-B2 ]]
+}
+cleanup() {
+    local rc=$? pair image mount node
+    trap - EXIT
+    cd "$out" || exit 1
+    for pair in card input; do
+        if [[ $pair == card ]]; then image=$card_image; mount=$card; else image=$input_image; mount=$input; fi
+        if node=$(image_entity "$image" "$mount"); then /usr/bin/hdiutil detach -quiet "$node" || rc=1; fi
+    done
+    # Do not recurse through a mount, or remove images still attached elsewhere.
+    /usr/bin/hdiutil info -plist > "$work/images.plist" || exit 1
+    if /usr/bin/grep -Fq "$work/" "$work/images.plist"; then
+        echo "FAIL image still attached; retained $work" >&2; exit 1
+    fi
+    /bin/rm -rf -- "$work"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+/usr/bin/xcrun swiftc -module-cache-path "$work/modules" "$here/terminal_input.swift" -o "$work/terminal-driver"
+/usr/bin/hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname SCR-B2 "$card_image"
+[[ ! -e $card && ! -L $card ]] || fail 'SCR-B2 appeared before mount'
+/usr/bin/hdiutil attach -quiet -nobrowse "$card_image"
+verify_card || fail 'new image is not the SCR-B2 mount'
+cp "$work/card.plist" "$out/card.plist"
+# Keep the cwd on the verified filesystem for every setup change.
+(
+    cd "$card"; verify_card
+    mkdir -p .TemporaryItems/qa track.mp3
+    printf retained > .TemporaryItems/qa/marker
+    printf old > track.mp3/old
+    printf sentinel > old-file
+)
+old_intact() {
+    verify_card && [[ $(cat "$card/old-file") == sentinel &&
+        $(cat "$card/track.mp3/old") == old && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
+}
+run_cli() (
+    local dir=$1 label=$2 action=$3 log="$out/$2.log" pid rc=0 i
+    shift 3
+    cd "$dir"; verify_card || fail 'card identity changed before starting command'
+    mkfifo "$work/in"; exec 3<>"$work/in"; /bin/rm "$work/in"
+    : > "$work/terminal"
+    "$work/terminal-driver" "$cli" "$@" <&3 3>&- > "$work/terminal" 2>&1 &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
+    for ((i=0;i<1200;i++)); do
+        if grep -Fq 'と入力してください:' "$work/terminal"; then
+            [[ $action != reject ]] || fail 'collision reached confirmation prompt'
+            verify_card || fail 'image changed before answering prompt'
+            if [[ $action == approve ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
+            break
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    (( i < 1200 )) || fail 'timed out waiting for terminal'
+    wait "$pid" || rc=$?
+    trap - EXIT
+    tr -d '\r' < "$work/terminal" > "$log"
+    exec 3>&-
+    if [[ $action == reject ]]; then
+        [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
+    else
+        [[ $rc == 0 ]] && grep -Fq 'と入力してください:' "$log" || fail "$label: CLI failed (exit $rc)"
+    fi
+)
+if [[ $mode == --playlist ]]; then
+    names=('001 First.mp3' '002 Second.mp3' '003 Third.mp3')
+    for name in "${names[@]}"; do [[ -s $audio/$name ]]; done
+    run_cli "$audio" playlist approve
+    grep '^COPY ' "$out/playlist.log" > "$out/copy-order.txt"
+    : > "$work/expected"
+    for name in "${names[@]}"; do printf 'COPY %s/%s\n' "$audio" "$name" >> "$work/expected"; done
+    diff -u "$work/expected" "$out/copy-order.txt"
+    verify_card
+    for name in "${names[@]}"; do cmp "$audio/$name" "$card/$name"; done
+    (cd "$card"; shasum -a 256 -- "${names[@]}") > "$out/on-card.sha256"
+    [[ ! -e "$card/old-file" && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
+    grep -Fq 'SUMMARY コピー完了: 3曲' "$out/playlist.log"
+    echo 'PASS COPY 001 -> 002 -> 003; three byte comparisons' | tee "$out/result.txt"
+    exit 0
+fi
+
+/usr/bin/hdiutil create -quiet -size 64m -fs 'Case-sensitive Journaled HFS+' -volname CASEINPUT "$input_image"
+/usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$input" "$input_image"
+image_entity "$input_image" "$input" >/dev/null || fail 'case-sensitive source mount mismatch'
+cd "$input"
+mkdir files dirs mixed valid
+printf different > files/Track.mp3; printf case > files/track.mp3
+[[ ! files/Track.mp3 -ef files/track.mp3 ]] || fail 'source must distinguish case'
+# Exercise the other side of the converter's filesystem-dependent test.
+# On this case-sensitive image both output names must survive.
+(
+    mkdir convert && cd convert
+    ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.1' -c:a alac Track.m4a
+    ffmpeg -nostdin -v error -f lavfi -i 'sine=frequency=880:duration=0.1' -c:a flac track.flac
+    "${cli%/*}/boombox-convert" > "$out/convert.log" 2>&1
+    [[ -s work/Track.mp3 && -s work/track.mp3 && ! work/Track.mp3 -ef work/track.mp3 ]]
+    echo 'PASS distinct MP3 names on case-sensitive output'
+)
+mkdir dirs/Album dirs/album; printf A > dirs/Album/A.mp3; printf B > dirs/album/B.mp3
+mkdir mixed/Song.MP3; printf X > mixed/Song.MP3/song.mp3; printf Y > mixed/song.mp3
+for fixture in files dirs mixed; do
+    case $fixture in
+        files) left=Track.mp3; right=track.mp3; order=--ascending ;;
+        dirs) left=Album; right=album; order=--descending ;;
+        mixed) left=Song.MP3; right=song.mp3; order=--ascending ;;
+    esac
+    run_cli "$input/$fixture" "$fixture" reject "$order"
+    for item in "$left" "$right"; do grep -Fq "$input/$fixture/$item" "$out/$fixture.log"; done
+    grep -Fq "$card/" "$out/$fixture.log"
+    old_intact || fail "old card changed in $fixture"
+done
+# On exFAT this spelling names the retained directory. Source filtering
+# normally drops it; also verify the independent destination-identity guard.
+impl=$(/bin/realpath "$cli")
+if [[ -f ${impl%/bin/*}/libexec/boombox-writesd ]]; then impl=${impl%/bin/*}/libexec/boombox-writesd; fi
+[[ "$card/.tEmPoRaRyItEmS" -ef "$card/.TemporaryItems" ]]
+if /bin/bash -c '
+    source "$1"
+    plan_operations=(d:0 d:1)
+    plan_dirs=("$2" "$2/.tEmPoRaRyItEmS")
+    check_retained_targets "$2" "$3"
+' test "$impl" "$card" "$input" > "$out/retained-alias.log" 2>&1; then
+    fail 'retained directory alias was accepted'
+fi
+grep -Fq "$input/.tEmPoRaRyItEmS" "$out/retained-alias.log"
+grep -Fq "$card/.TemporaryItems" "$out/retained-alias.log"
+old_intact || fail 'alias check changed card'
+# A legal 255-character source name becomes too long after the shuffle prefix.
+mkdir long-name
+printf -v long_name '%0251d.mp3' 0
+printf song > "long-name/$long_name"
+run_cli "$input/long-name" long-name-shuffle reject --shuffle
+grep -Fq 'コピー先に作成できない名前です' "$out/long-name-shuffle.log"
+grep -Fq "$input/long-name/$long_name" "$out/long-name-shuffle.log"
+old_intact || fail 'long shuffled name changed card before confirmation'
+
+mkdir -p valid/A valid/B valid/.tEmPoRaRyItEmS/qa
+printf replacement > valid/track.mp3
+printf a > valid/A/song.mp3; printf b > valid/B/song.mp3
+printf unwanted > valid/.tEmPoRaRyItEmS/qa/leak.mp3
+run_cli "$input/valid" shuffle-cancel cancel --shuffle
+grep -Fq ABORT "$out/shuffle-cancel.log"
+if grep -Eq '^(START|COPY) ' "$out/shuffle-cancel.log"; then fail 'shuffle cancellation started a destructive operation'; fi
+old_intact || fail 'shuffle cancellation changed card'
+run_cli "$input/valid" cancel cancel
+grep -Fq ABORT "$out/cancel.log"; old_intact || fail 'cancel changed card'
+run_cli "$input/valid" replace approve; verify_card
+for rel in track.mp3 A/song.mp3 B/song.mp3; do cmp "valid/$rel" "$card/$rel"; done
+[[ ! -e "$card/old-file" && $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
+grep -Fq 'SUMMARY コピー完了: 3曲' "$out/replace.log"
+
+# The same basenames in separate albums must coexist in one shuffled SD root.
+shuffle_inputs=("$input/valid/track.mp3" "$input/valid/A/song.mp3" "$input/valid/B/song.mp3")
+shasum -a 256 -- "${shuffle_inputs[@]}" > "$out/shuffle-sources.sha256"
+run_cli "$input/valid" shuffle approve --shuffle; verify_card
+grep '^COPY ' "$out/shuffle.log" > "$out/shuffle-copy-order.txt"
+seen=(0 0 0)
+shuffle_targets=()
+copied=0
+while IFS= read -r line; do
+    source=${line#COPY }
+    index=-1
+    for i in 0 1 2; do
+        if [[ $source == "${shuffle_inputs[i]}" ]]; then index=$i; break; fi
+    done
+    (( index >= 0 )) || fail 'shuffle copied an unexpected input'
+    [[ ${seen[index]} == 0 ]] || fail 'shuffle repeated an input'
+    seen[index]=1
+    copied=$((copied+1))
+    printf -v prefix '%03d' "$copied"
+    target="$prefix ${source##*/}"
+    [[ -f "$card/$target" && ! -L "$card/$target" ]] || fail 'shuffled output is not a regular root file'
+    cmp "$source" "$card/$target"
+    shuffle_targets[$((copied-1))]=$target
+done < "$out/shuffle-copy-order.txt"
+[[ $copied == 3 && ${seen[*]} == '1 1 1' ]] || fail 'shuffle omitted an input'
+(
+    shopt -s nullglob
+    files=("$card"/*.[mM][pP]3)
+    [[ ${#files[@]} == 3 ]] || fail 'unexpected number of root MP3s after shuffle'
+)
+[[ ! -e "$card/A" && ! -e "$card/B" && ! -e "$card/track.mp3" &&
+   $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
+shasum -a 256 -c "$out/shuffle-sources.sha256" > "$out/shuffle-source-check.log"
+(cd "$card"; shasum -a 256 -- "${shuffle_targets[@]}") > "$out/shuffle-on-card.sha256"
+grep -Fq 'SUMMARY コピー完了: 3曲' "$out/shuffle.log"
+cd "$out"
+echo 'PASS three pre-prompt collisions; cancellation; replacement; flat global shuffle with duplicate basenames; retained directory' | tee result.txt

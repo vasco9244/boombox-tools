@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.musictracks</string>
+<key>CFBundleName</key><string>Boombox Tools Tracks</string>
+<key>CFBundleExecutable</key><string>MusicTracks</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAppleMusicUsageDescription</key>
+<string>アルバムとプレイリストの曲一覧・曲順を読み取って表示します。</string>
+<key>NSAppleEventsUsageDescription</key>
+<string>アルバムの曲順を確認するため、「ミュージック」の現在の曲一覧と曲情報を読み取ります。</string>
+</dict></plist>

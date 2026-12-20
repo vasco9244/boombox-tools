@@ -1,0 +1,110 @@
+#!/bin/zsh
+
+if (( $# == 1 )) && [[ "$1" == --help || "$1" == -h ]]; then
+    print -r -- "使い方: ${0:t}
+macOSの「ミュージック」で選択した1曲の情報を表示します。"; exit 0
+fi
+if (( $# != 0 )); then print -u2 -- 'ERROR 引数は指定できません。'; exit 2; fi
+if ! result=$(/usr/bin/osascript <<'APPLESCRIPT'
+tell application "Music"
+    set selectedTracks to selection
+
+    if (count of selectedTracks) is not 1 then
+        error "ERROR 「ミュージック」で曲を1曲だけ選択してください"
+    end if
+
+    set t to item 1 of selectedTracks
+
+    set outputText to ""
+    set hadError to false
+
+    try
+        set outputText to outputText & "name: " & my valueText(name of t) & linefeed
+    on error errMsg
+        log "ERROR name: " & errMsg
+        set hadError to true
+        set outputText to outputText & "name: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "artist: " & my valueText(artist of t) & linefeed
+    on error errMsg
+        log "ERROR artist: " & errMsg
+        set hadError to true
+        set outputText to outputText & "artist: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "album: " & my valueText(album of t) & linefeed
+    on error errMsg
+        log "ERROR album: " & errMsg
+        set hadError to true
+        set outputText to outputText & "album: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "class: " & my valueText(class of t as text) & linefeed
+    on error errMsg
+        log "ERROR class: " & errMsg
+        set hadError to true
+        set outputText to outputText & "class: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "persistent ID: " & my valueText(persistent ID of t) & linefeed
+    on error errMsg
+        log "ERROR persistent ID: " & errMsg
+        set hadError to true
+        set outputText to outputText & "persistent ID: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "database ID: " & my valueText(database ID of t as text) & linefeed
+    on error errMsg
+        log "ERROR database ID: " & errMsg
+        set hadError to true
+        set outputText to outputText & "database ID: N/A" & linefeed
+    end try
+
+    try
+        set outputText to outputText & "cloud status: " & my valueText(cloud status of t as text) & linefeed
+    on error errMsg
+        log "ERROR cloud status: " & errMsg
+        set hadError to true
+        set outputText to outputText & "cloud status: N/A" & linefeed
+    end try
+
+    try
+        set loc to location of t
+
+        if loc is missing value then
+            set outputText to outputText & "location: N/A" & linefeed
+        else
+            set outputText to outputText & "location: " & (loc as text) & linefeed
+            set outputText to outputText & "POSIX path: " & POSIX path of loc & linefeed
+        end if
+    on error errMsg
+        log "ERROR location: " & errMsg
+        set hadError to true
+        set outputText to outputText & "location: N/A" & linefeed
+    end try
+
+    if hadError then return "ERROR" & linefeed & outputText
+    return "OK" & linefeed & outputText
+end tell
+on valueText(value)
+    if value is missing value or value is "" then return "N/A"
+    return value as text
+end valueText
+APPLESCRIPT
+); then
+    print -u2 -- 'ERROR 選択した曲の情報を取得できませんでした。'
+    exit 1
+fi
+case "$result" in
+    OK$'\n'?*|ERROR$'\n'?*) ;;
+    *) print -u2 -- 'ERROR 選択した曲の情報が不完全です。'; exit 1 ;;
+esac
+outcome=${result%%$'\n'*}
+print -r -- "${result#*$'\n'}"
+[[ "$outcome" == OK ]]

@@ -1,0 +1,4 @@
+使い方: boombox-import-ytdlp [--best] [--dry-run] [--cookies-from-browser BROWSER[:PROFILE]] [--playlist NAME] [--title TITLE] [--artist ARTIST] [--album ALBUM] URL
+yt-dlpが対応するサイトの動画1件から音声を取り込み、macOSの「ミュージック」に登録します。
+--dry-run では、音源のダウンロードや登録をせずに、ライブラリの登録状態を確認します。
+この場合も、必要に応じてサイトから動画情報を取得します。

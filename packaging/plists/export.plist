@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.musicplaylist.exporter</string>
+<key>CFBundleName</key><string>Boombox Tools Export</string>
+<key>CFBundleExecutable</key><string>MusicPlaylistExporter</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAppleMusicUsageDescription</key>
+<string>アルバムやプレイリストの曲順、ファイルの場所、DRM状態を読み取り、保護されていない音楽をコピーします。</string>
+<key>NSAppleEventsUsageDescription</key>
+<string>アルバムの書き出し対象を確認するため、「ミュージック」の現在の曲一覧と曲情報を読み取ります。</string>
+</dict></plist>
