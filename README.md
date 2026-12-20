@@ -8,9 +8,15 @@ CDの取り込みや曲情報、プレイリストの編集には「ミュージ
 
 ## はじめに
 
-バージョン `1.0.1` には、音源の登録からSDカードへの書き込みまでを扱う[9つのコマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
+開発版 `1.1.0` には、音源の登録からSDカードへの書き込みまでを扱う[10コマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
 
 [必要なソフトウェアと権限](ENVIRONMENT.md)を確認してください。
+
+表紙の処理にはmacOSの標準機能を使用します。FFmpeg、yt-dlpはHomebrewが依存関係として導入します。公開中の1.0.1には、以下の設定・ロスレス出力・複数形式の書き込みは含まれません。開発版の試用は「ソースから試す」を参照してください。
+
+Homebrewは、Macでソフトウェアのインストールや更新に使うツールです。初めて使う方は、[Homebrewの公式サイト](https://brew.sh/ja/)の手順に沿ってインストールし、最後に表示される案内に従って初期設定を済ませてください。
+
+ターミナルで `brew --version` を実行し、バージョンが表示されれば準備完了です。
 
 ### Homebrewでインストールする
 
@@ -23,7 +29,7 @@ brew install vasco9244/boombox-tools/boombox-tools
 brew test vasco9244/boombox-tools/boombox-tools
 ```
 
-9コマンドをまとめて導入します。FFmpegとyt-dlpはHomebrewが依存関係として管理します。更新や削除の前にすべてのコマンドを終了してください。更新には `brew update` と `brew upgrade vasco9244/boombox-tools/boombox-tools`、削除には `brew uninstall vasco9244/boombox-tools/boombox-tools` を使います。
+10コマンドをまとめて導入します。FFmpegとyt-dlpはHomebrewが依存関係として管理します。更新や削除の前にすべてのコマンドを終了してください。更新には `brew update` と `brew upgrade vasco9244/boombox-tools/boombox-tools`、削除には `brew uninstall vasco9244/boombox-tools/boombox-tools` を使います。
 
 ### ソースから試す
 
@@ -72,15 +78,52 @@ boombox-export --dry-run --playlist "ラジカセ用"
 
 録音する曲がある場合は、変換前に同じ作業フォルダで[試し録音と全長録音](LIBRARY.md#再生音を録音する)を行います。録音時は曲ごとにピークを確認し、24bitに収まらない曲だけ全チャンネルを一緒に減衰させます。すでに音が割れたファイルの修復はできません。
 
+### 録音も加える場合
+
+変換の前に、同じ作業フォルダで次の順に実行します。書き出しと録音は逆順でも使えます。
+
+```sh
+boombox-export --playlist "ラジカセ用"
+boombox-record --dry-run --playlist "ラジカセ用"
+boombox-record --playlist "ラジカセ用"
+boombox-convert
+```
+
+**書き出しと録音の間でフォルダを空にしないでください。** 共通のM3U8に完成分が曲順で集まります。中断したときはセッションJSON、完了記録、完成曲と作業データを残し、表示されたセッションJSONを `boombox-record --resume` に渡します。
+
+書き出し・録音時に表紙がなければ、同じ曲の「ミュージック」の画像を探します。JPEGは再圧縮せず、PNG・WebPは白背景のJPEGにします。画像だけの失敗は警告し、音声と元の画像を保ちます。以前の出力の無変換コピーには画像を追加しません。補完し直す場合は、新しい空フォルダで書き出し・録音からやり直します。
+
 ### AACで保存したいとき
 
-同じ作業フォルダで `boombox-convert --aac` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`work/001 曲名.m4a` と `work/001 曲名.mp3` は共存できます。**SDカードへ書き込むのはMP3だけです。**
+同じ作業フォルダで `boombox-convert --aac` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`work/001 曲名.m4a` と `work/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
 
 どちらのモードでも無変換コピーではタグ・ジャケットも含めて元の内容を保ちます。復号ピークが0 dBFSを超えても警告だけで、音量は変えません。WAV・AIFFは対象外です。[形式別の処理と注意点](SD-CARD.md)を参照してください。
 
+### 機器に合わせる
+
+設定がない場合はMP3 VBR V0、媒体名 `SCR-B2`、昇順・階層維持です。例として、FLAC対応機でAAC・MP3もそのまま聴く場合は次のようにします。
+
+```sh
+boombox-convert --flac --passthrough aac,mp3
+(cd work && boombox-writesd --volume MUSIC --flac --passthrough aac,mp3 --dry-run)
+```
+
+AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `work/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
+
+繰り返し使うときは `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。機器の説明書に合わせて上限を指定します。`HiRes` は設定の名前です。
+
+```sh
+boombox-config --show HiRes
+boombox-config --register HiRes
+boombox-convert --profile HiRes
+(cd work && boombox-writesd --profile HiRes --dry-run)
+```
+
+`boombox-config --path` で保存先を確認できます。初回保存時に `~/.config/boombox-tools/config.json` を作ります。絶対パスの `XDG_CONFIG_HOME` があればその下の `boombox-tools/config.json` を使います。更新・削除・再導入でも設定は残ります。初期化は `boombox-config --reset` で確認後に行います。移行には[設定の書き出しと取り込み](CLI-SPEC.md#個人設定)を使い、媒体は再確認してください。
+
 ### 3. SDカードに書き込む
 
-**消去を承認するとカード上の利用者データが隠し項目も含めて削除されます。** 必要なデータを退避し、専用のカードを用意してください。書き込み先は `/Volumes/SCR-B2` に固定しています。
+**消去を承認するとカード上の利用者データが隠し項目も含めて削除されます。** 必要なデータを退避し、専用のカードを用意してください。未設定なら書き込み先は `/Volumes/SCR-B2` です。先に `boombox-writesd --dry-run` で曲順と消去範囲を確認してください。
 
 先ほど表示された作業フォルダの `work` をターミナルで開き、以下のどれか1つを実行します。すでにMP3がそろっていれば、そのフォルダから始められます。
 
@@ -90,7 +133,7 @@ boombox-export --dry-run --playlist "ラジカセ用"
 | 逆順 | `boombox-writesd --descending` | フォルダごとに名前の降順 |
 | 全曲シャッフル | `boombox-writesd --shuffle` | 全フォルダの曲に連番を付けてカード直下に集約 |
 
-コピー元、コピー先、曲数、合計容量を確認してください。何も入力せずにReturnを押すと取り消せます。**`SCR-B2` と入力して確定すると消去が始まります。** 途中で中断しても消去済みのデータは戻りません。再生順はお使いのラジカセでも確認してください。
+コピー元、コピー先、曲数、合計容量を確認してください。何も入力せずにReturnを押すと取り消せます。**毎回、表示された媒体名（既定は `SCR-B2`）を入力して確定すると消去が始まります。** 途中で中断しても消去済みのデータは戻りません。再生順はお使いのラジカセでも確認してください。
 
 ## 収録コマンド
 
@@ -102,11 +145,18 @@ boombox-export --dry-run --playlist "ラジカセ用"
 | 選択中の1曲の情報を表示する | `boombox-info` |
 | ローカルの音源を曲番号付きで書き出す | `boombox-export` |
 | 対象曲の再生音を録音する | `boombox-record` |
-| MP3またはAACを作業フォルダにそろえる | `boombox-convert` |
-| MP3をSDカードに書き込む | `boombox-writesd` |
+| 再生機器ごとに設定を保存する | `boombox-config` |
+| MP3・AAC・FLAC・ALACを作業フォルダにそろえる | `boombox-convert` |
+| 選んだ形式の音源をSDカードに書き込む | `boombox-writesd` |
 | ライブラリの参照とファイルの差異を調べる | `boombox-orphans` |
 
 `--help` で使い方、`--version` で版とビルド元を確認できます。ライブラリの整理はカード作成には不要です。診断結果からゴミ箱に移す操作は、対象を確認し、明示的に承認した場合に限ります。
+
+## 確認できている範囲
+
+1.0.0の開発時にMP3の200曲をSDカードへ書き込み、全件の読み戻しとSCR-B2での再生を確認しました。1.1.0での合成音源の変換試験や仮想exFAT媒体の試験は、実際のSDカード・USBメモリーへの書き込みや各機種での再生と分けて扱います。すべての機器での再生や順序は保証できません。
+
+[GitHub Issues](https://github.com/vasco9244/boombox-tools/issues) で正常動作と不具合の両方の報告を歓迎します。機種名、ツールの版、媒体の種類、音声形式・設定と実際の結果をお知らせください。個人情報や音源の添付は不要です。
 
 ## 詳細
 

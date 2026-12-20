@@ -1,6 +1,6 @@
 # Boombox Tools の配布と検証
 
-Boombox Tools 1.0.1 は、9つのコマンドを含む1つのHomebrewパッケージとして配布する。Formula名は `boombox-tools`。この手順では、専用のHomebrewで配布候補を作成し、インストールしたコマンドを検証する。
+Boombox Tools 1.1.0 は、10コマンドを含む1つのHomebrewパッケージとして配布する。Formula名は `boombox-tools`。この手順では、専用のHomebrewで配布候補を作成し、インストールしたコマンドを検証する。
 
 ## 初版のソースを確定する
 
@@ -23,7 +23,7 @@ bash distribution/scripts/build-release-candidate.sh "$PWD" "$CI_DIR" "$ISOLATED
 (cd "$CANDIDATE" && shasum -a 256 -c SHA256SUMS)
 ```
 
-原本から bottle を作成し、最終候補を再導入して `brew test`、全ファイルの照合、署名検証、9コマンドのリンク先・版・コミット・ヘルプを確認する。`Formula/boombox-tools.rb` と `archives/` の原本・最終 bottle は一組で保管する。`bottles/` の検証用 JSON と各種ログは非公開とする。
+原本から bottle を作成し、最終候補を再導入して `brew test`、全ファイルの照合、署名検証、10コマンドのリンク先・版・コミット・ヘルプを確認する。`Formula/boombox-tools.rb` と `archives/` の原本・最終 bottle は一組で保管する。`bottles/` の検証用 JSON と各種ログは非公開とする。
 
 ## 隔離試験
 
