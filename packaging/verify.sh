@@ -17,7 +17,7 @@ actual=$(bash "$here/inventory.sh" "$PWD" | /usr/bin/jq -cS .)
     exit 1
 }
 for app in Helpers/*.app; do /usr/bin/codesign --verify --strict "$app"; done
-for file in Helpers/*.app/Contents/MacOS/* libexec/boombox-import-{file,ytdlp} libexec/native-io; do
+for file in Helpers/*.app/Contents/MacOS/* libexec/boombox-import-{file,ytdlp} libexec/native-io libexec/boombox-config; do
     [[ -x $file ]] || exit 1
     /usr/bin/codesign --verify --strict "$file"
     sig=$(/usr/bin/codesign -dvv "$file" 2>&1)
@@ -31,10 +31,10 @@ for file in Helpers/*.app/Contents/MacOS/* libexec/boombox-import-{file,ytdlp} l
 done
 for app in Helpers/*.app; do [[ $(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist") == 27.0 ]]; done
 entries=(bin/*)
-[[ ${#entries[@]} == 9 ]] || exit 1
-for name in boombox-{export,record,tracks,info,orphans,import-file,import-ytdlp,convert,writesd}; do
+[[ ${#entries[@]} == 10 ]] || exit 1
+for name in boombox-{export,record,tracks,info,orphans,import-file,import-ytdlp,convert,writesd,config}; do
     [[ -x bin/$name ]] || exit 1
 done
-for name in boombox-{info,import-file,import-ytdlp,convert,writesd}; do
+for name in boombox-{info,import-file,import-ytdlp,convert,writesd,config}; do
     [[ -x libexec/$name ]] || exit 1
 done

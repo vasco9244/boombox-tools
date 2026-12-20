@@ -22,7 +22,7 @@ commit=$(jq -er .commit "$pkg/manifest.json")
 keg="$prefix/$rack/$version"
 mkdir -p "$prefix/bin" "$keg/bin"
 cp -Rp "$pkg/." "$keg/libexec"
-commands=(boombox-{tracks,export,record,import-file,import-ytdlp,info,orphans,convert,writesd})
+commands=(boombox-{tracks,export,record,import-file,import-ytdlp,info,orphans,convert,writesd,config})
 entries=("$pkg"/bin/*)
 [[ ${#entries[@]} == ${#commands[@]} ]] || exit 1
 for name in "${commands[@]}"; do
@@ -45,7 +45,7 @@ done
     reject env PATH=/usr/bin:/bin BOOMBOX_TOOLS_PATH=/usr/bin:/bin "$work/移設後/bin/boombox-convert" 2>err
     grep -q FFmpeg err
 )
-echo 'PASS nine public commands and audio conversion in relocated Homebrew layout'
+echo 'PASS ten public commands and audio conversion in relocated Homebrew layout'
 for file in "$pkg"/bin/*; do "$file" --help >/dev/null; "$file" --version | grep -Fq "${file##*/} "; done
 "$pkg/bin/boombox-tracks" --self-test >/dev/null &
 pid=$!

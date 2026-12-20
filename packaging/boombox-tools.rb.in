@@ -1,5 +1,5 @@
 class BoomboxTools < Formula
-  desc "Prepare music and write MP3 files to SD cards for boomboxes"
+  desc "Prepare music and write audio to removable media for boomboxes"
   homepage "https://github.com/vasco9244/boombox-tools"
   url "@RELEASE_ROOT@/boombox-tools-@VERSION@-arm64.tar.gz"
   version "@VERSION@"
@@ -24,13 +24,16 @@ class BoomboxTools < Formula
     commands = %w[
       boombox-tracks boombox-export boombox-record
       boombox-import-file boombox-import-ytdlp boombox-info
-      boombox-orphans boombox-convert boombox-writesd
+      boombox-orphans boombox-convert boombox-writesd boombox-config
     ]
     assert_equal commands.sort, bin.children.map { |entry| entry.basename.to_s }.sort
     commands.each do |command|
       assert_equal "#{command} @VERSION@ (@COMMIT@)", shell_output("#{bin}/#{command} --version").strip
     end
     system bin/"boombox-tracks", "--self-test"
+    ENV["XDG_CONFIG_HOME"] = (testpath/"settings").to_s
+    system bin/"boombox-config", "--path"
+    refute_predicate testpath/"settings", :exist?
     system bin/"boombox-convert"
     system bin/"boombox-writesd", "--help"
   end

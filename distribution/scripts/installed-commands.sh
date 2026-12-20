@@ -1,10 +1,11 @@
 #!/bin/bash
 # Source this file from the builder and from the isolated receiver tests.
-commands=(boombox-{tracks,export,record,import-file,import-ytdlp,info,orphans,convert,writesd})
+commands=(boombox-{tracks,export,record,import-file,import-ytdlp,info,orphans,convert,writesd,config})
 
 check_installed_commands() (
     set -euo pipefail
     local prefix=$1 keg=$2 version=$3 commit=$4 cmd executable result
+    if [[ $version == 1.0.1 ]]; then commands=("${commands[@]:0:9}"); fi
     [[ $commit =~ ^[0-9a-f]{40}$ && $keg == "$prefix/Cellar/boombox-tools/$version" ]] || exit 1
     jq -e --arg version "$version" '
         .source.versions | .stable==$version and ((has("version_scheme") | not) or .version_scheme==0)

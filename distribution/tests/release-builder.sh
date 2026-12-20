@@ -11,7 +11,7 @@ prefix="$work/brew"
 mkdir -p "$prefix"/{bin,Library/Taps,Cellar} ci/expanded project/packaging
 : > project/packaging/boombox-tools.rb.in
 printf '%s\n' '{"product":"boombox-tools"}' > ci/expanded/manifest.json
-printf '%s\n' '{"automated":"passed","version":"1.0.1-dev"}' > ci/verification.json
+printf '%s\n' '{"automated":"passed","version":"1.1.0-dev"}' > ci/verification.json
 cat > "$prefix/bin/brew" <<'STUB'
 #!/bin/bash
 set -eu
@@ -48,7 +48,7 @@ rm "$prefix/bin/boombox-writesd"
 
 # Exercise the on-disk Homebrew link layout. No physical device or brew needed.
 source "$here/scripts/installed-commands.sh"
-version=1.0.1
+version=1.1.0
 commit=0123456789abcdef0123456789abcdef01234567
 keg="$prefix/Cellar/boombox-tools/$version"
 mkdir -p "$keg"/{bin,libexec/bin}
@@ -58,7 +58,7 @@ for cmd in "${commands[@]}"; do
     cat > "$keg/libexec/bin/$cmd" <<'CMD'
 #!/bin/bash
 case "$1" in
-    --version) echo "${0##*/} 1.0.1 (0123456789abcdef0123456789abcdef01234567)";;
+    --version) echo "${0##*/} 1.1.0 (0123456789abcdef0123456789abcdef01234567)";;
     --help) exit 0;;
     *) exit 2;;
 esac
@@ -68,7 +68,7 @@ CMD
     ln -s "$keg/bin/$cmd" "$prefix/bin/$cmd"
 done
 verify() { check_installed_commands "$prefix" "$keg" "$version" "$commit"; }
-[[ ${#commands[@]} == 9 ]]
+[[ ${#commands[@]} == 10 ]]
 verify
 cp "$keg/INSTALL_RECEIPT.json" "$work/good-receipt"
 jq 'del(.source.versions.version_scheme)' "$work/good-receipt" > "$keg/INSTALL_RECEIPT.json"
@@ -78,7 +78,7 @@ for change in '.source.versions.version_scheme=1' '.source.versions.stable="1.0.
     if verify; then exit 1; fi
 done
 cp "$work/good-receipt" "$keg/INSTALL_RECEIPT.json"
-echo 'PASS fresh 1.0.1 installation with Homebrew defaults, invalid receipts rejected'
+echo 'PASS fresh 1.1.0 installation with Homebrew defaults, invalid receipts rejected'
 touch "$keg/bin/unexpected"
 if verify; then exit 1; fi
 rm "$keg/bin/unexpected"
@@ -88,4 +88,4 @@ ln -sfn "$keg/bin/boombox-record" "$prefix/bin/boombox-record"
 verify
 printf '%s\n' '#!/bin/bash' 'echo invalid' > "$keg/libexec/bin/boombox-record"
 if verify; then exit 1; fi
-echo 'PASS nine commands, incorrect links, unexpected entries and incorrect versions'
+echo 'PASS ten commands, incorrect links, unexpected entries and incorrect versions'

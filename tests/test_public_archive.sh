@@ -7,7 +7,7 @@ umask 077
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 package=${BOOMBOX_TEST_PACKAGE:-$root/build/dev-current}
-product=$(jq -er .product "$package/manifest.json"); version=1.0.1
+product=$(jq -er .product "$package/manifest.json"); version=$(<VERSION)
 work=$(mktemp -d "${TMPDIR:-/tmp}/public-archive-test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/stage" "$work/bottles" "$work/tree"

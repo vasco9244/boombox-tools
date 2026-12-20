@@ -16,6 +16,8 @@ mkdir -p "$out"/{bin,Resources/help}
 bash scripts/build-native.sh "$out" "$scratch"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 flags=(-swift-version 5 -O -target arm64-apple-macosx27.0 -sdk "$sdk" -module-cache-path "$scratch/modules")
+xcrun swiftc "${flags[@]}" src/profile.swift -o "$out/libexec/boombox-config"
+codesign --force --sign - "$out/libexec/boombox-config"
 xcrun swiftc "${flags[@]}" src/native_io.swift -o "$out/libexec/native-io"
 codesign --force --sign - "$out/libexec/native-io"
 install -m 755 packaging/boombox-convert packaging/boombox-writesd "$out/libexec/"
@@ -34,7 +36,7 @@ for kind in file video; do
     codesign --force --sign - "$out/libexec/$name"
 done
 install -m 755 packaging/boombox-info "$out/libexec/boombox-info"
-for name in boombox-{export,record,tracks,info,orphans,import-file,import-ytdlp,convert,writesd}; do
+for name in boombox-{export,record,tracks,info,orphans,import-file,import-ytdlp,convert,writesd,config}; do
     install -m 755 packaging/launch.sh "$out/bin/$name"
 done
 bash packaging/inventory.sh "$out" > "$scratch/files.json"

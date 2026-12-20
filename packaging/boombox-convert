@@ -2,16 +2,18 @@
 # カレントディレクトリ以下をworkへ再帰変換。元ファイル・既存出力は保持。
 set -uo pipefail
 usage() {
-    printf '使い方: %s [--aac]\n' "${0##*/}"
-    printf '%s\n' \
-        'カレントディレクトリと全サブフォルダのM4A・FLACを、フォルダ構成を保って./work以下のMP3（VBR V0）に変換します。大文字の拡張子も対象です。' \
-        '元からMP3の曲もworkに無変換コピーします。--aacではM4A・FLACからAAC（M4A）だけを作成し、MP3入力は対象外です。SD書き込みはMP3のみ。' \
-        '新規AACはAAC-LC、目標256 kbps。既存AACは--aacでファイルごと無変換コピーします。無変換時の0 dBFS超過は警告のみで音量を変えません。' \
-        '新規エンコードでは出力の全長を浮動小数点で復号し、0 dBFSを超えた曲だけ元音源から一定量下げて再変換します。初回を含め最大4回。検査失敗や超過が残る曲は保存しません。' \
-        '変換には1曲分の一時コピーを使います。再変換前と保存前に入力音源を照合し、変更や確認不能を検出した曲は保存しません。' \
-        'ルートのworkフォルダ（大文字・小文字を区別しない）・隠し項目・シンボリックリンクは対象外。work内の既存の通常ファイルはSKIP。保存名が衝突する入力は両方ともエラー。保存先のリンク・ディレクトリもエラー。入力はすべて保持します。' \
-        '出力先の親フォルダがシンボリックリンクや通常のファイルの場合はエラー。' \
-        '新規保存できない曲や、M4A・MP3の音声データの欠落、FLACの総サンプル数の不一致を検出した曲は失敗に数え、他の曲を続けます。失敗があれば終了コード1、引数ミスは2。'
+    cat <<'HELP'
+使い方: boombox-convert [--profile 名前] [--mp3|--aac|--flac|--alac|--format 形式]
+  --bitrate kbps  新規MP3のCBR（既定はVBR V0）。新規AACはAAC-LC、目標256 kbps。
+  --passthrough aac,mp3  無変換を追加許可する形式（none で解除）
+  --copy-only  対応4形式を無変換のみで選曲
+  --max-bitrate kbps（既存MP3・AAC） --max-sample-rate Hz --max-bit-depth bit
+  --channels preserve|stereo|exclude   多チャンネルを維持・ステレオ化・除外
+現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）から work/ に階層を保って保存します。
+元音源と既存の出力は保持します。旧出力は後で書き込み対象になるため事前に確認してください。
+既定はMP3。許可した形式で条件に合うものは表紙も含めファイルごとコピーします。
+AAC・MP3からロスレスへの変換とMP3からAACへの変換はしません。
+HELP
 }
 ensure_output_directory() {
     local remaining="${1#./}" current=. component
@@ -31,12 +33,24 @@ ensure_output_directory() {
     done
 }
 if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then usage; exit 0; fi
-format=MP3 suffix=mp3 decoder=mp3float
-if [[ $# == 1 && $1 == --aac ]]; then
-    format=AAC suffix=m4a decoder=aac
-elif [[ $# != 0 ]]; then
-    printf 'ERROR 引数を確認してください。\n' >&2; usage >&2; exit 2
-fi
+profile="$(dirname "$0")/boombox-config"
+settings=$("$profile" resolve convert "$@") || exit $?
+printf 'INFO 既存のworkは保持されます。書き込み前に残存音源を確認してください。\nINFO 設定 %s\n' "$settings" >&2
+bitrate=$(/usr/bin/jq -r '.bitrate // 0' <<< "$settings") || exit 1
+native="$(dirname "$0")/native-io"
+# Inspect physical packets on the private copy independently of decoding.
+# Edit lists change playback, not the number of packets in the sample table.
+check_packets() {
+    local probe=(ffprobe -v error -select_streams a:0)
+    if [[ $kind != MP3 ]]; then probe+=(-ignore_editlist 1); fi
+    "${probe[@]}" -show_entries packet=pos,size,flags:stream=nb_frames -of compact "$1" |
+        "$native" check-packets "$kind" "$1"
+}
+
+audio_plan() {
+    ffprobe -v error -protocol_whitelist file -format_whitelist mov,mp3,flac -show_streams -show_format -of json -i "$1" |
+        "$profile" decide "$settings" "${1##*.}" convert
+}
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then printf 'ERROR FFmpegが必要です。\n' >&2; exit 1; fi
 temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') || exit 1
 probe= probe_key=
@@ -56,8 +70,8 @@ trap cleanup EXIT
 trap 'printf "ABORT 中断しました。\n" >&2; exit 130' INT
 trap 'printf "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
 # Finish discovery before converting anything; NUL separators preserve every path.
-types=(-iname '*.m4a' -o -iname '*.flac')
-if [[ $format == MP3 ]]; then types+=(-o -iname '*.mp3'); fi
+mkdir "$temp_dir/source" || exit 1
+types=(-iname '*.m4a' -o -iname '*.flac' -o -iname '*.mp3')
 if ! find -P . \( -ipath './work' -o \( -name '.*' ! -name . \) \) -prune -o \
     -type f \( "${types[@]}" \) -print0 > "$temp_dir/inputs"; then
     printf 'ERROR 対象ファイルを列挙できません。変換は行いません。\n' >&2
@@ -67,8 +81,29 @@ if [[ ! -s "$temp_dir/inputs" ]]; then printf 'INFO 対象ファイルなし\n' 
 # Group the outputs by their real destination directory. Probe names on that
 # filesystem: case folding and Unicode equivalence can differ across mounts.
 inputs=() outputs=() parents=() blocked=() skip_only=()
-count=0
+count=0 excluded=0 failed=0 copied=0
+plans=() stamps=()
+stamp_input() { /usr/bin/stat -f '%d:%i:%z:%.9Fm' "$1"; }
 while IFS= read -r -d '' input; do
+    if ! stamp=$(stamp_input "$input") || ! plan=$(audio_plan "$input"); then
+        printf 'ERROR %s (入力の音声形式を確認できません)\n' "$(describe "$input")" >&2
+        failed=$((failed + 1)); continue
+    fi
+    read -r action reason kind _ _ _ planned_frames format suffix _ <<< "$plan"
+    if [[ $action == exclude ]]; then
+        # Damaged media must not be reported as a policy decision.
+        if [[ $kind != FLAC ]] && ! check_packets "$input" ||
+            ! decoded=$(ffmpeg -nostdin -v error -xerror -i "$input" -map 0:a:0 -c:a pcm_s16le -stats_enc_pre pipe:1 \
+                -stats_enc_pre_fmt '{samp}' -f null - | awk '!/^[0-9]+$/ {exit 1} {n+=$1} END {printf "%.0f", n}') ||
+            [[ $decoded == 0 || ( $kind == FLAC && $planned_frames != 0 && $decoded != "$planned_frames" ) ]]; then
+            printf 'ERROR [audio.invalid] 復号または全長確認に失敗 %s\n' "$(describe "$input")" >&2
+            failed=$((failed+1)); continue
+        fi
+        printf 'EXCLUDE %s [%s] %s → %s\n' "$(describe "$input")" "$reason" "$kind" "$format" >&2
+        excluded=$((excluded + 1)); continue
+    fi
+    plans[count]=$plan
+    stamps[count]=$stamp
     relative_input=${input#./}
     output=./work/${relative_input%.*}.$suffix
     parent=${output%/*}
@@ -144,33 +179,34 @@ same_parent() {
     local parent=${output%/*}
     ensure_output_directory "$parent" && [[ $(/usr/bin/stat -f '%d-%i' "$parent") == "${parents[i]}" ]]
 }
-native="$(dirname "$0")/native-io"
-mkdir "$temp_dir/source" || exit 1
-# Inspect physical packets on the private copy independently of decoding.
-# Edit lists change playback, not the number of packets in the sample table.
-check_packets() {
-    local probe=(ffprobe -v error -select_streams a:0)
-    if [[ $kind != MP3 ]]; then probe+=(-ignore_editlist 1); fi
-    "${probe[@]}" -show_entries packet=pos,size,flags:stream=nb_frames -of compact "$1" |
-        "$native" check-packets "$kind" "$1"
-}
-
 # Encoder input is always the private copy. Count unresampled source frames
 # independently of delay/padding and any rate conversion in the output.
 encode_audio() {
     local source=$1 gain=$2
     local cmd=(ffmpeg -hide_banner -loglevel error -nostdin -xerror -abort_on empty_output_stream -n
-        -i "$source" -map 0:a:0 -map '0:v?' -map_metadata 0)
+        -i "$source" -map 0:a:0 -map_metadata 0)
+    if (( cover >= 0 )); then
+        cmd+=(-map "0:$cover" -c:v copy -disposition:v attached_pic -metadata:s:v:0 'comment=Cover (front)')
+    fi
+    if [[ $channels != "$source_channels" ]]; then cmd+=(-ac "$channels"); fi
+    if [[ $rate != "$original_rate" ]]; then cmd+=(-ar "$rate"); fi
     if [[ $gain != 1 ]]; then cmd+=(-af "volume=$gain:precision=double"); fi
     if [[ $format == AAC ]]; then
         # Avoid rounding the edit list to milliseconds at either boundary.
-        cmd+=(-c:a aac -profile:a aac_low -b:a 256k -ar "$rate" -movie_timescale "$rate"
+        cmd+=(-c:a aac -profile:a aac_low -b:a 256k -movie_timescale "$rate"
             -stats_enc_pre:a:0 "$temp_dir/aac.frames" -stats_enc_pre_fmt:a:0 '{samp}')
+    elif [[ $format == MP3 ]]; then
+        cmd+=(-c:a libmp3lame)
+        if (( bitrate )); then cmd+=(-b:a "${bitrate}k"); else cmd+=(-q:a 0); fi
+        cmd+=(-id3v2_version 3)
     else
-        cmd+=(-c:a libmp3lame -q:a 0 -id3v2_version 3)
+        local sample16=s16 sample32=s32
+        if [[ $format == ALAC ]]; then sample16=s16p; sample32=s32p; fi
+        if [[ $format == ALAC ]]; then cmd+=(-c:a alac -movie_timescale "$rate"); else cmd+=(-c:a flac); fi
+        if (( bits == 16 )); then cmd+=(-sample_fmt "$sample16"); else cmd+=(-sample_fmt "$sample32" -bits_per_raw_sample "$bits"); fi
     fi
-    cmd+=(-c:v copy -disposition:v attached_pic "$ready")
-    if [[ $expected == 0 && $format == MP3 ]]; then "${cmd[@]}"; return; fi
+    cmd+=("$ready")
+    if [[ $expected == 0 && $format == MP3 && $channels == "$source_channels" && $rate == "$original_rate" ]]; then "${cmd[@]}"; return; fi
     frames=$("${cmd[@]}" -map 0:a:0 -c:a pcm_s16le -stats_enc_pre pipe:1 \
         -stats_enc_pre_fmt '{samp}' -f null - |
         awk '!/^[0-9]+$/ {exit 1} {n += $1} END {printf "%.0f", n}') || return 1
@@ -202,7 +238,7 @@ output_samples() {
                       else $encoded == ($ideal|floor) or $encoded == ($ideal|ceil) end)) |
               .duration_ts * .channels
             else
-              select(.codec_name == "mp3") | (.time_base | split("/") | map(tonumber)) as $tb |
+              select(.codec_name == "mp3" and .channels == $channels and .sample_rate == $rate) | (.time_base | split("/") | map(tonumber)) as $tb |
               (.duration_ts * $tb[0] * (.sample_rate | tonumber) / $tb[1] | round) * .channels
             end | select(. > 0)'
 }
@@ -211,47 +247,24 @@ convert_audio() {
     local input=$1 copy=$2 token=$3 expected=0 gain=1 attempt stats samples over peak attenuation next declared first=
     local label probe_info kind original_rate rate channels frames=0 encoded=0
     label=$(describe "$input")
+    local action reason source_channels depth bits cover decoder
+    probe_info=$(audio_plan "$copy") && [[ $probe_info == "${plans[i]}" ]] || return 1
+    read -r action reason kind original_rate source_channels depth declared format suffix rate channels bits cover <<< "$probe_info"
+    printf 'PLAN %s [%s] %s %s → %s (%s Hz / %s ch)\n' "$label" "$reason" "$action" "$kind" "$format" "$rate" "$channels" >&2
     ready="$temp_dir/output.$suffix"
     save=save-conversion
-    case "$input" in
-        *.[Ff][Ll][Aa][Cc]) kind=FLAC ;;
-        *.[Mm][Pp]3) kind=MP3 ;;
-        *) kind=M4A ;;
-    esac
-    # Container and codec must agree with the requested input. STREAMINFO
-    # may omit the total, so a missing FLAC duration is distinct from zero PCM.
-    probe_info=$(ffprobe -v error -select_streams a -of json \
-        -show_entries stream=codec_name,sample_rate,channels,time_base,duration_ts:format=format_name "$copy" |
-        /usr/bin/jq -er --arg kind "$kind" '
-          select(.streams|length == 1) | .format.format_name as $container | .streams[0] |
-          select((.sample_rate|tonumber)>0 and .channels>0) |
-          select(if $kind=="FLAC" then $container=="flac" and .codec_name=="flac"
-                 elif $kind=="MP3" then $container=="mp3" and .codec_name=="mp3"
-                 else ($container|split(",")|index("m4a")) and (.codec_name=="alac" or .codec_name=="aac") end) |
-          select(.codec_name!="flac" or .time_base==("1/"+.sample_rate)) |
-          [(.codec_name|ascii_upcase),.sample_rate,.channels,
-            (if .time_base==("1/"+.sample_rate) then .duration_ts // 0 else 0 end)] | @tsv') || {
-        printf 'ERROR %s (入力の音声形式を確認できません)\n' "$label" >&2
-        return 1
-    }
-    read -r kind original_rate channels declared <<< "$probe_info"
     if [[ $kind != FLAC ]] && ! check_packets "$copy"; then
         printf 'ERROR %s (%sの入力パケットに欠落があるか、全長を確認できません)\n' "$label" "$kind" >&2
         return 1
     fi
-    rate=$original_rate
-    if [[ $kind == "$format" ]]; then
-        ready=$copy
-        save=save-copy
-    elif [[ $kind == FLAC || ( $kind == ALAC && $format == AAC ) ]]; then
-        expected=$declared
-    fi
-    if [[ $format == AAC && $save == save-conversion ]]; then
-        case "$rate" in
-            96000|88200|64000|48000|44100|32000|24000|22050|16000|12000|11025|8000|7350) ;;
-            *) if (( rate > 96000 )); then rate=96000; else rate=48000; fi ;;
-        esac
-    fi
+    if [[ $action == copy ]]; then ready=$copy; save=save-copy; fi
+    if [[ $kind == FLAC || $kind == ALAC ]]; then expected=$declared; fi
+    case "$format" in
+        MP3) decoder=mp3float ;;
+        AAC) decoder=aac ;;
+        ALAC) decoder=alac ;;
+        FLAC) decoder=flac ;;
+    esac
     for ((attempt=1; attempt<=4; attempt++)); do
         if (( attempt > 1 )); then "$native" check-input "$input" "$token" || return 1; fi
         if [[ $save == save-conversion ]]; then encode_audio "$copy" "$gain" || return 1; fi
@@ -267,6 +280,24 @@ convert_audio() {
         fi
         read -r samples over peak attenuation next <<< "$stats"
         [[ -n $next ]] || return 1
+        if [[ $peak == -inf ]]; then peak='-inf（無音）'; fi
+        if [[ $format == FLAC || $format == ALAC ]]; then
+            if [[ $save == save-copy ]]; then
+                (( expected == 0 || samples == expected * channels )) || return 1
+            else
+                local actual out_kind out_rate out_channels out_depth out_frames before after
+                actual=$(audio_plan "$ready") || return 1
+                read -r _ _ out_kind out_rate out_channels out_depth out_frames _ <<< "$actual"
+                [[ $out_kind == "$format" && $out_rate == "$rate" && $out_channels == "$channels" && $out_depth == "$bits" ]] || return 1
+                (( samples == out_frames * channels && out_frames >= frames * rate / original_rate &&
+                    out_frames <= (frames * rate + original_rate - 1) / original_rate )) || return 1
+                if [[ $rate == "$original_rate" && $depth == "$bits" && $channels == "$source_channels" ]]; then
+                    before=$(pcm_hash "$copy") && after=$(pcm_hash "$ready") &&
+                        [[ $before == SHA256=* && $before == "$after" ]] || return 1
+                fi
+            fi
+            printf 'INFO %s (%s 復号ピーク %s dBFS / %s samples)\n' "$label" "$format" "$peak" "$samples" >&2
+        fi
         if [[ $save == save-copy ]]; then
             if ! declared=$(awk -v c="$channels" '!/^[0-9]+$/ {exit 1} {n+=$1} END {printf "%.0f", n*c}' "$temp_dir/decoded.frames") ||
                 [[ $samples != "$declared" ]]; then
@@ -280,9 +311,13 @@ convert_audio() {
             fi
             return 0
         fi
+        if [[ $format == FLAC || $format == ALAC ]]; then return 0; fi
         if ! declared=$(output_samples "$ready"); then
             printf 'ERROR %s (%sの形式・全長を確認できません)\n' "$label" "$format" >&2
             return 1
+        fi
+        if [[ $format == MP3 && $frames != 0 && $samples == "$declared" ]]; then
+            (( samples / channels >= frames * rate / original_rate && samples / channels <= (frames * rate + original_rate - 1) / original_rate )) || return 1
         fi
         if [[ $samples != "$declared" || ( -n $first && $samples != "$first" ) ]]; then
             printf 'ERROR %s (%sのサンプル数が一致しません。宣言 %s / 復号 %s / 初回 %s)\n' \
@@ -300,14 +335,18 @@ convert_audio() {
     printf 'ERROR %s (試行上限に達しても0 dBFSを超過しています)\n' "$label" >&2
     return 1
 }
-converted=0 skipped=0 failed=0
+pcm_hash() {
+    ffmpeg -nostdin -v error -xerror -i "$1" -map 0:a:0 -c:a pcm_s32le -f hash -hash sha256 -
+}
+converted=0 skipped=0
 for ((i=0; i<count; i++)); do
     input=${inputs[i]}
     output=${outputs[i]}
     if (( blocked[i] )); then
         failed=$((failed + 1)); continue
     fi
-    if [[ -L "$input" || ! -f "$input" ]] || ! same_parent; then
+    suffix=${output##*.}
+    if [[ -L "$input" || ! -f "$input" || $(stamp_input "$input") != "${stamps[i]}" ]] || ! same_parent; then
         printf 'ERROR 入力または保存先が変更されました: %s → %s\n' "$input" "$output" >&2
         failed=$((failed + 1)); continue
     fi
@@ -330,6 +369,7 @@ for ((i=0; i<count; i++)); do
         if same_parent && "$native" "$save" "$ready" "$output" "$input" "$token"
         then
             printf 'SAVED %s\n' "$output" >&2
+            if [[ $save == save-copy ]]; then copied=$((copied + 1)); fi
             converted=$((converted + 1))
         else
             printf 'ERROR %s (保存失敗)\n' "$output" >&2
@@ -341,5 +381,6 @@ for ((i=0; i<count; i++)); do
     fi
     rm -f -- "$temp_dir/output.$suffix" "$temp_dir/decoded.frames" "$temp_dir/aac.frames" "$copy" || exit 1
 done
+printf 'INFO 変換 %d件 / 無変換 %d件 / 除外 %d件\n' "$((converted-copied))" "$copied" "$excluded" >&2
 printf 'SUMMARY 成功 %d件 / スキップ %d件 / 失敗 %d件\n' "$converted" "$skipped" "$failed" >&2
 [[ "$failed" == 0 ]]

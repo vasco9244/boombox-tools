@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 reject() { if "$@" > /dev/null 2>&1; then echo 'ERROR Unexpected release identity acceptance' >&2; exit 1; fi; }
 template=(packaging/*.rb.in)
 product=${template[0]##*/}; product=${product%.rb.in}
-version=1.0.1
+version=$(<VERSION)
 tap="vasco9244/boombox-tools/$product"
 release="https://github.com/vasco9244/boombox-tools/releases/download/$product-v$version"
 [[ $(release_root "$product" "$version") == "$release" ]]

@@ -15,6 +15,8 @@ card=/Volumes/SCR-B2
 [[ ! -e $card && ! -L $card ]] || fail 'SCR-B2 already present; refusing to use or detach it'
 mkdir "$out"; out=$(cd "$out" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/scrb2-image.XXXXXXXX"); work=$(cd "$work" && pwd -P)
+export COPYFILE_DISABLE=1
+export XDG_CONFIG_HOME="$work/settings"
 mkdir "$work/input"
 input="$work/input"
 card_image="$work/card.dmg"; input_image="$work/source.dmg"
@@ -72,17 +74,20 @@ trap 'exit 143' TERM
 /usr/bin/hdiutil attach -quiet -nobrowse "$card_image"
 verify_card || fail 'new image is not the SCR-B2 mount'
 cp "$work/card.plist" "$out/card.plist"
+sample() { ffmpeg -nostdin -v error -n -f lavfi -i "sine=frequency=$1:duration=0.12" -c:a libmp3lame "$2"; }
+sample 300 "$work/old.mp3"
+sample 400 "$work/sentinel.mp3"
 # Keep the cwd on the verified filesystem for every setup change.
 (
     cd "$card"; verify_card
     mkdir -p .TemporaryItems/qa track.mp3
     printf retained > .TemporaryItems/qa/marker
-    printf old > track.mp3/old
-    printf sentinel > old-file
+    cp "$work/old.mp3" track.mp3/old.mp3
+    cp "$work/sentinel.mp3" old-file.mp3
 )
 old_intact() {
-    verify_card && [[ $(cat "$card/old-file") == sentinel &&
-        $(cat "$card/track.mp3/old") == old && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
+    verify_card && cmp "$card/old-file.mp3" "$work/sentinel.mp3" &&
+        cmp "$card/track.mp3/old.mp3" "$work/old.mp3" && [[ $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
 }
 run_cli() (
     local dir=$1 label=$2 action=$3 log="$out/$2.log" pid rc=0 i
@@ -97,7 +102,11 @@ run_cli() (
         if grep -Fq 'と入力してください:' "$work/terminal"; then
             [[ $action != reject ]] || fail 'collision reached confirmation prompt'
             verify_card || fail 'image changed before answering prompt'
-            if [[ $action == approve ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
+            if [[ $action == change ]]; then
+                # Change only a generated source, leaving the destination untouched.
+                cp "$work/old.mp3" "$dir/change.mp3"
+                printf 'SCR-B2\n' >&3
+            elif [[ $action == approve ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
             break
         fi
         kill -0 "$pid" 2>/dev/null || break
@@ -108,7 +117,9 @@ run_cli() (
     trap - EXIT
     tr -d '\r' < "$work/terminal" > "$log"
     exec 3>&-
-    if [[ $action == reject ]]; then
+    if [[ $action == change ]]; then
+        [[ $rc != 0 ]] && grep -q 'と入力してください:' "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
+    elif [[ $action == reject ]]; then
         [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
     else
         [[ $rc == 0 ]] && grep -Fq 'と入力してください:' "$log" || fail "$label: CLI failed (exit $rc)"
@@ -125,7 +136,7 @@ if [[ $mode == --playlist ]]; then
     verify_card
     for name in "${names[@]}"; do cmp "$audio/$name" "$card/$name"; done
     (cd "$card"; shasum -a 256 -- "${names[@]}") > "$out/on-card.sha256"
-    [[ ! -e "$card/old-file" && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
+    [[ ! -e "$card/old-file.mp3" && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
     grep -Fq 'SUMMARY コピー完了: 3曲' "$out/playlist.log"
     echo 'PASS COPY 001 -> 002 -> 003; three byte comparisons' | tee "$out/result.txt"
     exit 0
@@ -136,7 +147,7 @@ fi
 image_entity "$input_image" "$input" >/dev/null || fail 'case-sensitive source mount mismatch'
 cd "$input"
 mkdir files dirs mixed valid
-printf different > files/Track.mp3; printf case > files/track.mp3
+sample 460 files/Track.mp3; sample 500 files/track.mp3
 [[ ! files/Track.mp3 -ef files/track.mp3 ]] || fail 'source must distinguish case'
 # Exercise the other side of the converter's filesystem-dependent test.
 # On this case-sensitive image both output names must survive.
@@ -148,8 +159,8 @@ printf different > files/Track.mp3; printf case > files/track.mp3
     [[ -s work/Track.mp3 && -s work/track.mp3 && ! work/Track.mp3 -ef work/track.mp3 ]]
     echo 'PASS distinct MP3 names on case-sensitive output'
 )
-mkdir dirs/Album dirs/album; printf A > dirs/Album/A.mp3; printf B > dirs/album/B.mp3
-mkdir mixed/Song.MP3; printf X > mixed/Song.MP3/song.mp3; printf Y > mixed/song.mp3
+mkdir dirs/Album dirs/album; sample 540 dirs/Album/A.mp3; sample 580 dirs/album/B.mp3
+mkdir mixed/Song.MP3; sample 620 mixed/Song.MP3/song.mp3; sample 660 mixed/song.mp3
 for fixture in files dirs mixed; do
     case $fixture in
         files) left=Track.mp3; right=track.mp3; order=--ascending ;;
@@ -180,16 +191,27 @@ old_intact || fail 'alias check changed card'
 # A legal 255-character source name becomes too long after the shuffle prefix.
 mkdir long-name
 printf -v long_name '%0251d.mp3' 0
-printf song > "long-name/$long_name"
+sample 700 "long-name/$long_name"
 run_cli "$input/long-name" long-name-shuffle reject --shuffle
 grep -Fq 'コピー先に作成できない名前です' "$out/long-name-shuffle.log"
 grep -Fq "$input/long-name/$long_name" "$out/long-name-shuffle.log"
 old_intact || fail 'long shuffled name changed card before confirmation'
 
 mkdir -p valid/A valid/B valid/.tEmPoRaRyItEmS/qa
-printf replacement > valid/track.mp3
-printf a > valid/A/song.mp3; printf b > valid/B/song.mp3
-printf unwanted > valid/.tEmPoRaRyItEmS/qa/leak.mp3
+sample 740 valid/track.mp3
+sample 780 valid/A/song.mp3; sample 820 valid/B/song.mp3
+sample 860 valid/.tEmPoRaRyItEmS/qa/leak.mp3
+verify_card
+printf note > "$card/note.txt"
+run_cli "$input/valid" nonmusic reject
+grep -Fq 'media.other' "$out/nonmusic.log"
+old_intact && [[ $(cat "$card/note.txt") == note ]] || fail 'nonmusic data changed'
+verify_card && unlink "$card/note.txt"
+mkdir empty change
+cp "$work/sentinel.mp3" change/change.mp3
+run_cli "$input/change" changed-source change
+run_cli "$input/empty" empty reject
+old_intact || fail 'source change or empty input damaged previous contents'
 run_cli "$input/valid" shuffle-cancel cancel --shuffle
 grep -Fq ABORT "$out/shuffle-cancel.log"
 if grep -Eq '^(START|COPY) ' "$out/shuffle-cancel.log"; then fail 'shuffle cancellation started a destructive operation'; fi
@@ -198,7 +220,7 @@ run_cli "$input/valid" cancel cancel
 grep -Fq ABORT "$out/cancel.log"; old_intact || fail 'cancel changed card'
 run_cli "$input/valid" replace approve; verify_card
 for rel in track.mp3 A/song.mp3 B/song.mp3; do cmp "valid/$rel" "$card/$rel"; done
-[[ ! -e "$card/old-file" && $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
+[[ ! -e "$card/old-file.mp3" && $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
 grep -Fq 'SUMMARY コピー完了: 3曲' "$out/replace.log"
 
 # The same basenames in separate albums must coexist in one shuffled SD root.
@@ -236,5 +258,55 @@ done < "$out/shuffle-copy-order.txt"
 shasum -a 256 -c "$out/shuffle-sources.sha256" > "$out/shuffle-source-check.log"
 (cd "$card"; shasum -a 256 -- "${shuffle_targets[@]}") > "$out/shuffle-on-card.sha256"
 grep -Fq 'SUMMARY コピー完了: 3曲' "$out/shuffle.log"
+# Profile binding, transfer and stale UUID. All media checks use the image above.
+mkdir -p library/A library/B
+cp valid/track.mp3 library/B/one.mp3
+ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.25' -c:a aac library/A/two.m4a
+ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.25' -c:a alac library/three.m4a
+ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.25' -c:a flac library/A/four.flac
+verify_card
+cfg="${cli%/*}/boombox-config"
+cat > "$work/transfer" <<'JSON'
+{"schema_version":1,"default_profile":"","profiles":{"Mix":{"format":"flac","volume":"SCR-B2","passthrough":["aac","mp3"],"order":"shuffle","layout":"flat"}}}
+JSON
+"$cfg" --import "$work/transfer"
+run_cli "$input/library" unregistered reject --profile Mix
+grep -q media.changed "$out/unregistered.log"
+verify_card
+printf 'REGISTER\n' | "$cfg" --register Mix
+plan() { verify_card && (cd "$input/library" && "$cli" --dry-run "$@") > "$out/$1.log" 2>&1; }
+plan --aac; plan --alac; plan --flac
+for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/--$format.log") == 1 ]]; done
+grep -q '^PLAN .*two.m4a' "$out/--aac.log"
+grep -q '^PLAN .*three.m4a' "$out/--alac.log"
+grep -q '^PLAN .*four.flac' "$out/--flac.log"
+run_cli "$input/library" mixture approve --profile Mix --ascending
+verify_card
+for item in A/two.m4a A/four.flac B/one.mp3; do cmp "$input/library/$item" "$card/$item"; done
+[[ ! -e "$card/three.m4a" ]]
+plan --profile Mix
+grep -q '"layout":"flat"' "$out/--profile.log"
+file=$("$cfg" --path)
+jq '.profiles.Mix.volume_uuid="00000000-0000-0000-0000-000000000001"' "$file" > "$work/stale"
+cp "$work/stale" "$file"
+run_cli "$input/library" stale reject --profile Mix
+grep -q media.changed "$out/stale.log"
+mkdir -p many/A many/B
+for ((i=1;i<200;i++)); do cp "$work/old.mp3" "many/A/$i.mp3"; done
+verify_card
+(cd many; "$cli" --dry-run --shuffle) > "$out/199.log" 2>&1
+[[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]]
+cp "$work/sentinel.mp3" many/B/1.mp3
+run_cli "$input/many" two-hundred approve --shuffle
+verify_card
+[[ $(grep -c '^COPY ' "$out/two-hundred.log") == 200 ]]
+i=0
+while IFS= read -r path; do
+    i=$((i+1))
+    printf -v n '%03d' "$i"
+    cmp "$path" "$card/$n ${path##*/}"
+done < <(sed -n 's/^COPY //p' "$out/two-hundred.log")
+[[ $i == 200 ]]
+echo 'PASS mixed card, explicit order, profile registration, stale UUID, empty input, changes and 199/200 tracks'
 cd "$out"
 echo 'PASS three pre-prompt collisions; cancellation; replacement; flat global shuffle with duplicate basenames; retained directory' | tee result.txt

@@ -114,3 +114,13 @@ swiftc -swift-version 5 "$root/tests/test_mp3_input_memory.swift" -o measure
 ./measure "${cli%/*}/../libexec/native-io" | tee memory.log
 cmp large snapshot
 echo 'PASS bounded memory during MP3 input copy and recheck'
+
+# Metadata-only changes between copying, encoding and publication are allowed.
+native="${cli%/*}/../libexec/native-io"
+cp GOOD.m4a ctime.m4a
+token=$("$native" copy-input ctime.m4a private.m4a)
+chmod 0400 ctime.m4a
+"$native" check-input ctime.m4a "$token"
+"$native" save-copy private.m4a retained.m4a ctime.m4a "$token"
+cmp retained.m4a GOOD.m4a
+echo 'PASS ctime-only change with matching content'

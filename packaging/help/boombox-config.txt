@@ -1,0 +1,7 @@
+使い方: boombox-config （引数なしで対話）
+  --path / --list / --show [名前]    保存先 / 一覧 / 内容
+  --new 名前 / --edit 名前 / --delete 名前 / --use 名前  作成 / 編集 / 削除 / 標準に設定
+  --register 名前     同名の媒体をUUIDで確認し登録（消去はしません）
+  --export ファイル / --import ファイル  全設定の書き出し / 追加（媒体は再登録）
+  --reset             確認して全設定を初期化
+保存先は ~/.config/boombox-tools/config.json（絶対パスのXDG_CONFIG_HOME優先）。

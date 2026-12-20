@@ -55,7 +55,7 @@ private func audioPeak(gain: Double, attempt: Int) -> Int32 {
     if over > 0 && attempt <= margin.count {
         next *= pow(10.0, -margin[attempt - 1] / 20) / Double(peak)
     }
-    let db = peak == 0 ? "-inf（無音）" : String(format: "%.7f", 20 * log10(Double(peak)))
+    let db = peak == 0 ? "-inf" : String(format: "%.7f", 20 * log10(Double(peak)))
     let attenuation = String(format: "%.7f", 20 * log10(1 / gain))
     print(count, over, db, attenuation, next)
     return 0
@@ -194,9 +194,9 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
     return completeMP3(fd, first: first, last: last, end: end, count: count)
 }
 
-// Exclude atime: reading the file must not invalidate our own check.
+// Metadata-only changes (including ctime) are harmless. Recheck the SHA-256 at publication.
 private func fileKey(_ s: stat) -> String {
-    "\(s.st_dev):\(s.st_ino):\(s.st_size):\(s.st_mtimespec.tv_sec):\(s.st_mtimespec.tv_nsec):\(s.st_ctimespec.tv_sec):\(s.st_ctimespec.tv_nsec)"
+    "\(s.st_dev):\(s.st_ino):\(s.st_size):\(s.st_mtimespec.tv_sec):\(s.st_mtimespec.tv_nsec)"
 }
 
 private struct InputChanged: Error {}
@@ -345,7 +345,7 @@ do {
     if args.count == 5 && ["save-conversion", "save-copy"].contains(args[0]) {
         let key = try inspectInput(args[3], expected: args[4]).key
         let digest = args[0] == "save-copy" ? String(args[4].dropFirst(key.count + 1)) : nil
-        exit(saveAudio(args[1], args[2], copyDigest: digest) { stillOriginal(args[3], key) })
+        exit(saveAudio(args[1], args[2], copyDigest: digest) { (try? inspectInput(args[3], expected: args[4]).key) == key })
     }
 } catch is InputChanged {
     note("ERROR 入力音源が変更されたため、この曲を保存しません")

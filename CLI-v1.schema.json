@@ -15,6 +15,7 @@
         "boombox-import-ytdlp",
         "boombox-info",
         "boombox-orphans",
+        "boombox-config",
         "boombox-convert",
         "boombox-writesd"
       ]
@@ -1992,6 +1993,7 @@
           "properties": {
             "name": {
               "enum": [
+                "boombox-config",
                 "boombox-convert",
                 "boombox-writesd"
               ]
@@ -2270,7 +2272,7 @@
               "pattern": "^/"
             },
             "label": {
-              "const": "SCR-B2"
+              "type": "string", "minLength": 1, "pattern": "^[^/:]+$"
             },
             "delete_count": {
               "type": "integer",
@@ -2325,6 +2327,7 @@
                 "operation": {
                   "enum": [
                     "convert",
+                    "configure",
                     "write_sd"
                   ]
                 },
@@ -2836,6 +2839,7 @@
                   "operation": {
                     "enum": [
                       "convert",
+                      "configure",
                       "write_sd"
                     ]
                   },
@@ -3035,6 +3039,10 @@
           }
         },
         {
+          "if": {"properties":{"command":{"const":"boombox-config"},"type":{"enum":["query","plan","started"]}}},
+          "then": {"properties":{"data":{"properties":{"operation":{"enum":["version","environment","configure"]}}}}}
+        },
+        {
           "if": {
             "properties": {
               "command": {
@@ -3103,6 +3111,7 @@
     "properties": {
       "command": {
         "enum": [
+          "boombox-config",
           "boombox-convert",
           "boombox-writesd"
         ]

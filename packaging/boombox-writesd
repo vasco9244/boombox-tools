@@ -1,6 +1,6 @@
 #!/bin/bash
 # macOS標準のBashで実行できます。
-# カレントディレクトリ以下のMP3をSDカードへコピーします。シャッフル時は全曲を直下へ集約します。
+# カレントディレクトリ以下の対応音源をSDカードへコピーします。シャッフル時は全曲を直下へ集約します。
 set -Eeuo pipefail
 export LC_ALL=C
 # リソースフォーク用の ._ ファイルをコピー時に生成しません。
@@ -9,24 +9,21 @@ shopt -s dotglob nullglob
 
 usage() {
     cat <<'HELP'
-使い方: boombox-writesd [--ascending | --descending | --shuffle]
-  対象はMP3のみです。AAC（M4A）はコピーしません。
-  指定なし / --ascending  名前の昇順
-  --descending / -r       名前の降順（--reverseも使用可）
-  --shuffle / -s          全曲をシャッフルしてSD直下へ集約
-  --help / -h             この説明を表示
-対象は拡張子.mp3の通常ファイルのみです（.MP3など大文字・小文字は区別しません）。
-昇順・降順ではフォルダ構造を保ち、各フォルダ内で深さ優先で1つずつコピーします。
-シャッフルは全フォルダのMP3をまとめて1回並べ替え、SD直下へ順番にコピーします。
-シャッフル時の保存名は「001 元のファイル名.mp3」のように連番を先頭に追加します。
-連番は最低3桁で、全曲数に合わせて桁をそろえます。元音源の名前と内容は保持します。
-コピー前にSDカードの利用者データ（隠し項目を含む）を削除します。
-カード直下のmacOS管理フォルダ（Spotlight索引・ゴミ箱など）は保持します。
-確認で SCR-B2 と入力した場合だけ削除・コピーします。それ以外はキャンセルします。
+使い方: boombox-writesd [--profile 名前] [--volume 名前] [--dry-run]
+  --ascending / --descending（--reverse, -r） フォルダを保ち昇順 / 降順
+  --shuffle（-s） 全曲をシャッフルし、媒体直下へ連番付きでコピー
+  --format mp3|aac|flac|alac または --mp3 / --aac / --flac / --alac
+  --passthrough aac,mp3 / --copy-only / --max-bitrate kbps / --max-sample-rate Hz
+  --max-bit-depth bit / --channels preserve|stereo|exclude  変換せず条件に合う音源のみ選択
+既定はSCR-B2、MP3、昇順。現在のフォルダ以下の実ファイルを確認します。
+--dry-run は予定だけを表示します。実行時は媒体名の入力後に管理フォルダ以外を消去します。
+音楽以外のファイルがある場合、未登録のプロファイルや媒体の不一致では中止します。
 HELP
 }
 
-planning=0
+planning=0 inspected=0 copied=0
+source_dirs=() source_ids=() source_count=0
+mp3=0 aac=0 flac=0 alac=0 excluded=0
 plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
 plan_operation_count=0
 plan_count=0 plan_bytes=0 plan_dir_count=0
@@ -36,6 +33,11 @@ source_snapshot() {
 }
 validate_plan() {
     local i current
+    for ((i=0; i<source_count; i++)); do
+        [[ ! -L ${source_dirs[i]} && $(/usr/bin/stat -f '%d:%i' "${source_dirs[i]}") == "${source_ids[i]}" ]] || {
+            printf 'ERROR [source.changed] コピー元のフォルダが変わりました\n' >&2; return 1
+        }
+    done
     for ((i=0; i<plan_count; i++)); do
         [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { printf 'ERROR 読み取れません: %s\n' "${plan_sources[i]}" >&2; return 1; }
         /bin/cat "${plan_sources[i]}" >/dev/null || return 1
@@ -45,7 +47,7 @@ validate_plan() {
 }
 check_plan_capacity() {
     local capacity="$1" required
-    (( plan_count > 0 )) || { printf 'ERROR MP3が0件のため削除しません。\n' >&2; return 1; }
+    (( plan_count > 0 )) || { printf 'ERROR 対象が0件のため削除しません。\n' >&2; return 1; }
     # ファイル末尾の割当・フォルダ領域として余裕を確保（64KiB単位＋1MiB）。
     required=$((plan_bytes + (plan_count + plan_dir_count) * 65536 + 1048576))
     (( required <= capacity )) || { printf 'ERROR 容量不足: 必要見積 %s bytes / 利用可能 %s bytes\n' "$required" "$capacity" >&2; return 1; }
@@ -262,6 +264,7 @@ copy_tree() {
     # globの名前順を基準にし、Macの管理用項目を先に除外します。
     for entry in "$source_dir"/*; do
         name="${entry##*/}"
+        if (( inspected )) && [[ $name == .* ]]; then continue; fi
         if [[ $name == .* ]] && is_managed_name "$name"; then continue; fi
         case "$name" in
             .DS_Store|._*|.VolumeIcon.icns|.apdisk|.localized|\
@@ -273,6 +276,7 @@ copy_tree() {
         elif [[ -f "$entry" && ! -L "$entry" ]]; then
             case "$name" in
                 *.[mM][pP]3) ;;
+                *.[mM]4[aA]|*.[fF][lL][aA][cC]) (( inspected )) || continue ;;
                 *) continue ;;
             esac
         else
@@ -297,6 +301,11 @@ copy_tree() {
         return 1
     fi
     if (( planning )); then
+        if (( inspected )); then
+            source_dirs[source_count]=$source_dir
+            source_ids[source_count]=$(/usr/bin/stat -f '%d:%i' "$source_dir") || return 1
+            source_count=$((source_count+1))
+        fi
         plan_operations[plan_operation_count]="d:$plan_dir_count"
         plan_operation_count=$((plan_operation_count + 1))
         plan_dirs[plan_dir_count]="$destination_dir"
@@ -318,12 +327,30 @@ copy_tree() {
             fi
             if (( ! planning )); then printf 'COPY %s\n' "$entry"; fi
             if (( planning )); then
+                local stamp data action reason kind
+                stamp=$(source_snapshot "$entry") || return 1
+                size=$(/usr/bin/stat -f '%z' "$entry") || return 1
+                if (( inspected )); then
+                    if [[ $filesystem == MS-DOS* ]] && (( size >= 4294967296 )); then
+                        printf 'ERROR [media.file_size] FAT上限以上 %s\n' "$entry" >&2; return 1
+                    fi
+                    data=$(probe_song "$entry") || { printf 'ERROR [audio.invalid] %s\n' "$entry" >&2; return 1; }
+                    read -r action reason kind _ <<< "$data"
+                    if [[ $action == exclude ]]; then
+                        printf 'EXCLUDE [%s] %s %s\n' "$reason" "$kind" "$entry"
+                        excluded=$((excluded+1)); continue
+                    fi
+                    [[ $action == copy ]] || return 1
+                    case "$kind" in
+                        MP3) mp3=$((mp3+1)) ;; AAC) aac=$((aac+1)) ;;
+                        FLAC) flac=$((flac+1)) ;; ALAC) alac=$((alac+1)) ;; *) return 1 ;;
+                    esac
+                fi
                 plan_operations[plan_operation_count]="f:$plan_count"
                 plan_operation_count=$((plan_operation_count + 1))
                 plan_sources[plan_count]="$entry"
                 plan_targets[plan_count]="$destination_dir/$name"
-                plan_stats[plan_count]=$(source_snapshot "$entry") || return 1
-                size=$(/usr/bin/stat -f '%z' "$entry") || return 1
+                plan_stats[plan_count]=$stamp
                 plan_bytes=$((plan_bytes + size))
                 plan_count=$((plan_count + 1))
             else
@@ -380,44 +407,74 @@ execute_plan() {
                 [[ "$current" == "${plan_stats[index]}" ]] || { printf 'ERROR コピー中に元ファイルが変更されました: %s\n' "${plan_sources[index]}" >&2; return 1; }
                 [[ ! -e "${plan_targets[index]}" && ! -L "${plan_targets[index]}" ]] || { printf 'ERROR コピー先がすでに存在します: %s\n' "${plan_targets[index]}" >&2; return 1; }
                 printf 'COPY %s\n' "${plan_sources[index]}"
-                cp -pPX "${plan_sources[index]}" "${plan_targets[index]}" || return 1 ;;
+                cp -npPX "${plan_sources[index]}" "${plan_targets[index]}" || return 1
+                cmp -s "${plan_sources[index]}" "${plan_targets[index]}" &&
+                    [[ $(source_snapshot "${plan_sources[index]}") == "${plan_stats[index]}" ]] || {
+                    printf 'ERROR [media.verify] コピー照合失敗 %s\n' "${plan_targets[index]}" >&2; return 1
+                }
+                copied=$((copied+1)) ;;
             *) return 1 ;;
         esac
     done
 }
 
-main() {
-    local source_dir destination_dir mount_list order=ascending selected="" option
-    for option in "$@"; do
-        case "$option" in
-            --help|-h) usage >&3; return 0 ;;
-            --ascending) order=ascending ;;
-            --descending|--reverse|-r) order=descending ;;
-            --shuffle|-s) order=shuffle ;;
-            *) printf 'ERROR 不明な引数: %s\n' "$option" >&2; usage >&2; return 2 ;;
-        esac
-        if [[ -n "$selected" && "$selected" != "$order" ]]; then
-            printf 'ERROR コピー順は1種類だけ指定してください。\n' >&2
-            return 2
+probe_song() {
+    ffprobe -v error -protocol_whitelist file -format_whitelist mov,mp3,flac -show_streams -show_format -of json -i "$1" |
+        "$profile" decide "$settings" "${1##*.}" writesd
+}
+# Only files positively identified as supported audio can be erased.
+# Never descend into a protected directory or across mount points.
+card_entries() {
+    local dir=$1 entry stamp
+    [[ -r $dir && -x $dir && ! -L $dir ]] || return 1
+    for entry in "$dir"/*; do
+        if [[ $dir == "$destination_dir" ]] && keep_card_directory "$entry"; then continue; fi
+        stamp=$(source_snapshot "$entry") || return 1
+        [[ ${stamp%%:*} == "$original_device" && ! -L $entry ]] || {
+            printf 'ERROR [media.changed] リンクまたは別媒体 %s\n' "$entry" >&2; return 1
+        }
+        printf '%s\0%s\0' "$entry" "$stamp"
+        if [[ -d $entry ]]; then
+            card_entries "$entry" || return 1
+        elif [[ -f $entry && ${entry##*/} == ._* && -e ${entry%/*}/${entry##*/._} ]] &&
+            [[ $(/usr/bin/od -An -tx1 -N8 "$entry" | /usr/bin/tr -d " ") == 0005160700020000 ]]; then
+            : # Verified AppleDouble metadata associated with an existing item.
+        elif [[ -f $entry ]] && probe_song "$entry" >/dev/null 2>&1; then
+            :
+        else
+            printf 'WARN [media.other] 音源として確認できません %s\n' "$entry" >&2
+            other=$((other+1))
         fi
-        selected="$order"
     done
+}
+card_state() {
+    {
+        local other=0
+        card_entries "$destination_dir" || return 1
+        printf 'INFO 音楽以外の利用者ファイル: %d件\n' "$other" >&2
+        (( other == 0 )) || return 1
+    } | /usr/bin/shasum -a 256
+}
+main() {
+    local source_dir destination_dir order profile settings medium filesystem volume original_device old answer capacity i
+    if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage >&3; return 0; fi
+    profile="$(dirname "$0")/boombox-config"
+    settings=$("$profile" resolve writesd "$@") || return $?
+    printf 'INFO 設定 %s\n' "$settings"
+    order=$(/usr/bin/jq -er .order <<< "$settings")
+    volume=$(/usr/bin/jq -er .volume <<< "$settings")
+    medium=$("$profile" medium "$settings") || return 1
+    printf 'INFO 媒体 %s\n' "$medium"
+    filesystem=$(/usr/bin/jq -er .format <<< "$medium")
+    original_device=$(/usr/bin/jq -er .dev <<< "$medium")
+    inspected=1
+    command -v ffprobe >/dev/null || return 1
     # Command substitution strips trailing newlines and could select a sibling.
     cd -P . || return 1
     source_dir=$PWD
     [[ $source_dir != / && $source_dir -ef . ]] || { printf 'ERROR コピー元フォルダを確認できません。\n' >&2; return 1; }
-    destination_dir='/Volumes/SCR-B2'
-    mount_list="$(/sbin/mount)"
-
-    if [[ ! -d "$destination_dir" || -L "$destination_dir" ]] ||
-        ! printf '%s\n' "$mount_list" | /usr/bin/grep -Fq " on $destination_dir ("; then
-        printf 'ERROR SDカード「SCR-B2」が /Volumes/SCR-B2 にマウントされていません。\n' >&2
-        return 1
-    fi
-    destination_dir="$(cd "$destination_dir" && pwd -P)"
-    local answer original_device current_device
-    original_device=$(/usr/bin/stat -f '%d' "$destination_dir")
-
+    destination_dir="/Volumes/$volume"
+    [[ $(/usr/bin/stat -f '%d' .) != "$original_device" ]] || return 1
     case "$destination_dir/" in
         "$source_dir/"*)
             printf 'ERROR コピー先がコピー元と同じか、その配下にあります。\n' >&2
@@ -429,6 +486,7 @@ main() {
             return 1 ;;
     esac
 
+    printf 'INFO 前回分・中断時の残存音源も条件に合えば対象です。\n'
     printf 'INFO コピー元: %s\nINFO コピー先: %s\n' "$source_dir" "$destination_dir"
     printf 'INFO コピー順: %s\n' "$order"
     if [[ $order == shuffle ]]; then
@@ -439,6 +497,10 @@ main() {
     planning=1
     copy_tree "$source_dir" "$destination_dir" "$order"
     planning=0
+    printf 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / 除外 %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
+    for ((i=0;i<plan_count;i++)); do printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
+    printf 'INFO 消去範囲 %s 内の直下のmacOS管理フォルダを除く全項目\n' "$destination_dir"
+    old=$(card_state) || { echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
     check_cleanup_capacity "$destination_dir"
     check_retained_targets "$destination_dir" "$source_dir"
     check_volume_names "$destination_dir" "$source_dir"
@@ -449,34 +511,26 @@ main() {
     }
     printf 'INFO 削除後のコピー対象: %s曲 / 合計 %s bytes\n' "$plan_count" "$plan_bytes"
 
+    if /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then return 0; fi
     if [[ ! -t 0 ]]; then
         printf 'ERROR 削除確認にはターミナルからの実行が必要です。\n' >&2
         return 1
     fi
     printf '\nINFO 警告: %s 内の利用者データ（隠し項目を含む）を削除します。直下のmacOS管理フォルダは保持します。\n' "$destination_dir"
-    printf 'INFO 本当に削除してよければ SCR-B2 と入力してください: '
-    if ! IFS= read -r answer || [[ "$answer" != 'SCR-B2' ]]; then
+    printf 'INFO 本当に削除してよければ %s と入力してください: ' "$volume"
+    if ! IFS= read -r answer || [[ "$answer" != "$volume" ]]; then
         printf 'ABORT キャンセルしました。削除・コピーは行いません。\n'
         return 0
     fi
 
-    validate_plan
     check_cleanup_capacity "$destination_dir"
-    # 確認中に取り外された場合などは削除しない。
-    mount_list="$(/sbin/mount)"
-    if [[ "$destination_dir" != '/Volumes/SCR-B2' ||
-          ! -d "$destination_dir" || -L "$destination_dir" ]] ||
-        ! printf '%s\n' "$mount_list" | /usr/bin/grep -Fq " on $destination_dir ("; then
-        printf 'ERROR SDカードの接続状態が変わったため中止します。\n' >&2
-        return 1
-    fi
-    current_device=$(/usr/bin/stat -f '%d' "$destination_dir")
-    if [[ "$original_device" != "$current_device" ]]; then
-        printf 'ERROR SDカードが変更されたため中止します。\n' >&2
-        return 1
-    fi
-
     check_retained_targets "$destination_dir" "$source_dir"
+    local current
+    current=$(card_state) && [[ $current == "$old" ]] && validate_plan &&
+        current=$("$profile" medium "$settings") && [[ $current == "$medium" ]] || {
+        printf 'ERROR [media.changed] 媒体または内容が変わったため中止します。\n' >&2
+        return 1
+    }
     printf 'START SDカードの利用者データを削除しています。\n'
     clear_card_contents "$destination_dir" "$original_device" || return 1
     if [[ -L $destination_dir || $(/usr/bin/stat -f '%d' "$destination_dir") != "$original_device" ]]; then
@@ -485,8 +539,10 @@ main() {
     fi
     capacity=$(available_bytes "$destination_dir") || return 1
     check_plan_capacity "$capacity"
-    printf 'INFO 削除が完了しました。MP3をコピーします。\n'
-    execute_plan "$original_device"
+    printf 'INFO 削除が完了しました。音源をコピーします。\n'
+    execute_plan "$original_device" && (( copied == plan_count )) || {
+        printf 'ERROR [media.copy] 照合済み %s/%s曲\n' "$copied" "$plan_count" >&2; return 1
+    }
     printf 'SUMMARY コピー完了: %s曲\n' "$plan_count"
 }
 

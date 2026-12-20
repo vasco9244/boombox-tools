@@ -206,8 +206,30 @@ for candidate in "${cases[@]}"; do
         b test "$ref"
         echo "PASS individual formula trust and reinstall $product $version"
     else
+        mkdir -p "$work/config/boombox-tools"
+        printf '%s\n' '{"schema_version":1,"default_profile":"Before","profiles":{"Before":{"format":"mp3"}}}' > "$work/before.json"
+        cp -n "$work/before.json" "$work/config/boombox-tools/config.json"
         b upgrade "$ref"
+        cmp "$work/before.json" "$work/config/boombox-tools/config.json"
         check
+    fi
+    if [[ $version != 1.0.1 ]]; then
+        cfg="$prefix/bin/boombox-config"
+        current=$(client "$cfg" --path)
+        [[ $current == "$work/config/boombox-tools/config.json" ]]
+        if [[ -z $previous ]]; then [[ ! -e $current ]]; else client "$cfg" --show Before | jq -e '.format=="mp3"' >/dev/null; fi
+        printf '%s\n' '{"schema_version":1,"default_profile":"Player","profiles":{"Player":{"format":"mp3"}}}' > "$work/fixture.json"
+        client "$cfg" --import "$work/fixture.json"
+        cp "$current" "$work/expected-profile"
+        b reinstall "$ref"
+        cmp "$current" "$work/expected-profile"
+        b uninstall "$ref"
+        cmp "$current" "$work/expected-profile"
+        b install "$ref"
+        b test "$ref"
+        cmp "$current" "$work/expected-profile"
+        client "$cfg" --show | jq -e '.format=="mp3"' >/dev/null
+        echo "PASS private profiles after reinstall, uninstall and install"
     fi
     previous=$version
 done
@@ -216,16 +238,16 @@ if [[ $installed == true ]]; then
     keg=$(/bin/realpath "$(b --prefix "$ref")")
     check_installed_commands "$prefix" "$keg" "$version" "$commit" || fail 'unexpected final installation'
     mkdir "$work/source"
-    /usr/bin/git -C "$root" archive "$commit" tests | /usr/bin/tar -xf - -C "$work/source"
+    /usr/bin/git -C "$root" archive "$commit" tests src/common/cover.swift | /usr/bin/tar -xf - -C "$work/source"
     /usr/bin/shasum -a 256 "$site/assets/$tag/$bottle" > "$work/final-bottle.sha256"
     printf '%s\t%s\t%s\n' "$product" "$version" "$commit" > "$work/final-commit.tsv"
-    for suite in mp3_peak mp3_peak_failures mp3_input aac conversion_integrity; do
+    for suite in profiles cover mp3_peak mp3_peak_failures mp3_input aac conversion_integrity; do
         client /usr/bin/env BOOMBOX_TEST_PACKAGE="$keg/libexec" /bin/bash "$work/source/tests/test_$suite.sh" \
             2>&1 | tee "$work/$suite.log"
     done
     client /bin/bash "$work/source/tests/test_scrb2_image.sh" --collisions "$keg/bin/boombox-writesd" "$work/collisions" \
         2>&1 | tee "$work/collisions.log"
-    client /bin/bash "$work/source/tests/test_flat_output.sh" --installed "$keg" "$work/installed" \
+    client /usr/bin/env XDG_CONFIG_HOME="$work/flat-config" /bin/bash "$work/source/tests/test_flat_output.sh" --installed "$keg" "$work/installed" \
         2>&1 | tee "$work/installed.log"
     for proof in collisions/result.txt installed/result.txt installed/mp3.sha256 \
                  installed/card/result.txt installed/card/on-card.sha256 installed/card/copy-order.txt; do

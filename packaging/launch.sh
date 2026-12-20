@@ -29,6 +29,7 @@ export PATH
 case "$name" in boombox-export|boombox-tracks) export COPYFILE_DISABLE=1 ;; esac
 case "$name" in boombox-export|boombox-tracks|boombox-record|boombox-import-*|boombox-orphans) umask 077 ;; esac
 case "$name" in
+    boombox-config) exec "$package/libexec/boombox-config" config "$@" ;;
     boombox-record)
         ffmpeg=$(command -v ffmpeg) || { echo 'ERROR FFmpegが見つかりません。PATHを確認してください。' >&2; exit 1; }
         app=MusicPlaylistRecorder

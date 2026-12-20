@@ -16,6 +16,7 @@ Helpers/MusicTracks.app/Contents/Resources/album_snapshot.js
 Helpers/MusicTracks.app/Contents/_CodeSignature/CodeResources
 Resources/LICENSE
 Resources/THIRD_PARTY_NOTICES.md
+Resources/help/boombox-config.txt
 Resources/help/boombox-export.txt
 Resources/help/boombox-import-file.txt
 Resources/help/boombox-import-ytdlp.txt
@@ -23,6 +24,7 @@ Resources/help/boombox-orphans.txt
 Resources/help/boombox-record.txt
 Resources/help/boombox-tracks.txt
 Resources/music_import_bridge.js
+bin/boombox-config
 bin/boombox-convert
 bin/boombox-export
 bin/boombox-import-file
@@ -32,6 +34,7 @@ bin/boombox-orphans
 bin/boombox-record
 bin/boombox-tracks
 bin/boombox-writesd
+libexec/boombox-config
 libexec/boombox-convert
 libexec/boombox-import-file
 libexec/boombox-import-ytdlp

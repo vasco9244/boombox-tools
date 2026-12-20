@@ -28,7 +28,7 @@ cp packaging/help/*.txt "$package/Resources/help/"
 cp packaging/boombox-{convert,writesd,info} "$package/libexec/"
 commit=0123456789abcdef0123456789abcdef01234567
 printf '{"product":"boombox-tools","version":"%s-dev","commit":"%s"}\n' "$target" "$commit" > "$package/manifest.json"
-printf '%s\n' boombox-{tracks,export,record,info,import-file,import-ytdlp,orphans,convert,writesd} | sort > "$work/expected"
+printf '%s\n' boombox-{tracks,export,record,info,import-file,import-ytdlp,orphans,convert,writesd,config} | sort > "$work/expected"
 ( cd bin && printf '%s\n' * ) | sort > "$work/entries"
 sed -n 's|^bin/||p' packaging/public-files.txt | sort > "$work/inventory"
 jq -er '.properties.command.enum[]' CLI-v1.schema.json | sort > "$work/schema"
@@ -44,4 +44,4 @@ while IFS= read -r cmd; do
     "$work/dev/bin/$cmd" --help > "$work/help"
     grep -Fq "$cmd" "$work/help"
 done < "$work/expected"
-echo 'PASS 9 CLI names, dev links, launchers, help, version, schema, inventory and Formula'
+echo 'PASS 10 CLI names, dev links, launchers, help, version, schema, inventory and Formula'
