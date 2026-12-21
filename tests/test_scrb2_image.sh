@@ -11,8 +11,10 @@ mode=$1
 cli=$2
 here=$(cd "$(dirname "$0")" && pwd -P)
 [[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]]
-card=/Volumes/SCR-B2
-[[ ! -e $card && ! -L $card ]] || fail 'SCR-B2 already present; refusing to use or detach it'
+volume=BB$(/usr/bin/uuidgen | cut -c1-8)
+[[ $volume =~ ^BB[A-F0-9]{8}$ ]] || fail 'invalid temporary volume name'
+card=/Volumes/$volume
+[[ ! -e $card && ! -L $card ]] || fail 'test label already present; refusing to use or detach it'
 mkdir "$out"; out=$(cd "$out" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/scrb2-image.XXXXXXXX"); work=$(cd "$work" && pwd -P)
 export COPYFILE_DISABLE=1
@@ -47,7 +49,7 @@ verify_card() {
        $(field "$work/card.plist" BusProtocol) == 'Disk Image' &&
        $(field "$work/card.plist" MountPoint) == "$card" &&
        $(field "$work/card.plist" FilesystemType) == exfat &&
-       $(field "$work/card.plist" VolumeName) == SCR-B2 ]]
+       $(field "$work/card.plist" VolumeName) == "$volume" ]]
 }
 cleanup() {
     local rc=$? pair image mount node
@@ -70,10 +72,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 /usr/bin/xcrun swiftc -module-cache-path "$work/modules" "$here/terminal_input.swift" -o "$work/terminal-driver"
-/usr/bin/hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname SCR-B2 "$card_image"
-[[ ! -e $card && ! -L $card ]] || fail 'SCR-B2 appeared before mount'
+/usr/bin/hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname "$volume" "$card_image"
+[[ ! -e $card && ! -L $card ]] || fail 'test label appeared before mount'
 /usr/bin/hdiutil attach -quiet -nobrowse "$card_image"
-verify_card || fail 'new image is not the SCR-B2 mount'
+verify_card || fail 'new image does not match mount'
 cp "$work/card.plist" "$out/card.plist"
 sample() { ffmpeg -nostdin -v error -n -f lavfi -i "sine=frequency=$1:duration=0.12" -c:a libmp3lame "$2"; }
 sample 300 "$work/old.mp3"
@@ -96,7 +98,7 @@ run_cli() (
     cd "$dir"; verify_card || fail 'card identity changed before starting command'
     mkfifo "$work/in"; exec 3<>"$work/in"; /bin/rm "$work/in"
     : > "$work/terminal"
-    "$work/terminal-driver" "$cli" "$@" <&3 3>&- > "$work/terminal" 2>&1 &
+    "$work/terminal-driver" "$cli" --volume "$volume" "$@" <&3 3>&- > "$work/terminal" 2>&1 &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
     for ((i=0;i<1200;i++)); do
@@ -106,15 +108,15 @@ run_cli() (
             if [[ $action == change ]]; then
                 # Change only a generated source, leaving the destination untouched.
                 cp "$work/old.mp3" "$dir/change.mp3"
-                printf 'SCR-B2\n' >&3
+                printf '%s\n' "$volume" >&3
             elif [[ $action == exchange ]];then
                 hdiutil detach -quiet "$(image_entity "$card_image" "$card")"
                 [[ ! -e $card && ! -L $card ]]
                 card_image=$swap_image
                 hdiutil attach -quiet -nobrowse "$card_image"
                 (cd "$card";verify_card;cp "$work/sentinel.mp3" old-file.mp3)
-                printf 'SCR-B2\n' >&3
-            elif [[ $action == approve || $action == inject ]]; then printf 'SCR-B2\n' >&3; else printf 'CANCEL\n' >&3; fi
+                printf '%s\n' "$volume" >&3
+            elif [[ $action == approve || $action == inject ]]; then printf '%s\n' "$volume" >&3; else printf 'CANCEL\n' >&3; fi
             break
         fi
         kill -0 "$pid" 2>/dev/null || break
@@ -163,8 +165,13 @@ sample 460 files/Track.mp3; sample 500 files/track.mp3
     mkdir convert && cd convert
     ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.1' -c:a alac Track.m4a
     ffmpeg -nostdin -v error -f lavfi -i 'sine=frequency=880:duration=0.1' -c:a flac track.flac
+    mkdir WORK ConVerTed
+    cp Track.m4a WORK/old.m4a
+    cp Track.m4a ConVerTed/current.m4a
     "${cli%/*}/boombox-convert" > "$out/convert.log" 2>&1
-    [[ -s work/Track.mp3 && -s work/track.mp3 && ! work/Track.mp3 -ef work/track.mp3 ]]
+    [[ -s converted/Track.mp3 && -s converted/track.mp3 && ! converted/Track.mp3 -ef converted/track.mp3 ]]
+    [[ ! -e converted/WORK && ! -e converted/ConVerTed ]]
+    cmp Track.m4a WORK/old.m4a; cmp Track.m4a ConVerTed/current.m4a
     echo 'PASS distinct MP3 names on case-sensitive output'
 )
 mkdir dirs/Album dirs/album; sample 540 dirs/Album/A.mp3; sample 580 dirs/album/B.mp3
@@ -219,7 +226,10 @@ mkdir empty change
 cp "$work/sentinel.mp3" change/change.mp3
 run_cli "$input/change" changed-source change
 run_cli "$input/empty" empty reject
+grep -Fq '対象が0件のため削除しません' "$out/empty.log"
+if grep -Eq '既存ファイルを検査|消去範囲|元に戻りません|（行 ' "$out/empty.log"; then fail 'empty plan entered card scan'; fi
 old_intact || fail 'source change or empty input damaged previous contents'
+echo 'PASS empty plan, no scan or prompt, previous contents intact'
 # Inject a deterministic change inside the second input read. The harness
 # sources the installed implementation, uses its ordinary TTY prompt and
 # checks the backing image before touching any synthetic media contents.
@@ -228,7 +238,7 @@ cli="$work/race"
 {
     echo '#!/bin/bash'
     printf 'source %q\n' "$impl"
-    declare -p work card card_image
+    declare -p work card card_image volume
     declare -f field image_entity verify_card
     cat <<'DRIVER'
 reads=0
@@ -316,7 +326,7 @@ echo 'PASS post-approval root and nested additions, same-name substitution and c
 
 # Exchange only our own images. The second disk has the exact same label.
 swap_image="$work/second.dmg"
-hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname SCR-B2 "$swap_image"
+hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname "$volume" "$swap_image"
 run_cli "$input/race" exchange exchange
 grep -Fq 'media.changed' "$out/exchange.log"
 (
@@ -384,28 +394,28 @@ ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.25' -c:a alac library/thre
 ffmpeg -nostdin -v error -f lavfi -i 'sine=duration=0.25' -c:a flac library/A/four.flac
 verify_card
 cfg="${cli%/*}/boombox-config"
-cat > "$work/transfer" <<'JSON'
-{"schema_version":1,"default_profile":"","profiles":{"Mix":{"format":"flac","volume":"SCR-B2","passthrough":["aac","mp3"],"order":"shuffle","layout":"flat"}}}
+cat > "$work/transfer" <<JSON
+{"schema_version":1,"default_profile":"","profiles":{"Mix":{"format":"flac","volume":"$volume","passthrough":["aac","mp3"],"order":"shuffle","layout":"flat"}}}
 JSON
 "$cfg" --import "$work/transfer"
 run_cli "$input/library" unregistered reject --profile Mix
 grep -q media.changed "$out/unregistered.log"
 verify_card
 printf 'REGISTER\n' | "$cfg" --register Mix
-plan() { verify_card && (cd "$input/library" && "$cli" --dry-run "$@") > "$out/$1.log" 2>&1; }
+plan() { verify_card && (cd "$input/library" && "$cli" --volume "$volume" --dry-run "$@") > "$out/$1.log" 2>&1; }
 mkdir capped
 ffmpeg -nostdin -v error -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 capped/f.flac
 ffmpeg -nostdin -v error -i capped/f.flac -c:a aac -b:a 256k capped/a.m4a
-printf '%s\n' '{"schema_version":1,"default_profile":"","profiles":{"Capped":{"format":"mp3","bitrate":192,"max_bitrate":192,"volume":"SCR-B2"}}}' > "$work/capped.json"
+printf '{"schema_version":1,"default_profile":"","profiles":{"Capped":{"format":"mp3","bitrate":192,"max_bitrate":192,"volume":"%s"}}}\n' "$volume" > "$work/capped.json"
 "$cfg" --import "$work/capped.json"
 verify_card
 printf 'REGISTER\n' | "$cfg" --register Capped
 (cd capped; "${real_cli%/*}/boombox-convert" --profile Capped
- cd work; [[ -s f.mp3 && -s a.mp3 ]]
- "$real_cli" --dry-run --profile Capped > "$out/same-profile.log" 2>&1
+ cd converted; [[ -s f.mp3 && -s a.mp3 ]]
+ "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/same-profile.log" 2>&1
  [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]]
  cp ../a.m4a extra.m4a
- "$real_cli" --dry-run --profile Capped > "$out/extra.log" 2>&1
+ "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/extra.log" 2>&1
  grep -Eq 'EXCLUDE .*audio.bitrate.*extra.m4a' "$out/extra.log"
  [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]])
 echo 'PASS measured rates on converted files and exclusions on the same registered profile'
@@ -416,6 +426,12 @@ grep -q '^PLAN .*three.m4a' "$out/--alac.log"
 grep -q '^PLAN .*four.flac' "$out/--flac.log"
 run_cli "$input/library" mixture approve --profile Mix --ascending
 verify_card
+grep -Fq '既存ファイルを検査します' "$out/mixture.log"
+grep -Fxq 'INFO MP3 1 / AAC 1 / FLAC 1 / ALAC 0 / 除外 1' "$out/mixture.log"
+grep '^PLAN ' "$out/mixture.log" | sed 's/^PLAN /COPY /;s/ → .*//' > "$work/expected-mix"
+grep '^COPY ' "$out/mixture.log" > "$work/actual-mix"
+[[ $(wc -l < "$work/actual-mix") -eq 3 ]]
+diff -u "$work/expected-mix" "$work/actual-mix"
 for item in A/two.m4a A/four.flac B/one.mp3; do cmp "$input/library/$item" "$card/$item"; done
 [[ ! -e "$card/three.m4a" ]]
 plan --profile Mix
@@ -428,7 +444,7 @@ grep -q media.changed "$out/stale.log"
 mkdir -p many/A many/B
 for ((i=1;i<200;i++)); do cp "$work/old.mp3" "many/A/$i.mp3"; done
 verify_card
-(cd many; "$cli" --dry-run --shuffle) > "$out/199.log" 2>&1
+(cd many; "$cli" --volume "$volume" --dry-run --shuffle) > "$out/199.log" 2>&1
 [[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]]
 cp "$work/sentinel.mp3" many/B/1.mp3
 run_cli "$input/many" two-hundred approve --shuffle

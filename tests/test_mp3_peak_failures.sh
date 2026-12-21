@@ -95,11 +95,11 @@ for name in "${rejected[@]}" retry good; do
     cmp "$work/seed.m4a" "$name.m4a"
 done
 for name in "${rejected[@]}"; do
-    [[ ! -e work/$name.$suffix && ! -L work/$name.$suffix ]] || fail "$name saved despite inspection failure"
+    [[ ! -e converted/$name.$suffix && ! -L converted/$name.$suffix ]] || fail "$name saved despite inspection failure"
 done
 for name in retry good; do
-    [[ -s work/$name.$suffix ]] || fail "$name not saved"
-    cp "work/$name.$suffix" "$work/$name.$suffix"
+    [[ -s converted/$name.$suffix ]] || fail "$name not saved"
+    cp "converted/$name.$suffix" "$work/$name.$suffix"
 done
 [[ -z $(find . -name '.boombox-convert.*' -print) ]] || fail 'temporary files left behind'
 echo "PASS $PEAK_FORMAT peak" 'retry from source (3), upper bound (4), nonfinite/partial/empty/decoder failures, continuation and exit 1'
@@ -107,9 +107,9 @@ echo "PASS $PEAK_FORMAT peak" 'retry from source (3), upper bound (4), nonfinite
 # Removing the faults must repair only the missing outputs.
 convert > "$work/repeat.log" 2>&1 || fail 'recovery'
 grep -Fxq 'SUMMARY 成功 7件 / スキップ 2件 / 失敗 0件' "$work/repeat.log" || fail 'recovery counts'
-for name in retry good; do cmp "$work/$name.$suffix" "work/$name.$suffix"; done
+for name in retry good; do cmp "$work/$name.$suffix" "converted/$name.$suffix"; done
 for name in "${rejected[@]}" retry good; do
     cmp "$work/seed.m4a" "$name.m4a"
-    [[ -s work/$name.$suffix ]] || fail "$name missing after recovery"
+    [[ -s converted/$name.$suffix ]] || fail "$name missing after recovery"
 done
 echo "PASS $PEAK_FORMAT peak" 'recovery, SKIP and source protection'

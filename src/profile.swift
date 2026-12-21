@@ -267,6 +267,12 @@ func resolve(_ args:[String], card:Bool) throws -> Fields {
     var p = try name.isEmpty ? defaults : db.get(name)
     if let f = overrides["format"] as? String, f != p["format"] as? String { p["bitrate"] = nil; p["quality"] = nil }
     if overrides["bitrate"] != nil { p["quality"] = nil }
+    // A dry-run after a CBR override receives only the playback ceiling.
+    // A stored encoder target does not constrain files already encoded.
+    if card, overrides["bitrate"] == nil, let cap = integer(overrides["max_bitrate"]),
+       let inherited = integer(p["bitrate"]), inherited > cap {
+        p["bitrate"] = nil
+    }
     if overrides["copy_only"] != nil { p["quality"] = nil; p["bitrate"] = nil }
     if let order = overrides["order"] as? String { p["layout"] = order == "shuffle" ? "flat" : "preserve" }
     if let volume = overrides["volume"] as? String, volume != p["volume"] as? String {

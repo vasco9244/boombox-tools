@@ -23,6 +23,7 @@ bin=$(cd "$bin" && pwd -P)
 [[ -x $bin/boombox-convert && -x $bin/boombox-writesd ]]
 work=$(mktemp -d "${TMPDIR:-/tmp}/flat-output.XXXXXXXX")
 work=$(cd "$work" && pwd -P)
+export XDG_CONFIG_HOME="$work/empty-config"
 trap 'rm -rf -- "$work"' EXIT
 fixture="$work/source"
 mkdir "$fixture"
@@ -90,9 +91,10 @@ cd "$work/通常の出力"
 "$bin/boombox-writesd" --version
 /usr/bin/shasum -a 256 ./*.m4a > "$evidence/m4a.sha256"
 "$bin/boombox-convert" > "$evidence/convert.log" 2>&1
+grep -Fxq '(cd ./converted && boombox-writesd --dry-run)' "$evidence/convert.log"
 /usr/bin/shasum -a 256 -c "$evidence/m4a.sha256"
-[[ -d work && ! -L work ]]
-cd work
+[[ -d converted && ! -L converted ]]
+cd converted
 songs=(*.mp3)
 [[ ${#songs[@]} == 3 ]]
 for i in 0 1 2; do [[ ${songs[i]} == "${names[i]}.mp3" ]]; done

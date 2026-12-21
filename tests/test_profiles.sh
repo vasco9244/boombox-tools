@@ -55,36 +55,63 @@ media -f lavfi -i sine=r=44100:d=1 -c:a alac -sample_fmt s16p mix/low.m4a
 media -f lavfi -i sine=r=48000:d=1 -c:a aac mix/A.m4a
 media -f lavfi -i sine=r=48000:d=1 -c:a libmp3lame -b:a 320k mix/B.mp3
 media -f lavfi -i sine=r=48000:d=1 -c:a flac mix/C.flac
-(cd mix; shasum -a 256 * >before; "$convert"; cmp A.m4a work/A.m4a; cmp B.mp3 work/B.mp3; cmp C.flac work/C.flac
-ffprobe -v error -show_streams -of json work/high.flac | check '.streams[0]|.sample_rate=="96000" and .duration_ts==96000 and .bits_per_raw_sample=="24"'
-ffprobe -v error -show_streams -of json work/low.flac | check '.streams[0]|.sample_rate=="44100" and .duration_ts==44100 and .bits_per_raw_sample=="16"'
+(
+    mkdir -p guide excluded/converted
+    cp mix/C.flac guide/
+    cp mix/A.m4a excluded/
+    cp mix/C.flac excluded/converted/old.flac
+    name="車 ' "'$(touch UNEXPECTED); *'
+    jq -n --arg n "$name" '{schema_version:1,default_profile:"",profiles:{($n):{format:"mp3",bitrate:320}}}' > guide.json
+    "$config" --import guide.json
+    cd guide
+    args=(--format mp3 --passthrough aac,flac --channels preserve --max-bitrate 192 --max-sample-rate 48000 --max-bit-depth 24)
+    "$convert" --profile "$name" --bitrate 128 "${args[@]}" >out 2>log
+    cmp C.flac converted/C.flac
+    [[ ! -s out && ! -e UNEXPECTED ]]
+    quoted=$(jq -rn --arg n "$name" '$n | @sh')
+    grep -Fxq "(cd ./converted && boombox-writesd --dry-run --profile $quoted ${args[*]})" log
+    "$resolver" resolve writesd --dry-run --profile "$name" "${args[@]}" |
+        check '.max_bitrate==192 and .dry_run and .passthrough==["aac","flac"]'
+    "$convert" --copy-only 2>repeat
+    grep -Fxq "(cd ./converted && boombox-writesd --dry-run --profile 'HiRes' --copy-only)" repeat
+    grep -Fq '新規保存はありません' repeat
+    cd ../excluded
+    "$convert" --flac --passthrough none 2>log
+    grep -Fq '全曲が条件により除外' log
+    if grep -Fq 'boombox-writesd' log; then exit 1; fi
+    cmp ../mix/C.flac converted/old.flac
+)
+echo 'PASS quoted profile, explicit selection and limits, copy-only, skipped and all excluded guidance'
+(cd mix; shasum -a 256 * >before; "$convert"; cmp A.m4a converted/A.m4a; cmp B.mp3 converted/B.mp3; cmp C.flac converted/C.flac
+ffprobe -v error -show_streams -of json converted/high.flac | check '.streams[0]|.sample_rate=="96000" and .duration_ts==96000 and .bits_per_raw_sample=="24"'
+ffprobe -v error -show_streams -of json converted/low.flac | check '.streams[0]|.sample_rate=="44100" and .duration_ts==44100 and .bits_per_raw_sample=="16"'
 shasum -a 256 -c before)
 for target in alac flac; do
     mkdir "$target"
     cp mix/{A.m4a,B.mp3,C.flac,low.m4a} "$target/"
     (cd "$target"; "$convert" --format "$target" --passthrough none 2>log
     [[ $(grep -c '^EXCLUDE .*convert.lossy_to_lossless' log) == 2 ]]
-    [[ ! -e work/A.m4a && ! -e work/A.flac && ! -e work/B.flac && ! -e work/B.m4a ]]
-    if [[ $target == flac ]]; then [[ -s work/low.flac ]]; else [[ -s work/C.m4a ]]; fi)
+    [[ ! -e converted/A.m4a && ! -e converted/A.flac && ! -e converted/B.flac && ! -e converted/B.m4a ]]
+    if [[ $target == flac ]]; then [[ -s converted/low.flac ]]; else [[ -s converted/C.m4a ]]; fi)
 done
 mkdir collision
 cp mix/B.mp3 collision/song.mp3; cp mix/C.flac collision/song.flac
-(cd collision; "$convert" --alac --passthrough none; [[ -s work/song.m4a ]])
+(cd collision; "$convert" --alac --passthrough none; [[ -s converted/song.m4a ]])
 mkdir cbr capped passthrough
 cp mix/{B.mp3,C.flac} cbr/
 media -f lavfi -i sine=r=48000:d=1 -c:a libmp3lame -b:a 128k cbr/quiet.mp3
 cp cbr/*.mp3 capped/; cp cbr/*.mp3 passthrough/
-(cd cbr; "$convert" --profile One --bitrate 192; cmp B.mp3 work/B.mp3; cmp quiet.mp3 work/quiet.mp3
-ffprobe -v error -show_streams -of json work/C.mp3 | check '.streams[0].bit_rate=="192000"')
-(cd capped; "$convert" --profile One --bitrate 192 --max-bitrate 192; cmp quiet.mp3 work/quiet.mp3
-ffprobe -v error -show_streams -of json work/B.mp3 | check '.streams[0].bit_rate=="192000"')
-(cd passthrough; "$convert" --copy-only --max-bitrate 192; cmp quiet.mp3 work/quiet.mp3; [[ ! -e work/B.mp3 ]])
+(cd cbr; "$convert" --profile One --bitrate 192; cmp B.mp3 converted/B.mp3; cmp quiet.mp3 converted/quiet.mp3
+ffprobe -v error -show_streams -of json converted/C.mp3 | check '.streams[0].bit_rate=="192000"')
+(cd capped; "$convert" --profile One --bitrate 192 --max-bitrate 192; cmp quiet.mp3 converted/quiet.mp3
+ffprobe -v error -show_streams -of json converted/B.mp3 | check '.streams[0].bit_rate=="192000"')
+(cd passthrough; "$convert" --copy-only --max-bitrate 192; cmp quiet.mp3 converted/quiet.mp3; [[ ! -e converted/B.mp3 ]])
 mkdir channels
 media -f lavfi -i 'sine=d=1,pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0' -c:a flac channels/six.flac
-(cd channels; "$convert" --channels exclude; [[ ! -e work/six.flac ]]
-"$convert" --channels preserve; cmp six.flac work/six.flac
+(cd channels; "$convert" --channels exclude; [[ ! -e converted/six.flac ]]
+"$convert" --channels preserve; cmp six.flac converted/six.flac
 "$convert" --alac --channels stereo
-ffprobe -v error -show_streams -of json work/six.m4a | check '.streams[0]|.channels==2 and .duration_ts==44100')
+ffprobe -v error -show_streams -of json converted/six.m4a | check '.streams[0]|.channels==2 and .duration_ts==44100')
 printf 'RESET\n' | "$config" --reset
 check '.profiles=={} and .default_profile==""' <"$path"
 printf 'new\nTest\n\n\n\n\n\n\n\n\n\n\ny\n' | "$config"
@@ -108,7 +135,7 @@ echo 'PASS FAT boundary before copy'
 mkdir caponly
 cp mix/B.mp3 caponly/song.mp3
 (cd caponly; "$convert" --max-bitrate 192
- ffprobe -v error -show_streams -of json work/song.mp3 | check '.streams[0].bit_rate=="192000"')
+ ffprobe -v error -show_streams -of json converted/song.mp3 | check '.streams[0].bit_rate=="192000"')
 media -f lavfi -i 'color=blue:s=32x32:d=1' -i mix/A.m4a -c:a copy -c:v mpeg4 -f mp4 video.m4a
 ffprobe -v error -show_streams -show_format -of json video.m4a > probe.json
 reject "$resolver" decide "$("$resolver" resolve writesd --aac)" m4a writesd < probe.json
@@ -134,13 +161,13 @@ media -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 target/noise.flac
 media -i target/noise.flac -c:a aac -b:a 256k small-aac/song.m4a
 cp target/noise.flac vbr/
 (cd target; "$convert" --bitrate 192 --max-bitrate 192
- ffprobe -v error -show_streams -of json work/noise.mp3 | check '.streams[0].bit_rate=="192000"')
+ ffprobe -v error -show_streams -of json converted/noise.mp3 | check '.streams[0].bit_rate=="192000"')
 (cd vbr; reject "$convert" --max-bitrate 32
  grep -Fq '[audio.bitrate]' failed
  grep -Fq 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 1件' failed
- [[ ! -e work/noise.mp3 ]])
+ [[ ! -e converted/noise.mp3 ]])
 (cd small-aac; reject "$convert" --aac --max-bitrate 192
- [[ ! -e work/song.m4a ]]
+ [[ ! -e converted/song.m4a ]]
  "$convert" --aac --copy-only --max-bitrate 192 2>plan.log
- grep -Fq '[audio.bitrate]' plan.log; [[ ! -e work/song.m4a ]])
+ grep -Fq '[audio.bitrate]' plan.log; [[ ! -e converted/song.m4a ]])
 echo 'PASS contradictory rates, actual VBR ceiling, AAC target and copy-only'

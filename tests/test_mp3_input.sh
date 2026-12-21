@@ -9,7 +9,7 @@ work=$(mktemp -d "$root/build/tests/mp3-input.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 fail() { cat "$work"/*.log >&2; printf 'FAIL MP3 input: %s\n' "$*" >&2; exit 1; }
 export INPUT_FIXTURE="$work" INPUT_PROBE="$(command -v ffprobe)"
-mkdir -p "$work/bin" "$work/in/work"
+mkdir -p "$work/bin" "$work/in/converted"
 cd "$work"
 
 # Titles identify each temporary MP3 regardless of discovery order or staging path.
@@ -54,7 +54,7 @@ for name in "${changed[@]}" GOOD SKIP; do cp -p "$name.m4a" in/; done
 for name in FIRST QUIET; do cp SECOND.m4a "$name.next"; done
 cp -p CLONE.m4a CLONE.next
 printf 'existing output\n' > existing
-cp existing in/work/SKIP.mp3
+cp existing in/converted/SKIP.mp3
 cd in
 original=$(stat -f '%d:%i:%z:%Fm' WRITE.m4a)
 clone=$(stat -f '%i' CLONE.m4a)
@@ -74,7 +74,7 @@ check_sources() {
     for name in FIRST QUIET; do cmp ../SECOND.m4a "$name.m4a"; done
     cmp ../WROTE.m4a WRITE.m4a
     for name in CLONE GOOD SKIP; do cmp "../$name.m4a" "$name.m4a"; done
-    cmp ../existing work/SKIP.mp3
+    cmp ../existing converted/SKIP.mp3
     [[ -z $(find . -name '.boombox-convert.*' -print) ]] || fail 'temporary files left behind'
 }
 check_sources
@@ -84,14 +84,14 @@ grep -Eq 'FIRST\.m4a .*試行 1/4 .*超過 [1-9][0-9]*/288000' ../first.log || f
 grep -Eq 'QUIET\.m4a .*試行 1/4 .*超過 0/288000' ../first.log || fail 'save fixture'
 [[ $(wc -l < ../probes) -eq 7 ]] || fail 'unexpected retry after input change'
 for name in "${changed[@]}"; do
-    [[ ! -e work/$name.mp3 && ! -L work/$name.mp3 ]] || fail "$name saved"
+    [[ ! -e converted/$name.mp3 && ! -L converted/$name.mp3 ]] || fail "$name saved"
     awk -v track="./$name.m4a" '$1 == "START" {active = ($2 == track)}
         active && /^ERROR .*入力音源/ {found = 1}
         END {exit !found}' ../first.log || fail "$name reason"
 done
-title() { ffprobe -v error -show_entries format_tags=title -of csv=p=0 "work/$1.mp3"; }
+title() { ffprobe -v error -show_entries format_tags=title -of csv=p=0 "converted/$1.mp3"; }
 [[ $(title GOOD) == GOOD ]] || fail 'unaffected track'
-cp work/GOOD.mp3 ../good.mp3
+cp converted/GOOD.mp3 ../good.mp3
 echo 'PASS MP3 input replacement before retry and save, same-inode overwrite, identical copy, link, missing, exit 1'
 
 # Repair only the link and missing path. Re-run on the new inputs without faults.
@@ -100,7 +100,7 @@ for name in LINK GONE; do mv "../$name.saved" "$name.m4a"; done
 "$cli" > ../repeat.log 2>&1 || fail 'recovery'
 grep -Fxq 'SUMMARY 成功 6件 / スキップ 2件 / 失敗 0件' ../repeat.log || fail 'recovery counts'
 check_sources
-cmp ../good.mp3 work/GOOD.mp3
+cmp ../good.mp3 converted/GOOD.mp3
 for name in LINK GONE; do cmp "../$name.m4a" "$name.m4a"; done
 for name in FIRST QUIET; do [[ $(title "$name") == SECOND ]] || fail "$name recovery tag"; done
 [[ $(title WRITE) == WROTE ]] || fail 'overwrite recovery tag'

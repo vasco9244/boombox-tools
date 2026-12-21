@@ -20,37 +20,38 @@ ffmpeg -v error -nostdin -i A.FLAC -c:a alac B.m4a
 shasum -a 256 A.FLAC B.m4a > sources.sha256
 "$BOOMBOX_TEST_PACKAGE/bin/boombox-convert"
 shasum -a 256 -c sources.sha256
-[[ -s work/A.mp3 && -s work/B.mp3 && ! -e A.mp3 && ! -e B.mp3 ]]
-cp work/A.mp3 original.mp3.backup
+[[ -s converted/A.mp3 && -s converted/B.mp3 && ! -e A.mp3 && ! -e B.mp3 ]]
+cp converted/A.mp3 original.mp3.backup
 printf bad > broken.flac
 expect 1 "$BOOMBOX_TEST_PACKAGE/bin/boombox-convert" 2> skip.log
 grep -q SKIP skip.log
-cmp work/A.mp3 original.mp3.backup
-[[ ! -e work/broken.mp3 && ! -e broken.mp3 && -z "$(find . -maxdepth 1 -name '.boombox-convert.*' -print)" ]]
+cmp converted/A.mp3 original.mp3.backup
+[[ ! -e converted/broken.mp3 && ! -e broken.mp3 && -z "$(find . -maxdepth 1 -name '.boombox-convert.*' -print)" ]]
 printf 'PASS converters, failed input cleanup and existing output\n'
 (
     # A failed per-folder name probe must not abort other folders. Use real
     # permissions, and restore them even when an assertion fails.
-    mkdir -p readonly/sub readonly/work/sub
+    mkdir -p readonly/sub readonly/converted/sub
     cp A.FLAC readonly/sub/A.flac
     cp A.FLAC readonly/B.flac
-    cp original.mp3.backup readonly/work/sub/A.mp3
+    cp original.mp3.backup readonly/converted/sub/A.mp3
     cd readonly
-    trap 'chmod 755 work/sub' EXIT
-    chmod 0555 work/sub
-    [[ ! -w work/sub ]] || { echo 'FAIL read-only test requires an unprivileged user' >&2; exit 1; }
+    trap 'chmod 755 converted/sub' EXIT
+    chmod 0555 converted/sub
+    [[ ! -w converted/sub ]] || { echo 'FAIL read-only test requires an unprivileged user' >&2; exit 1; }
     convert="$BOOMBOX_TEST_PACKAGE/bin/boombox-convert"
     "$convert" > existing.log 2>&1
     grep -Fxq 'SUMMARY 成功 1件 / スキップ 1件 / 失敗 0件' existing.log
-    [[ -s work/B.mp3 ]]
-    cmp ../original.mp3.backup work/sub/A.mp3
+    [[ -s converted/B.mp3 ]]
+    cmp ../original.mp3.backup converted/sub/A.mp3
 
     cp ../A.FLAC sub/missing.flac
     cp ../B.m4a C.m4a
     expect 1 "$convert" > mixed.log 2>&1
     grep -Fxq 'SUMMARY 成功 1件 / スキップ 2件 / 失敗 1件' mixed.log
-    [[ -s work/C.mp3 && ! -e work/sub/missing.mp3 ]]
-    grep -Fq 'work/sub/missing.mp3' mixed.log
+    if grep -q 'boombox-writesd' mixed.log; then exit 1; fi
+    [[ -s converted/C.mp3 && ! -e converted/sub/missing.mp3 ]]
+    grep -Fq 'converted/sub/missing.mp3' mixed.log
 
     # Still reject both claims on a pre-existing name, even when the
     # containing folder cannot be used to create temporary markers.
@@ -58,7 +59,7 @@ printf 'PASS converters, failed input cleanup and existing output\n'
     expect 1 "$convert" > conflict.log 2>&1
     grep -Fq '出力先の競合' conflict.log
     grep -Fxq 'SUMMARY 成功 0件 / スキップ 2件 / 失敗 3件' conflict.log
-    cmp ../original.mp3.backup work/sub/A.mp3
+    cmp ../original.mp3.backup converted/sub/A.mp3
     cmp ../A.FLAC sub/A.flac
     cmp ../A.FLAC sub/missing.flac
     cmp ../B.m4a sub/A.m4a
@@ -88,6 +89,75 @@ if check_plan_capacity 10000000; then exit 92; fi
 contents=(dest/*)
 [[ "${#contents[@]}" == 1 ]]
 printf 'PASS SD planning, capacity and mutation checks (no device writes)\n'
+# Use the shipped selection code. Substitute only media identification and
+# stop at the first attempted destination scan. A partial match is the
+# positive control for the call recorder, even when stdin isn't a TTY.
+(
+    mkdir -p zero/bin zero/empty zero/excluded/converted zero/partial zero/linked
+    export BOOMBOX_TEST_PACKAGE XDG_CONFIG_HOME="$work/zero/config"
+    export calls="$work/zero/calls"
+    cat > zero/bin/boombox-config <<'STUB'
+#!/bin/bash
+if [[ $1 == medium ]]; then
+    echo medium >> "$calls"
+    echo '{"format":"ExFAT","dev":-1,"allocation":4096}'
+else
+    exec "$BOOMBOX_TEST_PACKAGE/libexec/boombox-config" "$@"
+fi
+STUB
+    chmod +x zero/bin/boombox-config
+    ffmpeg -v error -nostdin -i A.FLAC -c:a aac zero/partial/aac.m4a
+    cp B.m4a zero/partial/alac.m4a
+    cp original.mp3.backup zero/partial/selected.mp3
+    for ((i=1;i<=201;i++)); do
+        kind=alac; if (( i <= 77 )); then kind=aac; fi
+        cp "zero/partial/$kind.m4a" "zero/excluded/converted/$i.m4a"
+    done
+    ln -s ../partial zero/linked/converted
+    for mode in normal dry; do
+        for folder in empty linked excluded partial; do
+            : > "$calls"
+            log="$work/zero/$folder-$mode.log"
+            (
+                cd "zero/$folder"
+                set -- --volume BBTEST --mp3
+                if [[ $mode == dry ]]; then set -- "$@" --dry-run --shuffle; fi
+                expect 1 /bin/bash -c '
+                    source "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd"
+                    io="$PWD/../bin/native-io"
+                    card_state() { echo "scan $1" >> "$calls"; return 1; }
+                    check_cleanup_capacity() { echo capacity >> "$calls"; exit 12; }
+                    check_volume_names() { echo names >> "$calls"; exit 13; }
+                    main "$@" 3>&1 >&2
+                ' test "$@" </dev/null > "$log.stdout" 2> "$log"
+            )
+            [[ ! -s $log.stdout ]]
+            if [[ $folder == partial ]]; then
+                [[ $(cat "$calls") == $'medium\nscan plan' ]]
+                grep -Fxq 'INFO MP3 1 / AAC 0 / FLAC 0 / ALAC 0 / 除外 2' "$log"
+                grep -q '^PLAN .*selected.mp3' "$log"
+                grep -q '既存ファイルを検査します' "$log"
+                continue
+            fi
+            [[ $(cat "$calls") == medium ]]
+            grep -Fxq 'ERROR 対象が0件のため削除しません。' "$log"
+            if grep -Eq '既存ファイルを検査|消去範囲|media.unsafe|入力してください|元に戻りません|（行 |^(PLAN|START|REMOVED|COPY) ' "$log"; then exit 1; fi
+            if [[ $folder == excluded ]]; then
+                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / 除外 201' "$log"
+                [[ $(grep -c '^EXCLUDE .* AAC ' "$log") == 77 && $(grep -c '^EXCLUDE .* ALAC ' "$log") == 124 ]]
+                grep -Fq '全曲が条件により除外' "$log"
+                grep -Fq '(cd ./converted && boombox-writesd --dry-run --volume BBTEST --mp3' "$log"
+                [[ $(grep -o -- '--dry-run' "$log" | wc -l) -eq 1 ]]
+            else
+                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / 除外 0' "$log"
+                grep -Fq '対象音源がありません' "$log"
+                grep -Fq 'boombox-convert' "$log"
+                if grep -q 'cd ./converted' "$log"; then exit 1; fi
+            fi
+        done
+    done
+)
+echo 'PASS empty, symlink, 77 AAC + 124 ALAC exclusions skip card scan; partial selection reaches it (normal and dry-run)'
 mkdir -p ordered/Z ordered-dest
 printf first > ordered/A.mp3
 printf nested > ordered/Z/b.mp3

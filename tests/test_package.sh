@@ -41,7 +41,7 @@ done
     cd "$work"
     ffmpeg -nostdin -v error -f lavfi -i sine=duration=0.03 -c:a alac tone.m4a
     "$work/移設後/bin/boombox-convert"
-    [[ -s work/tone.mp3 && ! -e tone.mp3 && ! -e $HOME/unexpected-tool ]]
+    [[ -s converted/tone.mp3 && ! -e tone.mp3 && ! -e $HOME/unexpected-tool ]]
     reject env PATH=/usr/bin:/bin BOOMBOX_TOOLS_PATH=/usr/bin:/bin "$work/移設後/bin/boombox-convert" 2>err
     grep -q FFmpeg err
 )

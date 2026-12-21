@@ -9,7 +9,7 @@ work=$(mktemp -d "$root/build/tests/aac.XXXXXXXX")
 trap 'rc=$?; if ((rc)); then tail -20 "$work"/*.log >&2 || :; fi; rm -rf -- "$work"' EXIT
 cd "$work"
 media() { ffmpeg -nostdin -v error -xerror -n "$@"; }
-mkdir -p in/album bad/work hooks
+mkdir -p in/album bad/converted hooks
 media -f lavfi -i color=red:size=100x100 -frames:v 1 -c:v png cover.png
 tags=(-metadata title=耳 -metadata artist=Fixture -metadata album=Stereo -metadata track=3)
 picture=(-i cover.png -map 0:a -map 1:v -c:v copy -disposition:v attached_pic)
@@ -27,12 +27,13 @@ media -f lavfi -i 'sine=duration=0.003:sample_rate=44100' -c:a flac in/short.fla
 shasum -a 256 in/*.* in/album/* > before
 (cd in && "$cli" --aac) > aac.log 2>&1
 grep -Fx 'SUMMARY 成功 5件 / スキップ 0件 / 失敗 0件' aac.log
+grep -Fxq '(cd ./converted && boombox-writesd --dry-run --aac)' aac.log
 grep -E '^WARN .*pass.M4A .*0 dBFS' aac.log
 grep -E '^INFO .*hot.m4a .*試行 [234]/4 .*超過 0/' aac.log
-cmp in/pass.M4A in/work/pass.m4a
-[[ ! -e in/work/keep.m4a && -z $(find in/work -iname '*.mp3' -print) ]]
+cmp in/pass.M4A in/converted/pass.m4a
+[[ ! -e in/converted/keep.m4a && -z $(find in/converted -iname '*.mp3' -print) ]]
 for rate in 44100 48000; do
-    audio=in/work/album/$rate.m4a
+    audio=in/converted/album/$rate.m4a
     frames=$(ffprobe -v error -select_streams a:0 -show_entries stream=duration_ts -of csv=p=0 in/album/"$rate".*)
     ffprobe -v error -show_streams -show_format -of json "$audio" | jq -er --arg rate "$rate" --argjson frames "$frames" '
         .format.tags as $t | select($t.title=="耳" and $t.album=="Stereo" and $t.artist=="Fixture" and $t.track=="3") |
@@ -48,27 +49,27 @@ for rate in 44100 48000; do
     done
     unlink decoded
 done
-[[ $(media -i in/work/short.m4a -map 0:a:0 -f f32le - | wc -c) -eq 528 ]]
-media -i in/work/hot.m4a -map 0:a:0 -f f32le - | od -An -v -t f4 |
+[[ $(media -i in/converted/short.m4a -map 0:a:0 -f f32le - | wc -c) -eq 528 ]]
+media -i in/converted/hot.m4a -map 0:a:0 -f f32le - | od -An -v -t f4 |
     awk '{for(i=1;i<=NF;i++) if($i>1 || $i< -1) bad=1; n+=NF} END {exit (bad || n!=288000)}'
-shasum -a 256 in/work/*.m4a in/work/album/*.m4a > aac.sha
+shasum -a 256 in/converted/*.m4a in/converted/album/*.m4a > aac.sha
 (cd in && "$cli") > mp3.log 2>&1
 grep -Fx 'SUMMARY 成功 6件 / スキップ 0件 / 失敗 0件' mp3.log
 grep -E '^WARN .*keep.MP3 .*0 dBFS' mp3.log
-cmp in/keep.MP3 in/work/keep.mp3
-[[ -s in/work/pass.mp3 && -s in/work/album/44100.mp3 ]]
-shasum -a 256 in/work/*.mp3 in/work/album/*.mp3 > mp3.sha
+cmp in/keep.MP3 in/converted/keep.mp3
+[[ -s in/converted/pass.mp3 && -s in/converted/album/44100.mp3 ]]
+shasum -a 256 in/converted/*.mp3 in/converted/album/*.mp3 > mp3.sha
 (cd in && "$cli" --aac && "$cli") > repeat.log 2>&1
 for n in 5 6; do grep -Fx "SUMMARY 成功 0件 / スキップ ${n}件 / 失敗 0件" repeat.log; done
-[[ ! -e in/work/work ]]
+[[ ! -e in/converted/converted ]]
 shasum -a 256 -c before aac.sha mp3.sha
 mkdir quiet
 media -f lavfi -i 'sine=r=44100:d=1.0002' -c:a aac -b:a 96k quiet/calm.m4a
 media -f lavfi -i 'sine=r=48000:d=1.0002' -c:a libmp3lame -b:a 128k -write_xing 0 quiet/steady.mp3
 (cd quiet && "$cli" --aac && "$cli") > quiet.log 2>&1
 [[ $(grep -c '^WARN' quiet.log || :) == 0 ]]
-cmp quiet/calm.m4a quiet/work/calm.m4a
-cmp quiet/steady.mp3 quiet/work/steady.mp3
+cmp quiet/calm.m4a quiet/converted/calm.m4a
+cmp quiet/steady.mp3 quiet/converted/steady.mp3
 rc=0; (cd quiet && "$cli" --aac --aac) > usage.log 2>&1 || rc=$?
 [[ $rc == 2 ]]
 echo 'PASS full decode, edges, tags, cover, AAC/MP3 passthrough, over warnings, coexistence and repeat'
@@ -76,12 +77,12 @@ echo 'PASS full decode, edges, tags, cover, AAC/MP3 passthrough, over warnings, 
 cp in/pass.M4A bad/A.m4a
 cp in/album/44100.FLAC bad/A.flac
 cp in/pass.M4A bad/link.m4a
-ln -s ../A.m4a bad/work/link.m4a
+ln -s ../A.m4a bad/converted/link.m4a
 pos=$(ffprobe -v error -select_streams a:0 -show_entries packet=pos -of csv=p=0 bad/A.flac | sed -n '4p')
 head -c "$pos" bad/A.flac > bad/cut.flac
 cp in/hot.m4a bad/valid.m4a
 rc=0; (cd bad && "$cli" --aac) > bad.log 2>&1 || rc=$?
-[[ $rc == 1 && -L bad/work/link.m4a && -s bad/work/valid.m4a && ! -e bad/work/A.m4a && ! -e bad/work/cut.m4a ]]
+[[ $rc == 1 && -L bad/converted/link.m4a && -s bad/converted/valid.m4a && ! -e bad/converted/A.m4a && ! -e bad/converted/cut.m4a ]]
 grep -Fx 'SUMMARY 成功 1件 / スキップ 0件 / 失敗 4件' bad.log
 grep -F 'FLACのサンプル数が一致しません' bad.log
 cmp in/pass.M4A bad/A.m4a
@@ -95,7 +96,7 @@ done
 (cd core && "$cli" --aac) > core.log 2>&1
 grep -Fx 'SUMMARY 成功 2件 / スキップ 0件 / 失敗 0件' core.log
 for rate in 44100 48000; do
-    cmp "core/$rate.m4a" "core/work/$rate.m4a"
+    cmp "core/$rate.m4a" "core/converted/$rate.m4a"
     frames=$(ffprobe -v error -select_streams a:0 -show_entries stream=duration_ts -of csv=p=0 "$rate.wav")
     grep -F "超過 0/$((frames * 2))" core.log
 done
@@ -104,7 +105,7 @@ mkdir conflict
 cp in/keep.MP3 conflict/A.mp3
 cp in/pass.M4A conflict/A.m4a
 rc=0; (cd conflict && "$cli") > conflict.log 2>&1 || rc=$?
-[[ $rc == 1 && ! -e conflict/work/A.mp3 ]]
+[[ $rc == 1 && ! -e conflict/converted/A.mp3 ]]
 cmp in/keep.MP3 conflict/A.mp3
 cmp in/pass.M4A conflict/A.m4a
 grep -Fx 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 2件' conflict.log
@@ -144,7 +145,7 @@ for mode in encode copy mp3; do
             /bin/bash -c 'export RUNNER=$$; if [[ $SRC == *.mp3 ]]; then exec "$1"; else exec "$1" --aac; fi' check "$cli") \
               > "$dir.log" 2>&1 || rc=$?
         if [[ $action == interrupt ]]; then [[ $rc == 143 ]]; else [[ $rc == 1 ]]; fi
-        [[ ! -e "$dir/work/input.$ext" && -z $(find "$dir" -name '.boombox-*' -print) ]]
+        [[ ! -e "$dir/converted/input.$ext" && -z $(find "$dir" -name '.boombox-*' -print) ]]
         cmp "in/$src" "$dir/input.$ext"
         if [[ $action == short ]]; then grep -Fq '復号サンプル数が一致しません' "$dir.log"; fi
         if [[ $action == change ]]; then cmp "in/$src" "$dir/saved"; fi

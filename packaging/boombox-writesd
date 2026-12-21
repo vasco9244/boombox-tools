@@ -16,12 +16,14 @@ usage() {
   --passthrough aac,mp3 / --copy-only / --max-bitrate kbps / --max-sample-rate Hz
   --max-bit-depth bit / --channels preserve|stereo|exclude  変換せず条件に合う音源のみ選択
 既定はSCR-B2、MP3、昇順。現在のフォルダ以下の実ファイルを確認します。
+親から実行すると元音源・旧 work/・converted/ が混在します。変換結果だけなら converted/ 内で実行します。
+対象が0曲なら媒体を識別した後、既存の内容を走査せず終了します（終了コード1）。
 --dry-run は予定だけを表示します。実行時は媒体名の入力後に管理フォルダ以外を消去します。
 音楽以外のファイルがある場合、未登録のプロファイルや媒体の不一致では中止します。
 HELP
 }
 
-planning=0 inspected=0 copied=0
+planning=0 inspected=0 copied=0 erase_started=0
 source_dirs=() source_ids=() source_count=0
 mp3=0 aac=0 flac=0 alac=0 excluded=0
 plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
@@ -554,6 +556,9 @@ main() {
     esac
 
     printf 'INFO 前回分・中断時の残存音源も条件に合えば対象です。\n'
+    if [[ ! -L ./converted && -d ./converted ]]; then
+        printf 'INFO 配下を再帰検索するため、元音源・旧 work/・converted/ が混ざる場合があります。変換結果だけなら converted/ 内で実行してください。\n'
+    fi
     printf 'INFO コピー元: %s\nINFO コピー先: %s\n' "$source_dir" "$destination_dir"
     printf 'INFO コピー順: %s\n' "$order"
     if [[ $order == shuffle ]]; then
@@ -565,7 +570,28 @@ main() {
     copy_tree "$source_dir" "$destination_dir" "$order"
     planning=0
     printf 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / 除外 %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
+    if (( plan_count == 0 )); then
+        printf 'ERROR 対象が0件のため削除しません。\n' >&2
+        if (( excluded )); then
+            printf 'INFO 全曲が条件により除外されました。コピー元と、形式・上限・プロファイルを確認してください。\n'
+        else
+            printf 'INFO 現在のフォルダ以下に対象音源がありません。コピー元を確認してください。\n'
+        fi
+        if [[ ! -L ./converted && -d ./converted ]]; then
+            printf 'INFO 変換結果だけの予定を確認する例です。形式・プロファイルは音源と媒体に合わせて指定してください。\n'
+            local option
+            printf '(cd ./converted && boombox-writesd --dry-run'
+            for option in "$@"; do
+                if [[ $option != --dry-run ]]; then printf ' %q' "$option"; fi
+            done
+            printf ')\n'
+        else
+            printf 'INFO 変換が必要な場合は、元音源のあるフォルダで先に boombox-convert を実行してください。\n'
+        fi
+        exit 1
+    fi
     for ((i=0;i<plan_count;i++)); do printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
+    printf 'INFO 書き込み先の既存ファイルを検査します。曲数や媒体によっては数分かかります。\n'
     printf 'INFO 消去範囲 %s 内の直下のmacOS管理フォルダを除く全項目\n' "$destination_dir"
     card_state plan || { echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
     check_cleanup_capacity "$destination_dir"
@@ -595,6 +621,7 @@ main() {
         return 1
     }
     printf 'START SDカードの利用者データを削除しています。\n'
+    erase_started=1
     clear_card_contents "$destination_dir" || return 1
     if [[ -L $destination_dir || $(/usr/bin/stat -f '%d' "$destination_dir") != "$original_device" ]]; then
         printf 'ERROR 消去後にSDカードの接続状態が変わったため、コピーを中止します。\n' >&2
@@ -610,7 +637,7 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    trap 'printf "ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n" "$LINENO" >&2' ERR
+    trap 'if (( erase_started )); then printf "ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n" "$LINENO" >&2; else printf "ERROR 消去前に処理を中止しました。\n" >&2; fi' ERR
     trap 'printf "ABORT 中断しました。\n" >&2; exit 130' INT
     trap 'printf "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
     main "$@" 3>&1 >&2

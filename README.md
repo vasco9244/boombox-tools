@@ -8,7 +8,7 @@ CDの取り込みや曲情報、プレイリストの編集には「ミュージ
 
 ## はじめに
 
-Boombox Tools `1.1.0` には、音源の登録からSDカード・USBメモリーへの書き込みまでを扱う[10コマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
+このREADMEは開発版 `1.1.1` の使い方です。公開版 `1.1.0` から変換結果の保存先が変わります。Boombox Toolsには、音源の登録からSDカード・USBメモリーへの書き込みまでを扱う[10コマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
 
 [必要なソフトウェアと権限](ENVIRONMENT.md)を確認してください。
 
@@ -79,7 +79,11 @@ boombox-export --dry-run --playlist "ラジカセ用"
 )
 ```
 
-例えば `001 曲名.m4a` から `work/001 曲名.mp3` ができます。サブフォルダの構成と曲番号は維持します。元の音源や既存のMP3は上書きしません。
+例えば `001 曲名.m4a` から `converted/001 曲名.mp3` ができます。サブフォルダの構成と曲番号は維持します。元の音源や既存のMP3は上書きしません。
+
+**1.1.1で新しく変換した分は、以前の `cd work` に代わって `cd converted` で開きます。** 直下の旧 `work/` はそのまま残ります。変換は直下の新旧両フォルダを読み飛ばします。
+
+変換後は、元の作業フォルダで表示されたコマンドを実行すると、変換結果だけの書き込み予定を確認できます。例えば既定のMP3なら `(cd ./converted && boombox-writesd --dry-run)` です。変換を実行しただけで媒体の検査や書き込みが始まることはありません。すべてスキップの場合は、既存の音源を使用してよいか確認してください。
 
 元からMP3の曲は **そのままファイルごとコピー** します。新しくエンコードする曲は保存前に最後まで復号します。ピークが0 dBFSを超えた曲だけ、元音源から音量を下げて変換し直します。補正量と超過数は曲ごとに表示します。録音済みのALACはそのまま使えます。[検査の範囲と失敗時の扱い](SD-CARD.md#ピーク検査)も確認してください。
 
@@ -108,7 +112,7 @@ boombox-convert
 
 ### AACで保存したいとき
 
-同じ作業フォルダで `boombox-convert --aac` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`work/001 曲名.m4a` と `work/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
+同じ作業フォルダで `boombox-convert --aac` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
 
 どちらのモードでも無変換コピーではタグ・ジャケットも含めて元の内容を保ちます。復号ピークが0 dBFSを超えても警告だけで、音量は変えません。WAV・AIFFは対象外です。[形式別の処理と注意点](SD-CARD.md)を参照してください。
 
@@ -118,10 +122,10 @@ boombox-convert
 
 ```sh
 boombox-convert --flac --passthrough aac,mp3
-(cd work && boombox-writesd --volume MUSIC --flac --passthrough aac,mp3 --dry-run)
+(cd converted && boombox-writesd --volume MUSIC --flac --passthrough aac,mp3 --dry-run)
 ```
 
-AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `work/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
+AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `converted/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
 
 繰り返し使うときは `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。機器の説明書に合わせて上限を指定します。`HiRes` は設定の名前です。
 
@@ -129,7 +133,7 @@ AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条
 boombox-config --show HiRes
 boombox-config --register HiRes
 boombox-convert --profile HiRes
-(cd work && boombox-writesd --profile HiRes --dry-run)
+(cd converted && boombox-writesd --profile HiRes --dry-run)
 ```
 
 `boombox-config --path` で保存先を確認できます。初回保存時に `~/.config/boombox-tools/config.json` を作ります。絶対パスの `XDG_CONFIG_HOME` があればその下の `boombox-tools/config.json` を使います。更新・削除・再導入でも設定は残ります。初期化は `boombox-config --reset` で確認後に行います。移行には[設定の書き出しと取り込み](CLI-SPEC.md#個人設定)を使い、媒体は再確認してください。
@@ -151,7 +155,7 @@ boombox-convert --profile HiRes
 boombox-config --show Car
 boombox-config --register Car
 boombox-convert --profile Car
-(cd work && boombox-writesd --profile Car --dry-run)
+(cd converted && boombox-writesd --profile Car --dry-run)
 ```
 
 MP3の目標だけを192にすると、すでにある320 kbpsのMP3は無変換です。再生機器の制限が192なら上限も設定します。新規AACの目標は256 kbpsです。これより低い上限では別形式を選ぶか、条件を満たす既存音源だけを扱う無変換モードを使います。変換後の実測値が書き込み条件から外れた曲は失敗として保存しません。
@@ -160,7 +164,9 @@ MP3の目標だけを192にすると、すでにある320 kbpsのMP3は無変換
 
 **消去を承認するとSDカード・USBメモリー上の利用者データが隠し項目も含めて削除されます。** 必要なデータを退避し、専用のカードを用意してください。未設定なら書き込み先は `/Volumes/SCR-B2` です。先に `boombox-writesd --dry-run` で曲順と消去範囲を確認してください。
 
-先ほど表示された作業フォルダの `work` をターミナルで開き、以下のどれか1つを実行します。すでにMP3がそろっていれば、そのフォルダから始められます。
+先ほど表示された作業フォルダの `converted` をターミナルで開き、以下のどれか1つを実行します。すでにMP3がそろっていれば、そのフォルダから始められます。親から実行すると、元音源・旧 `work/`・`converted/` が一緒に選ばれることがあります。
+
+0曲の場合は媒体を識別した後、媒体の内容を調べず終了します。コピー元に音源があるか、形式・上限・プロファイルが合っているか確認してください。対象がある場合は書き込み先の検査が始まります。既存の曲数が多いと時間がかかります。
 
 | 聴きたい順序 | 実行するコマンド | カード上の配置 |
 | --- | --- | --- |

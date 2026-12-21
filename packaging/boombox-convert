@@ -1,5 +1,5 @@
 #!/bin/bash
-# カレントディレクトリ以下をworkへ再帰変換。元ファイル・既存出力は保持。
+# カレントディレクトリ以下を converted/ へ再帰変換。元ファイル・既存出力は保持。
 set -uo pipefail
 usage() {
     cat <<'HELP'
@@ -9,8 +9,9 @@ usage() {
   --copy-only  対応4形式を無変換のみで選曲
   --max-bitrate kbps（既存および変換後のMP3・AAC） --max-sample-rate Hz --max-bit-depth bit
   --channels preserve|stereo|exclude   多チャンネルを維持・ステレオ化・除外
-現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）から work/ に階層を保って保存します。
-元音源と既存の出力は保持します。旧出力は後で書き込み対象になるため事前に確認してください。
+現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）を converted/ に階層を保って保存します。
+直下の converted/ と旧 work/ は大小文字を問わず入力から除外し、既存の出力は保持します。
+変換結果だけを書き込む場合は converted/ 内で boombox-writesd --dry-run を実行してください。
 既定はMP3。許可した形式で条件に合うものは表紙も含めファイルごとコピーします。
 AAC・MP3からロスレスへの変換とMP3からAACへの変換はしません。
 HELP
@@ -35,7 +36,26 @@ ensure_output_directory() {
 if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then usage; exit 0; fi
 profile="$(dirname "$0")/boombox-config"
 settings=$("$profile" resolve convert "$@") || exit $?
-printf 'INFO 既存のworkは保持されます。書き込み前に残存音源を確認してください。\nINFO 設定 %s\n' "$settings" >&2
+printf 'INFO 旧 work/ はそのまま残ります。書き込み前に converted/ 内の既存音源も確認してください。\nINFO 設定 %s\n' "$settings" >&2
+# Only replay validated selection options. Never run the suggested command.
+show_next_step() {
+    local args='' name
+    # A default name starting with "--" can only be selected implicitly.
+    name=$(/usr/bin/jq -r '.profile | select(length > 0 and (startswith("--") | not)) | @sh' <<< "$settings") || return 1
+    if [[ -n $name ]]; then args=" --profile $name"; fi
+    while (( $# )); do
+        case "$1" in
+            --profile|--bitrate) shift 2 ;;
+            --mp3|--aac|--flac|--alac|--copy-only) args+=" $1"; shift ;;
+            --format|--passthrough|--channels|--max-bitrate|--max-sample-rate|--max-bit-depth)
+                args+=" $1 $2"; shift 2 ;;
+            *) return 1 ;;
+        esac
+    done
+    printf '保存先　./converted/\n'
+    printf 'SDカード・USBメモリーへの書き込み予定を確認するには、次を実行してください。\n'
+    printf '(cd ./converted && boombox-writesd --dry-run%s)\n' "$args"
+}
 native="$(dirname "$0")/native-io"
 # Inspect physical packets on the private copy independently of decoding.
 # Edit lists change playback, not the number of packets in the sample table.
@@ -71,12 +91,15 @@ trap 'printf "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
 # Finish discovery before converting anything; NUL separators preserve every path.
 mkdir "$temp_dir/source" || exit 1
 types=(-iname '*.m4a' -o -iname '*.flac' -o -iname '*.mp3')
-if ! find -P . \( -ipath './work' -o \( -name '.*' ! -name . \) \) -prune -o \
+if ! find -P . \( -ipath './converted' -o -ipath './work' -o \( -name '.*' ! -name . \) \) -prune -o \
     -type f \( "${types[@]}" \) -print0 > "$temp_dir/inputs"; then
     printf 'ERROR 対象ファイルを列挙できません。変換は行いません。\n' >&2
     exit 1
 fi
-if [[ ! -s "$temp_dir/inputs" ]]; then printf 'INFO 対象ファイルなし\n' >&2; exit 0; fi
+if [[ ! -s "$temp_dir/inputs" ]]; then
+    printf 'INFO 対象ファイルなし\nINFO 元音源（M4A・FLAC・MP3）のあるフォルダで実行してください。直下の converted/ と work/ は対象外です。\n' >&2
+    exit 0
+fi
 # Group the outputs by their real destination directory. Probe names on that
 # filesystem: case folding and Unicode equivalence can differ across mounts.
 inputs=() outputs=() parents=() blocked=() skip_only=()
@@ -107,7 +130,7 @@ while IFS= read -r -d '' input; do
     plans[count]=$plan
     stamps[count]=$stamp
     relative_input=${input#./}
-    output=./work/${relative_input%.*}.$suffix
+    output=./converted/${relative_input%.*}.$suffix
     parent=${output%/*}
     inputs[count]=$input
     outputs[count]=$output
@@ -397,4 +420,14 @@ for ((i=0; i<count; i++)); do
 done
 printf 'INFO 変換 %d件 / 無変換 %d件 / 除外 %d件\n' "$((converted-copied))" "$copied" "$excluded" >&2
 printf 'SUMMARY 成功 %d件 / スキップ %d件 / 失敗 %d件\n' "$converted" "$skipped" "$failed" >&2
-[[ "$failed" == 0 ]]
+if (( failed )); then
+    printf 'INFO 失敗した曲のエラーと保存先を確認してください。保存済みの音源は残っています。\n' >&2
+    exit 1
+elif (( converted == 0 && skipped == 0 )); then
+    printf 'INFO 全曲が条件により除外されました。今回の保存はありません。形式・上限・プロファイルを確認してください。\n' >&2
+else
+    if (( converted == 0 )); then
+        printf 'INFO 保存対象はすべて既存出力のためスキップしました。新規保存はありません。既存ファイルの内容を確認してください。\n' >&2
+    fi
+    show_next_step "$@" >&2 || printf 'WARN 書き込み予定の確認例を表示できません。保存先は ./converted/ です。\n' >&2
+fi

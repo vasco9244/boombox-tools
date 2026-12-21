@@ -63,10 +63,10 @@ for fmt in mp3 aac flac alac; do
     mkdir "$fmt"
     if [[ $fmt == alac ]]; then cp input/flac.flac "$fmt/song.flac"; else cp input/alac.m4a "$fmt/song.m4a"; fi
     (cd "$fmt"; "$BOOMBOX_TEST_PACKAGE/bin/boombox-convert" --format "$fmt"
-     front work/song.*; art work/song.* | cmp - ../pic.jpg)
+     front converted/song.*; art converted/song.* | cmp - ../pic.jpg)
 done
 (cd input; "$BOOMBOX_TEST_PACKAGE/bin/boombox-convert" --copy-only
- for file in *.m4a *.mp3 *.flac; do cmp "$file" "work/$file"; done)
+ for file in *.m4a *.mp3 *.flac; do cmp "$file" "converted/$file"; done)
 echo 'PASS JPEG unchanged across all target formats and whole-file copies'
 
 # Exercise the packaged exporter with a non-JPEG artwork atom, then repeat.

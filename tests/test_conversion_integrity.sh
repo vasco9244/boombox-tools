@@ -18,7 +18,7 @@ run() {
 }
 
 # A demuxer can reach clean EOF at a packet boundary despite an intact index.
-mkdir full mixed mixed/work rates
+mkdir full mixed mixed/converted rates
 media -f lavfi -i 'anoisesrc=c=pink:d=8:r=44100:a=0.1:seed=33' \
     -ac 2 -c:a aac -b:a 256k -movflags +faststart full/a.m4a \
     -ac 2 -c:a alac -movflags +faststart full/b.m4a \
@@ -38,12 +38,12 @@ media -f lavfi -i 'sine=d=1.001:r=48000' -c:a libmp3lame -write_xing 0 \
     -metadata title='Xing Info' mixed/untagged.mp3
 cp full/a.m4a mixed/keep.m4a
 cp full/b.m4a mixed/ok.m4a
-for ext in mp3 m4a; do printf 'untouched' > "mixed/work/keep.$ext"; done
-shasum -a 256 mixed/*.* mixed/work/* > before
+for ext in mp3 m4a; do printf 'untouched' > "mixed/converted/keep.$ext"; done
+shasum -a 256 mixed/*.* mixed/converted/* > before
 run mixed 1 4 1 8
-cmp mixed/untagged.mp3 mixed/work/untagged.mp3
-cmp mixed/tiny.mp3 mixed/work/tiny.mp3
-[[ -s mixed/work/short.mp3 && -s mixed/work/ok.mp3 ]]
+cmp mixed/untagged.mp3 mixed/converted/untagged.mp3
+cmp mixed/tiny.mp3 mixed/converted/tiny.mp3
+[[ -s mixed/converted/short.mp3 && -s mixed/converted/ok.mp3 ]]
 # Even inputs outside the requested output format must pass integrity checks.
 run mixed 1 2 1 8 --aac
 [[ $(grep -c '^ERROR \[audio.invalid\].*\.mp3$' mixed.log) == 4 ]]
@@ -51,12 +51,12 @@ run mixed 1 2 1 8 --aac
 for f in cut-vbr cut-cbr partial-vbr partial-cbr; do
     grep -F "[audio.invalid]" mixed.log | grep -F "./$f.mp3"
 done
-cmp mixed/short.m4a mixed/work/short.m4a
-[[ -s mixed/work/ok.m4a && -z $(find mixed/work \( -name 'cut-*' -o -name 'partial-*' \) -print) ]]
+cmp mixed/short.m4a mixed/converted/short.m4a
+[[ -s mixed/converted/ok.m4a && -z $(find mixed/converted \( -name 'cut-*' -o -name 'partial-*' \) -print) ]]
 shasum -a 256 -c before
 run full 0 4 0 0
 run full 0 2 0 0 --aac
-for f in vbr.mp3 cbr.mp3 a.m4a; do cmp "full/$f" "full/work/$f"; done
+for f in vbr.mp3 cbr.mp3 a.m4a; do cmp "full/$f" "full/converted/$f"; done
 echo 'PASS packet boundary and partial packet truncation, Xing/Info, no Xing, short inputs, continuation, cleanup and skips'
 
 # Fragmented M4A can end on a packet boundary with no stream-wide count.
@@ -85,13 +85,13 @@ run fragments 1 2 0 2 --aac
 run fragments 1 2 0 2
 [[ $(grep -c 'mdatサイズ' fragments.log) == 2 ]]
 for name in single multi; do
-    cmp "fragments/$name.m4a" "fragments/work/$name.m4a"
-    [[ -s "fragments/work/$name.mp3" ]]
+    cmp "fragments/$name.m4a" "fragments/converted/$name.m4a"
+    [[ -s "fragments/converted/$name.mp3" ]]
 done
-shasum -a 256 fragments/work/* >> fragments.sha
+shasum -a 256 fragments/converted/* >> fragments.sha
 run fragments 1 0 2 2 --aac
 run fragments 1 0 2 2
-[[ -z $(find fragments/work -name 'cut-*' -print) ]]
+[[ -z $(find fragments/converted -name 'cut-*' -print) ]]
 shasum -a 256 -c fragments.sha
 echo 'PASS fragmented AAC, single and later mdat cuts, both modes, continuation and retry'
 
@@ -124,8 +124,8 @@ printf '\000\000\000\001mdat\000\000\000\000\000\000\000\010' >> boxes/undersize
 printf '\000\000\000\001mdat\000' >> boxes/partial.m4a
 shasum -a 256 boxes/*.m4a > boxes.sha
 run boxes 1 3 0 4 --aac
-for name in extended eof nested; do cmp "boxes/$name.m4a" "boxes/work/$name.m4a"; done
-for name in overrun overflow undersized partial; do [[ ! -e "boxes/work/$name.m4a" ]]; done
+for name in extended eof nested; do cmp "boxes/$name.m4a" "boxes/converted/$name.m4a"; done
+for name in overrun overflow undersized partial; do [[ ! -e "boxes/converted/$name.m4a" ]]; done
 shasum -a 256 -c boxes.sha
 echo 'PASS extended and EOF sizes, embedded marker, one-byte overrun, UInt64 overflow, short headers'
 
@@ -143,7 +143,7 @@ for f in rates/*.flac; do
     hz=${name%-*}; frames=${name#*-}
     out=$hz
     if ((hz > 96000)); then out=96000; fi
-    m4a=rates/work/$name.m4a
+    m4a=rates/converted/$name.m4a
     declared=$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,duration_ts -of json "$m4a" |
         jq -er --arg rate "$out" '.streams[0] | select(.sample_rate==$rate) | .duration_ts')
     bytes=$(media -i "$m4a" -map 0:a:0 -f f32le - | wc -c)
@@ -182,7 +182,7 @@ for hz in 96000 192000; do
         mkdir "$dir"
         cp "rates/$hz-$((hz+1)).flac" "$dir/in.flac"
         BOOMBOX_TOOLS_PATH="$work/hooks:$PATH" FAULT=$fault run "$dir" 1 0 0 1 --aac
-        [[ ! -e "$dir/work/in.m4a" ]]
+        [[ ! -e "$dir/converted/in.m4a" ]]
         if [[ $fault == duration ]]; then
             grep -Fq 'AACの形式・全長を確認できません' "$dir.log"
         else

@@ -1,6 +1,6 @@
 # Boombox Tools の配布と検証
 
-Boombox Tools 1.1.0 は、10コマンドを含む1つのHomebrewパッケージとして配布する。Formula名は `boombox-tools`。この手順では、専用のHomebrewで配布候補を作成し、インストールしたコマンドを検証する。
+Boombox Tools は、10コマンドを含む1つのHomebrewパッケージとして配布する。Formula名は `boombox-tools`。この手順では、専用のHomebrewで配布候補を作成し、インストールしたコマンドを検証する。
 
 ## 既存リポジトリの更新
 
@@ -41,7 +41,7 @@ bash distribution/tests/test-release-homebrew.sh --installed "$ISOLATED_BREW" "$
 
 `--installed` では最終版の manifest に記録されたコミットから試験コードを取り出し、導入したパッケージでMP3のピーク補正、検査異常時の保存防止、変換中の入力差し替えと再実行を検証する。結果は順に `mp3_peak.log`、`mp3_peak_failures.log`、`mp3_input.log` に残る。さらにAACの変換、既存AAC・MP3の無変換コピーと異常系を検証し、`aac.log` に残す。`conversion_integrity.log` にはパケット境界・途中での切断、正常な高サンプリング周波数の変換、出力の1フレーム欠落の検査結果を残す。
 
-続けて合成音源の書き出し・録音・MP3 変換から一時 exFAT イメージへの書き込みまで同じインストール先で検証する。実カードは外し、同名ボリュームをマウントしない。結果は `installed-acceptance.txt` と、照合したコミット、bottle の SHA-256、曲のハッシュ、コピー順で確認する。オプションを省略した場合は配布経路だけを検証する。自動試験と受入記録を区別する。
+続けて合成音源の書き出し・録音・MP3 変換、`converted/` をコピー元にした一時 exFAT イメージへの書き込みまで同じインストール先で検証する。試験ごとに専用ラベルを生成し、マウント元と媒体を照合する。既存の実カードは操作しない。結果は `installed-acceptance.txt` と、照合したコミット、bottle の SHA-256、曲のハッシュ、コピー順で確認する。オプションを省略した場合は配布経路だけを検証する。自動試験と受入記録を区別する。
 
 ## 公開用tapと隔離試験
 

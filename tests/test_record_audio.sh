@@ -125,7 +125,7 @@ ffmpeg -v error -nostdin -i 'full/001 Over.m4a' -i cover.png -map 0:a -map 1:v -
     shasum -a 256 '001 Over.m4a' >before
     "$bin/boombox-convert"
     shasum -a 256 -c before
-    mp3='work/001 Over.mp3'
+    mp3='converted/001 Over.mp3'
     ffprobe -v error -of json -show_format -show_streams "$mp3" | jq -e '
         .format.tags | .title=="Over" and .artist=="Fixture" and .album=="Range" and .track=="1"' >/dev/null
     ffmpeg -v error -xerror -nostdin -i "$mp3" -map 0:v:0 -c:v copy -frames:v 1 -f image2pipe - | cmp - ../cover.png

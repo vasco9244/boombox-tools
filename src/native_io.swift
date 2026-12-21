@@ -261,7 +261,7 @@ private func inspectInput(_ path: String, copyTo: String? = nil, expected: Strin
 
 private func saveAudio(_ source: String, _ target: String, copyDigest: String? = nil, checkInput: (() -> Bool)? = nil) -> Int32 {
     // The input check can take time. Reject a parent link introduced
-    // since the converter's last check of its relative work/ path.
+    // since the converter's last check of the relative output path.
     let noLinks = checkInput == nil ? O_NOFOLLOW : O_NOFOLLOW_ANY
     var out = open(target, O_WRONLY | O_CREAT | O_EXCL | noLinks, 0o666)
     guard out >= 0 else { return fail("保存先の新規作成") }
