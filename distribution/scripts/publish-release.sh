@@ -16,7 +16,14 @@ product_names() {
     [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'expected a numeric product release tag vX.Y.Z'
     version=${tag#v}
     release_tag="$product-$tag"
-    notes="Boombox Tools $version は Apple Silicon 搭載 Mac（macOS 27 以降）用の10コマンドを収録しています。
+    local changes=""
+    if [[ $version == 1.1.1 ]]; then
+        changes='
+
+- 変換と無変換コピーの保存先を `work/` から `converted/` に変更しました。旧フォルダの内容はそのまま残ります。変換結果だけを書き込むには、変換後に表示される `--dry-run` の例で対象を確認してください。
+- 書き込み対象が0曲のときは、カードやUSBメモリーの中身を調べずに終了し、原因と対処方法を表示します。対象があるときは、既存ファイルの検査開始をお知らせします。'
+    fi
+    notes="Boombox Tools $version は Apple Silicon 搭載 Mac（macOS 27 以降）用の10コマンドを収録しています。$changes
 
 - 個人用プロファイルで変換と書き込みの条件を共用できます。変換入力は M4A（AAC・ALAC）、FLAC、MP3 です。MP3 から AAC、MP3・AAC からロスレスへの変換は行いません。
 - MP3・AAC・FLAC・ALAC を対応する SDカード・USBメモリーに書き込めます。再生可能な形式と曲順は機器によって異なります。消去前にバックアップを取り、完了まで音源と媒体を変更しないでください。
