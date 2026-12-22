@@ -142,9 +142,9 @@ function checkSelection(rows,rc,command,op) {
         } else if (plan.action==="skip") {
             check(state==="skipped" && reason===plan.reason_code,"skip reason")
         } else if (preview) {
-            if (recording && summary.resume && reason==="resume.matched") check(state==="skipped","resume preview")
-            else check(state==="planned" && (reason===plan.reason_code ||
-                (recording && summary.resume && reason==="resume.pending")),"preview reason")
+            if (recording && summary.resume && ["resume.matched","resume.pending"].includes(reason))
+                check(state==="skipped","resume preview")
+            else check(state==="planned" && reason===plan.reason_code,"preview reason")
         } else if (op==="resume" && state==="matched") {
             check(reason==="resume.matched","resume reason")
         } else if (sample) {
@@ -368,6 +368,12 @@ function run(argv) {
     const hold=receive(unfamiliar,0)
     check(!hold.ready && hold.notices.includes("future.unknown Review"),"unknown warning")
     const handoffs=handoffChecks(schema,load)
+    const pending=load("pendingPreview")
+    check(!receive(pending,0).ready,"pending preview advanced")
+    const premature=JSON.parse(JSON.stringify(pending))
+    Object.assign(final(premature).summary,{matched:2,remaining:0})
+    check(premature.every(row=>validate(schema,row)),"pending preview schema")
+    reject(()=>receive(premature,0))
     for (const name of ["limited","onlyMatched","passthrough"]) check(receive(load(name),0).ready,name+" handoff")
     mutationChecks(schema,good,false)
     const files=final(good).artifacts

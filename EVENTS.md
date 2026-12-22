@@ -61,7 +61,7 @@ boombox-convert --events --dry-run --aac
 ### 選曲・明細・成果物の照合
 
 - 選曲の tracks はコレクション全体の曲数。録音の `--from` や `--limit` で選んだ範囲は元の曲順を保つ。各曲の計画にある ordinal は1から tracks の範囲で重複させず、item_id と occurrence を明細、成果物まで対応付ける。
-- 録音の recordable は選んだ範囲の録音対象数。計画の record または sample の件数と照合し、skip は含めない。完了時は予定した各曲の結果を1件ずつ確認する。saved は record.saved、再開で照合済みの matched は resume.matched。remaining は対象数から両者を重複なく引く。再開の事前確認では resume.matched の skipped 分を引くが、成果物には加えない。record.sample は全長録音の完成数に含めない。
+- 録音の recordable は選んだ範囲の録音対象数。計画の record または sample の件数と照合し、skip は含めない。完了時は予定した各曲の結果を1件ずつ確認する。saved は record.saved、再開で照合済みの matched は resume.matched。remaining は対象数から両者を重複なく引く。再開の事前確認では resume.matched と保存待ちの resume.pending はどちらも skipped。照合済みの前者だけを残数から引き、どちらも成果物には加えない。record.sample は全長録音の完成数に含めない。
 - 範囲を限定した成功、部分完了、停止を区別する。途中で停止した場合、未送信の計画・明細を補わず、確定した分と残数だけを確認する。計画、試し録音、部分完了、停止では自動進行しない。成功の表示と失敗理由の混在、件数や対応の矛盾は結果不明として拒否する。
 - 受け渡す音源は保存・照合済みの各出現につき1件で、出力パスも一意とする。別の出現で同じ曲IDや同じSHA-256を持つことは許す。無変換の copy は入出力形式が同じで、指定形式、passthrough、copy_only のいずれかで許された形式に限る。encode は指定形式への変換で、同じ形式への再圧縮もある。
 

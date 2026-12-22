@@ -97,6 +97,18 @@ assert partial '.[-1].data | .status=="partial" and .counts.saved==76 and .count
 [[ $(cat "partial/001 曲.m4a") == preserve ]]
 workflow limited record limited-out 0 --from 79 --limit 2
 assert limited '.[-1].data.counts.saved==2 and [.[]|select(.type=="item_finished")|.data.ordinal]==[79,80]'
+# Simulate an interruption after the second rename, before the session commit.
+limitedSession=(limited-out/record-session-*.json)
+file=$(jq -er '.finished["080"].filename' "${limitedSession[0]}")
+inode=$(/usr/bin/stat -f %i "limited-out/$file")
+jq --argjson inode "$inode" '
+    .pending={number:"080",file:.finished["080"],inode:$inode} |
+    del(.finished["080"]) | .rows |= map(select(.[0]!="080"))' "${limitedSession[0]}" > pending.json
+cp pending.json "${limitedSession[0]}"
+call pendingPreview record 0 "${select_args[@]}" --dry-run --resume "${limitedSession[0]}"
+assert pendingPreview '.[-1].data | .summary.matched==1 and .summary.remaining==1 and .artifacts==[]'
+assert pendingPreview '[.[]|select(.type=="item_finished")|[.data.state,.data.reason_code]]==[["skipped","resume.matched"],["skipped","resume.pending"]]'
+cmp pending.json "${limitedSession[0]}"
 call onlyMatched record 0 "${select_args[@]}" --resume limited-out/record-session-*.json
 assert onlyMatched '.[-1].data | .counts=={matched:2} and .summary.remaining==0'
 workflow sample record sample-out 0 --test
