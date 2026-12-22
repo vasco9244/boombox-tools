@@ -39,14 +39,14 @@ struct VideoArtwork {
         ], timeout: 30)
         let header = frame.prefix(64).split(separator: 10, maxSplits: 3, omittingEmptySubsequences: false)
         guard header.count == 4, header[0].elementsEqual("P6".utf8), header[2].elementsEqual("255".utf8) else {
-            throw MusicImportError("サムネイルの画素形式を確認できません")
+            throw MusicImportError(ui("サムネイルの画素形式を確認できません"))
         }
         let size = String(decoding: header[1], as: UTF8.self).split(separator: " ")
         let offset = header[3].startIndex
         guard size.count == 2, let width = Int(size[0]), let height = Int(size[1]),
               width > 0, height > 0, width <= frame.count / 3, height <= frame.count / (3 * width),
               frame.count - offset == 3 * width * height else {
-            throw MusicImportError("サムネイルの画像寸法を確認できません")
+            throw MusicImportError(ui("サムネイルの画像寸法を確認できません"))
         }
         return frame.withUnsafeBytes { bytes in
             let pixels = UnsafeRawBufferPointer(rebasing: bytes[offset...])

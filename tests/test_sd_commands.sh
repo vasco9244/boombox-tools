@@ -114,15 +114,18 @@ STUB
         cp "zero/partial/$kind.m4a" "zero/excluded/converted/$i.m4a"
     done
     ln -s ../partial zero/linked/converted
-    for mode in normal dry; do
+    for mode in normal dry english; do
         for folder in empty linked excluded partial; do
+            if [[ $mode == english && $folder != excluded && $folder != empty ]]; then continue; fi
             : > "$calls"
             log="$work/zero/$folder-$mode.log"
             (
                 cd "zero/$folder"
+                if [[ $mode == english ]]; then export BOOMBOX_UI=en; fi
                 set -- --volume BBTEST --mp3
                 if [[ $mode == dry ]]; then set -- "$@" --dry-run --shuffle; fi
                 expect 1 /bin/bash -c '
+                    if [[ $* == *--dry-run* ]]; then BOOMBOX_DETAIL=verbose; fi
                     source "$BOOMBOX_TEST_PACKAGE/libexec/boombox-writesd"
                     io="$PWD/../bin/native-io"
                     card_state() { echo "scan $1" >> "$calls"; return 1; }
@@ -140,11 +143,30 @@ STUB
                 continue
             fi
             [[ $(cat "$calls") == medium ]]
+            if [[ $mode == english ]]; then
+                grep -Fq 'Medium unchanged.' "$log"
+                if grep -Eq 'To approve erasure|^(COPY|START|REMOVED)' "$log"; then exit 1; fi
+                if [[ $folder == excluded ]]; then
+                    grep -Fq 'excluded 201' "$log"
+                    grep -Fq 'All tracks excluded.' "$log"
+                    grep -Fq 'AAC × 77' "$log"
+                    grep -Fq 'ALAC × 124' "$log"
+                else
+                    grep -Fq 'No audio under this folder.' "$log"
+                fi
+                continue
+            fi
             grep -Fxq 'ERROR 対象が0件のため削除しません。' "$log"
             if grep -Eq '既存ファイルを検査|消去範囲|media.unsafe|入力してください|元に戻りません|（行 |^(PLAN|START|REMOVED|COPY) ' "$log"; then exit 1; fi
             if [[ $folder == excluded ]]; then
                 grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / 除外 201' "$log"
-                [[ $(grep -c '^EXCLUDE .* AAC ' "$log") == 77 && $(grep -c '^EXCLUDE .* ALAC ' "$log") == 124 ]]
+                grep -Fq 'AAC × 77' "$log"
+                grep -Fq 'ALAC × 124' "$log"
+                if [[ $mode == dry ]]; then
+                    [[ $(grep -c '^EXCLUDE .* AAC ' "$log") == 77 && $(grep -c '^EXCLUDE .* ALAC ' "$log") == 124 ]]
+                else
+                    [[ $(grep -c '^EXCLUDE ' "$log") -le 5 ]]
+                fi
                 grep -Fq '全曲が条件により除外' "$log"
                 grep -Fq '(cd ./converted && boombox-writesd --dry-run --volume BBTEST --mp3' "$log"
                 [[ $(grep -o -- '--dry-run' "$log" | wc -l) -eq 1 ]]

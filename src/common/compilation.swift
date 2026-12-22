@@ -187,7 +187,7 @@ struct Compilation: Codable, Equatable {
     }
 
     func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil) throws -> stat {
-        func failure() -> Failure { Failure(message:"コンピレーションタグを保存・照合できません: \(file.lastPathComponent)") }
+        func failure() -> Failure { Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
         func rewrite(_ data:Data) throws -> Data {
             switch ext.lowercased() {
             case "mp4","m4a","alac": return try movie(data,ordinal)

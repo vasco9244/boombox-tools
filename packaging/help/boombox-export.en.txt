@@ -1,0 +1,27 @@
+Copy eligible audio without transcoding. Originals are unchanged.
+Usage: boombox-export [OPTIONS] [NAME] [DESTINATION]
+  --output PATH instead of the last argument. Prefix option-like paths with ./.
+  --collection-folder groups files and logs by collection. Default is directly
+  in the current directory. Use a fresh directory for a new plan.
+  --dry-run previews decisions. --events first streams JSONL.
+  --album / --playlist restrict by type. --album-id ID / --playlist-id ID disambiguate.
+  --list shows candidates before reconciliation. Put options before the name.
+  Albums are checked against Music and ordered by disc then track. All discs may
+  be unset. Mixed discs, missing or duplicate numbers and ambiguous unattended
+  selections stop. Playlist order follows the library, including repeats.
+  Keep completed files, logs and hidden state together. For a playlist, both
+  commands use the original positions, playlist title and playlist_album_artist
+  (default Various Artists) fixed at first output. Existing M3U8 files stay
+  untouched. Artwork failures warn and keep audio.
+  Existing files fail individually. Protected tracks and .movpkg are skipped.
+  FFmpeg trims at packet boundaries, never by silence. Empty trims, unsupported
+  trims (including FLAC) and invalid files fail. A 5.1 ALAC audio MP4 becomes M4A.
+  Keep playlist-order-*.json, export-log-*.tsv and any trim logs.
+
+Example: boombox-export --dry-run --playlist "Mix"
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

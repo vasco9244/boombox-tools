@@ -14,7 +14,7 @@ struct FileImporter {
     func hash(_ file: URL) throws -> String {
         let data = try ImportProcesses.output(shasum, ["-a", "256"], inputFile: file)
         let digest = String(decoding: data, as: UTF8.self).split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-        guard digest.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { throw MusicImportError("SHA-256を確認できません") }
+        guard digest.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { throw MusicImportError(ui("SHA-256を確認できません")) }
         return digest
     }
 
@@ -25,7 +25,7 @@ struct FileImporter {
     func metadata(_ file: URL) throws -> Metadata {
         let json = try AudioMediaTools.output(ffprobe, ["-v", "error", "-show_streams", "-show_format", "-of", "json", file.path])
         let object = try MusicImport.object(JSONSerialization.jsonObject(with: json))
-        guard let format = object["format"] as? [String: Any], let streams = object["streams"] as? [[String: Any]] else { throw MusicImportError("タグを確認できません") }
+        guard let format = object["format"] as? [String: Any], let streams = object["streams"] as? [[String: Any]] else { throw MusicImportError(ui("タグを確認できません")) }
         var tags = [String: String](), pictures = [Int]()
         func merge(_ value: Any?) {
             for (key, value) in value as? [String: String] ?? [:] { tags[key.lowercased()] = value }
@@ -42,7 +42,7 @@ struct FileImporter {
         try indices.map { index in
             let data = try AudioMediaTools.output(ffprobe, ["-v", "error", "-select_streams", String(index), "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=data_hash", "-of", "json", file.path])
             let object = try MusicImport.object(JSONSerialization.jsonObject(with: data))
-            guard let packets = object["packets"] as? [[String: String]], !packets.isEmpty, packets.allSatisfy({ $0["data_hash"] != nil }) else { throw MusicImportError("アートワークを検証できません") }
+            guard let packets = object["packets"] as? [[String: String]], !packets.isEmpty, packets.allSatisfy({ $0["data_hash"] != nil }) else { throw MusicImportError(ui("アートワークを検証できません")) }
             return packets.compactMap { $0["data_hash"] }.joined(separator: ":")
         }
     }
@@ -55,7 +55,7 @@ struct FileImporter {
         let comment = originalComment + (needsBreak ? "\n" : "") + marker
         let output = work.appendingPathComponent(source.deletingPathExtension().lastPathComponent).appendingPathExtension(registrationExtension(plan))
         let gain = plan.needsPeakScan ? try AudioConversion.peakGain(ffmpeg: ffmpeg, source: source) : 1
-        if gain < 1 { log("INFO クリッピング回避: \(-20 * log10(gain)) dB減衰") }
+        if gain < 1 { log(ui("INFO クリッピング回避: \(-20 * log10(gain)) dB減衰")) }
         // Even already-compatible audio needs a tagged registration copy. No audio re-encoding.
         let audio = plan.operation == .copy ? ["-map", "0:\(plan.stream.index)", "-c:a", "copy"] : try plan.audioOptions(gain: gain)
         var args = ["-nostdin", "-v", "error", "-xerror", "-n", "-i", source.path] + audio
@@ -74,12 +74,12 @@ struct FileImporter {
         try AudioMediaTools.verifyAttributes(plan, output: AudioMediaTools.probe(ffprobe, output))
         try AudioVerifier.verify(ffmpeg: ffmpeg, source: source, result: output, gain: gain, quantized: plan.needsPeakScan)
         let actual = try metadata(output)
-        guard actual.tags["comment"] == comment, actual.tags["title"] == title else { throw MusicImportError("登録用コメントまたは曲名が保持されませんでした") }
+        guard actual.tags["comment"] == comment, actual.tags["title"] == title else { throw MusicImportError(ui("登録用コメントまたは曲名が保持されませんでした")) }
         let beforePictures = try pictureHashes(source, original.pictures)
         let afterPictures = try pictureHashes(output, actual.pictures)
-        guard beforePictures == afterPictures else { throw MusicImportError("アートワークが一致しません") }
+        guard beforePictures == afterPictures else { throw MusicImportError(ui("アートワークが一致しません")) }
         for key in ["artist", "album", "album_artist", "date", "track", "disc", "genre", "composer", "lyrics"] {
-            if let value = original.tags[key], actual.tags[key] != value { log("INFO タグを完全には保持できません: \(key)") }
+            if let value = original.tags[key], actual.tags[key] != value { log(ui("INFO タグを完全には保持できません: \(key)")) }
         }
         return (output, title, comment)
     }
@@ -98,39 +98,39 @@ struct FileImporter {
         func perform() throws -> Int {
             var failed = 0, saved = 0, skipped = 0
             for source in files {
-                if cancelled() { log("ABORT 処理を中断しました"); return 130 }
+                if cancelled() { log(ui("ABORT 処理を中断しました")); return 130 }
                 do {
                     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
                     let digest = try hash(source), marker = "boombox-tools:file:" + digest
                     let input = try AudioMediaTools.probe(ffprobe, source)
-                    if input.audio.isEmpty { skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP 音声なし: \(source.lastPathComponent)"); continue }
+                    if input.audio.isEmpty { skipped += 1; (dryRun ? (preview ?? log) : log)(ui("SKIP 音声なし: \(source.lastPathComponent)")); continue }
                     let plan = try AudioMediaTools.plan(input, extension: source.pathExtension)
                     var request: [String: Any] = ["marker": marker]
                     if let playlist = playlist { request["playlist"] = playlist }
                     let snapshot = try MusicImport.object(bridge("inspect", request))
-                    guard let path = snapshot["mediaFolder"] as? String, let tracks = snapshot["tracks"] as? [[String: Any]] else { throw MusicImportError("Musicの状態を確認できません") }
+                    guard let path = snapshot["mediaFolder"] as? String, let tracks = snapshot["tracks"] as? [[String: Any]] else { throw MusicImportError(ui("Musicの状態を確認できません")) }
                     let media = MusicImport.canonical(URL(fileURLWithPath: path))
-                    guard (try media.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else { throw MusicImportError("Musicメディアフォルダがありません") }
-                    guard tracks.count <= 1 else { throw MusicImportError("同一ファイルが複数登録されています") }
+                    guard (try media.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else { throw MusicImportError(ui("Musicメディアフォルダがありません")) }
+                    guard tracks.count <= 1 else { throw MusicImportError(ui("同一ファイルが複数登録されています")) }
                     if let track = tracks.first {
                         _ = try MusicImport.verifyTrack(track, media: media)
                         if !dryRun, let playlist = playlist {
-                            guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError("登録済みの曲IDがありません") }
+                            guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError(ui("登録済みの曲IDがありません")) }
                             _ = try bridge("playlist", ["id": id, "name": playlist, "marker": marker])
                         }
-                        skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP 登録済み: \(source.lastPathComponent)"); continue
+                        skipped += 1; (dryRun ? (preview ?? log) : log)(ui("SKIP 登録済み: \(source.lastPathComponent)")); continue
                     }
                     if dryRun { (preview ?? log)("IMPORT \(source.lastPathComponent): \(plan.operation.rawValue) -> \(registrationExtension(plan))"); continue }
                     log("START \(source.lastPathComponent) / \(plan.operation.rawValue)")
                     let sessions = try MusicImport.sessions(in: support, for: "import-file")
-                    guard MusicImport.contains(support, sessions) else { throw MusicImportError("作業フォルダが管理領域外です") }
+                    guard MusicImport.contains(support, sessions) else { throw MusicImportError(ui("作業フォルダが管理領域外です")) }
                     let work = sessions.appendingPathComponent(UUID().uuidString, isDirectory: true)
                     try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                     defer { try? fm.removeItem(at: work) }
                     let (ready, title, comment) = try prepare(source: source, work: work, plan: plan, marker: marker)
-                    if cancelled() { log("ABORT 処理を中断しました"); return 130 }
-                    guard try hash(source) == digest else { throw MusicImportError("処理中に元ファイルが変更されました") }
+                    if cancelled() { log(ui("ABORT 処理を中断しました")); return 130 }
+                    guard try hash(source) == digest else { throw MusicImportError(ui("処理中に元ファイルが変更されました")) }
                     let fileBridge: MusicRequest = { action, request in
                         var params = request
                         if action == "add" { params["title"] = title; params["comment"] = comment }
@@ -142,8 +142,8 @@ struct FileImporter {
                     saved += 1; log("SAVED \(final.path)")
                 } catch { failed += 1; log("ERROR \(source.lastPathComponent): \(error.localizedDescription)") }
             }
-            if cancelled() { log("ABORT 処理を中断しました"); return 130 }
-            log("SUMMARY 登録 \(saved) / スキップ \(skipped) / エラー \(failed)")
+            if cancelled() { log(ui("ABORT 処理を中断しました")); return 130 }
+            log(ui("SUMMARY 登録 \(saved) / スキップ \(skipped) / エラー \(failed)"))
             return failed == 0 ? 0 : 1
         }
         return dryRun ? try perform() : try MusicImport.withLock(support) {

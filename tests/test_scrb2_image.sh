@@ -94,6 +94,11 @@ old_intact() {
 }
 run_cli() (
     local dir=$1 label=$2 action=$3 log="$out/$2.log" pid rc=0 i
+    local prompt='と入力してください:'
+    if [[ $label == en-* ]]; then
+        export LC_ALL=en_US.UTF-8
+        prompt="To approve erasure, type $volume:"
+    fi
     shift 3
     cd "$dir"; verify_card || fail 'card identity changed before starting command'
     mkfifo "$work/in"; exec 3<>"$work/in"; /bin/rm "$work/in"
@@ -102,7 +107,7 @@ run_cli() (
     pid=$!
     trap 'kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
     for ((i=0;i<1200;i++)); do
-        if grep -Fq 'と入力してください:' "$work/terminal"; then
+        if grep -Fq "$prompt" "$work/terminal"; then
             [[ $action != reject ]] || fail 'collision reached confirmation prompt'
             verify_card || fail 'image changed before answering prompt'
             if [[ $action == empty ]]; then printf '\n' >&3
@@ -131,11 +136,11 @@ run_cli() (
     if [[ $action == partial ]]; then
         [[ $rc != 0 ]] || fail "interrupted write succeeded"
     elif [[ $action == change || $action == inject || $action == exchange ]]; then
-        [[ $rc != 0 ]] && grep -q 'と入力してください:' "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
+        [[ $rc != 0 ]] && grep -Fq "$prompt" "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
     elif [[ $action == reject ]]; then
         [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
     else
-        [[ $rc == 0 ]] && grep -Fq 'と入力してください:' "$log" || fail "$label: CLI failed (exit $rc)"
+        [[ $rc == 0 ]] && grep -Fq "$prompt" "$log" || fail "$label: CLI failed (exit $rc)"
     fi
 )
 if [[ $mode == --playlist ]]; then
@@ -230,9 +235,21 @@ if [[ $mode == --events ]]; then
     old_intact || fail 'empty confirmation'
     if (cd valid; "$cli" --volume "$volume" </dev/null) > "$out/non-tty" 2>&1; then fail 'non-TTY write'; fi
     old_intact || fail 'non-tty'
+    run_cli "$input/valid" en-cancel empty
+    old_intact || fail 'English cancel'
+    run_cli "$input/valid" en-wrong wrong
+    old_intact || fail 'English wrong name'
+    if (cd valid; "$cli" --language en --volume "$volume" </dev/null) > "$out/en-non-tty" 2>&1; then fail 'English non-TTY write'; fi
+    old_intact || fail 'English non-tty'
+    echo 'PASS English volume identity, wrong label, cancel and non-TTY'
 fi
 mkdir empty change
 cp "$work/sentinel.mp3" change/change.mp3
+if [[ $mode == --events ]]; then
+    run_cli "$input/change" en-change change
+    old_intact || fail 'English changed input'
+    cp "$work/sentinel.mp3" change/change.mp3
+fi
 run_cli "$input/change" changed-source change
 run_cli "$input/empty" empty reject
 grep -Fq '対象が0件のため削除しません' "$out/empty.log"

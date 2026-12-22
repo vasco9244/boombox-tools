@@ -63,6 +63,7 @@ for version in $versions; do
         let tick = OrphanMetrics.now; defer { Probe.journalMS += OrphanMetrics.now - tick }
 ' "$src/orphan_trash.swift"
     sources=()
+    if [[ -f $src/common/messages.swift ]]; then sources+=("$src/common/messages.swift"); fi
     for source in "$src"/orphan_*.swift; do
         [[ $source == */orphan_main.swift ]] || sources+=("$source")
     done

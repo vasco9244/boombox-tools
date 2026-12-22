@@ -39,8 +39,8 @@ private struct DiskKey: Hashable {
 extension OrphanReference {
     var origin: String {
         let name = music ? "Music" : "iTunesLibrary"
-        guard let id = playlistID else { return name + "/ライブラリ" }
-        return "\(name)/\(orphanDisplay(playlistKind ?? "プレイリスト")) \(orphanDisplay(playlistName ?? "")) [\(orphanDisplay(id))]"
+        guard let id = playlistID else { return name + ui("/ライブラリ") }
+        return "\(name)/\(orphanDisplay(playlistKind ?? ui("プレイリスト"))) \(orphanDisplay(playlistName ?? "")) [\(orphanDisplay(id))]"
     }
 }
 
@@ -72,7 +72,7 @@ struct OrphanLinkRoute: Equatable {
 
         func validate() throws {
             guard case .item(let s) = try inspect(path), matches(s) else {
-                throw OrphanError("解決中に参照元のリンクが変化しました \(path)")
+                throw OrphanError(ui("解決中に参照元のリンクが変化しました \(path)"))
             }
         }
     }
@@ -83,9 +83,9 @@ struct OrphanLinkRoute: Equatable {
     private let blockedBy: DiskKey?
 
     fileprivate func difference(from other: Self) -> String? {
-        if links != other.links { return "シンボリックリンクの経路・実体・リンク先" }
-        if missingAt != other.missingAt || blockedBy != other.blockedBy { return "参照経路が途切れた位置または実体" }
-        if target != other.target { return "参照先の実体" }
+        if links != other.links { return ui("シンボリックリンクの経路・実体・リンク先") }
+        if missingAt != other.missingAt || blockedBy != other.blockedBy { return ui("参照経路が途切れた位置または実体") }
+        if target != other.target { return ui("参照先の実体") }
         return nil
     }
 
@@ -109,7 +109,7 @@ struct OrphanLinkRoute: Equatable {
         let code = errno
         if code == ELOOP && mode == .probe { return .linkedParent }
         if code == ENOENT || code == ENOTDIR { return .absent }
-        throw OrphanError("参照経路を確認できません \(path) (\(String(cString: strerror(code))))")
+        throw OrphanError(ui("参照経路を確認できません \(path) (\(String(cString: strerror(code))))"))
     }
 
     private static func destination(_ path: String) throws -> String {
@@ -117,7 +117,7 @@ struct OrphanLinkRoute: Equatable {
         let capacity = bytes.count
         let count = readlink(path, &bytes, capacity)
         guard count > 0, count < capacity, let value = String(bytes: bytes.prefix(count), encoding: .utf8) else {
-            throw OrphanError("参照元のリンク先を読み取れません \(path)")
+            throw OrphanError(ui("参照元のリンク先を読み取れません \(path)"))
         }
         return value
     }
@@ -142,7 +142,7 @@ struct OrphanLinkRoute: Equatable {
             guard case .item(let s) = try inspect(next) else { missing = next; break }
             let type = s.st_mode & S_IFMT
             if type == S_IFLNK {
-                guard links.count < MAXSYMLINKS else { throw OrphanError("参照元のリンクが循環または多段すぎます \(path)") }
+                guard links.count < MAXSYMLINKS else { throw OrphanError(ui("参照元のリンクが循環または多段すぎます \(path)")) }
                 let value = try read(next)
                 let link = Link(next, value, s)
                 try link.validate()
@@ -166,7 +166,7 @@ struct OrphanLinkRoute: Equatable {
         case .linkedParent: consistent = !links.isEmpty
         case .absent: consistent = links.isEmpty && target == nil
         }
-        let changed = OrphanError("解決中に参照経路が変化しました \(path)")
+        let changed = OrphanError(ui("解決中に参照経路が変化しました \(path)"))
         guard consistent, try inspect(path, .follow).key == target else { throw changed }
         // A newly installed broken link also looks absent when followed.
         if let missing, try inspect(missing).key != blocked { throw changed }
@@ -183,15 +183,15 @@ struct OrphanIndex {
     private var bindings: [String: Binding] = [:]
 
     func validateBindings(against final: Self) throws {
-        let reason = "一括処理中に参照先の実体またはリンクが変化しました"
+        let reason = ui("一括処理中に参照先の実体またはリンクが変化しました")
         for (path, before) in bindings {
-            guard let after = final.bindings[path] else { throw OrphanError("\(reason)（参照の消失） \(path)") }
+            guard let after = final.bindings[path] else { throw OrphanError(ui("\(reason)（参照の消失） \(path)")) }
             if let detail = before.route.difference(from: after.route) {
                 throw OrphanError("\(reason)（\(detail)） \(path)")
             }
-            if before.canonical != after.canonical { throw OrphanError("\(reason)（解決先） \(path)") }
+            if before.canonical != after.canonical { throw OrphanError(ui("\(reason)（解決先） \(path)")) }
         }
-        guard bindings.count == final.bindings.count else { throw OrphanError("\(reason)（参照の増加）") }
+        guard bindings.count == final.bindings.count else { throw OrphanError(ui("\(reason)（参照の増加）")) }
     }
 
     private var current = Set<DiskKey>()
@@ -230,7 +230,7 @@ struct OrphanIndex {
             let rows = snapshot.references
             let live = Set(rows.lazy.filter(\.music).map(\.id))
             let api = Set(rows.lazy.filter { !$0.music }.map(\.id))
-            guard !live.isDisjoint(with: api) else { throw OrphanError("ライブラリが空または共通IDがありません。照合を中止します") }
+            guard !live.isDisjoint(with: api) else { throw OrphanError(ui("ライブラリが空または共通IDがありません。照合を中止します")) }
             currentIDs = live
             onlyAPI = api.subtracting(live)
             playlistOnly = live.subtracting(rows.lazy.filter { $0.music && $0.playlistID == nil }.map(\.id))
@@ -245,7 +245,7 @@ struct OrphanIndex {
                     if row.music { music[slot] = true }
                     continue
                 }
-                guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw OrphanError("参照元のパスが不正です") }
+                guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw OrphanError(ui("参照元のパスが不正です")) }
                 slots[path] = files.count
                 files.append(path)
                 music.append(row.music)
@@ -338,12 +338,12 @@ struct OrphanIndex {
     func status(_ item: OrphanEntry) -> String? {
         let disk = DiskKey(item)
         let key = item.path.precomposedStringWithCanonicalMapping.lowercased()
-        if current.contains(disk) { return "使用中" }
-        if protected.contains(disk) || paths.contains(key) { return "判定保留・参照位置の確認が必要" }
-        if directories.contains(key) { return "判定保留・配下に参照先あり" }
+        if current.contains(disk) { return ui("使用中") }
+        if protected.contains(disk) || paths.contains(key) { return ui("判定保留・参照位置の確認が必要") }
+        if directories.contains(key) { return ui("判定保留・配下に参照先あり") }
         var parent = parentPath(key)
         while !parent.isEmpty && parent != "/" {
-            if paths.contains(parent) { return "判定保留・参照された領域内" }
+            if paths.contains(parent) { return ui("判定保留・参照された領域内") }
             parent = parentPath(parent)
         }
         return nil
@@ -365,13 +365,13 @@ struct OrphanCandidate: Codable {
         isFolder ? contents.reduce(0) { $0 + ($1.kind == .sidecar ? $1.size : 0) } : item.size
     }
     var description: String {
-        let state = !isFolder ? "今回確認したライブラリから未参照" : (requires.isEmpty ? "曲なし" : "音源移動後に曲なし")
-        return "[\(isFolder ? "フォルダ" : "音源")・\(state)] \(orphanDisplay(path)) \(bytes) bytes"
+        let state = !isFolder ? ui("今回確認したライブラリから未参照") : (requires.isEmpty ? ui("曲なし") : ui("音源移動後に曲なし"))
+        return ui("[\(isFolder ? ui("フォルダ") : ui("音源"))・\(state)] \(orphanDisplay(path)) \(bytes) bytes")
     }
     func describeContents(_ output: (String) -> Void) {
         guard isFolder else { return }
-        output("  残るファイル \(extras)件 / サブフォルダ \(contents.count - extras)件 / 必要な音源移動 \(requires.count)件")
-        for path in requires { output("  先に移動 \(orphanDisplay(path))") }
+        output(ui("  残るファイル \(extras)件 / サブフォルダ \(contents.count - extras)件 / 必要な音源移動 \(requires.count)件"))
+        for path in requires { output(ui("  先に移動 \(orphanDisplay(path))")) }
         for child in contents {
             let relative = String(child.path.dropFirst(path.count + 1))
             output("  \(child.kind == .folder ? "DIR" : "FILE") \(orphanDisplay(relative)) \(child.kind == .folder ? "" : "\(child.size) bytes")")
@@ -410,10 +410,10 @@ struct OrphanDiagnosis {
                 blocked.insert(parent)
                 if reason != nil || entry.kind != .folder {
                     let inUse = index.isCurrent(entry)
-                    let state = inUse ? "使用中" : "判定保留"
-                    if inUse { busy += 1 } else { reasons[reason ?? "保護対象", default: 0] += 1 }
+                    let state = inUse ? ui("使用中") : ui("判定保留")
+                    if inUse { busy += 1 } else { reasons[reason ?? ui("保護対象"), default: 0] += 1 }
                     let ids = index.ids(entry)
-                    lines.append("KEEP [\(state)] \(orphanDisplay(path)) \(ids.isEmpty ? "" : "ID=" + orphanDisplay(ids)) \(orphanDisplay(reason ?? "保護対象"))")
+                    lines.append("KEEP [\(state)] \(orphanDisplay(path)) \(ids.isEmpty ? "" : "ID=" + orphanDisplay(ids)) \(orphanDisplay(reason ?? ui("保護対象")))")
                 }
                 continue
             }

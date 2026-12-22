@@ -1,0 +1,2 @@
+"NSAppleMusicUsageDescription" = "Read album and playlist order, file locations and protection status to copy unprotected music.";
+"NSAppleEventsUsageDescription" = "Read current tracks, metadata and artwork from Music to verify the album and export its tracks.";

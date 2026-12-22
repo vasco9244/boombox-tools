@@ -1,0 +1,24 @@
+Compare one media tree with the current Music library, playlists and library API.
+Usage: boombox-orphans [--trash [--batch]] MEDIA_FOLDER
+  Requires Music access. Other libraries are not checked. Playlist-only references
+  are protected. API differences alone do not recommend removal. Diagnosis leaves
+  media untouched. Read totals, differences, candidate numbers and dependencies.
+  Full private logs with titles and paths are retained in
+  ~/Library/Logs/boombox-tools/orphans/diagnosis-*.log. Log errors stop moves.
+  --trash is terminal-only. Choose 1,3-5 or a/all. Inspect folder contents.
+  Confirm with y/yes/TRASH or b to reselect. Enter, n/no, cancel or EOF cancels.
+  Invalid entries retry. Case, surrounding space and full-width tokens are accepted.
+  Audio moves first, then eligible folders including pictures and notes.
+  References are checked for each move. --batch checks all references only
+  before and after the moves. New references might be discovered too late.
+  Do not edit Music or files concurrently. Local checks still run per item.
+  See trash-*.jsonl in the same log directory for actual moves and recovery.
+  No permanent deletion, database repair or automatic restore.
+
+Example: boombox-orphans "./Media"
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

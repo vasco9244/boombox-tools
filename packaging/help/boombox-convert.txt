@@ -1,0 +1,21 @@
+使い方: boombox-convert [--profile 名前] [--mp3|--aac|--flac|--alac|--format 形式]
+  --dry-run  保存せず形式・既存・競合を確認。先頭に --events で逐次JSON出力。
+  --bitrate kbps  新規MP3のCBR（既定はVBR V0）。新規AACはAAC-LC、目標256 kbps。
+  --passthrough aac,mp3  無変換を追加許可する形式（none で解除）
+  --copy-only  対応4形式を無変換のみで選曲
+  --max-bitrate kbps（既存および変換後のMP3・AAC） --max-sample-rate Hz --max-bit-depth bit
+  --channels preserve|stereo|exclude   多チャンネルを維持・ステレオ化・除外
+事前確認と実行には、一時作業場所を作る現在のフォルダの書き込み・検索権限が必要です。
+現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）を converted/ に階層を保って保存します。
+直下の converted/ と旧 work/ は大小文字を問わず入力から除外し、既存の出力は保持します。
+変換結果だけを書き込む場合は converted/ 内で boombox-writesd --dry-run を実行してください。
+既定はMP3。許可した形式で条件に合うものは表紙も含めファイルごとコピーします。
+AAC・MP3からロスレスへの変換とMP3からAACへの変換はしません。
+--capabilities  対応する操作と通信仕様をJSONで表示します。
+
+例: boombox-convert --dry-run --mp3
+共通指定（操作の前）
+  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
+  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
+  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
+  --help / --version / --capabilities（対応操作のJSON）

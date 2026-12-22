@@ -1,0 +1,2 @@
+"NSAppleMusicUsageDescription" = "音源の参照元を確認するため、ライブラリとプレイリストを読み取ります。";
+"NSAppleEventsUsageDescription" = "移動候補の判定と再確認のため、「ミュージック」の曲とプレイリストの情報を読み取ります。";

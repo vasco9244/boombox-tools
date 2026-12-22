@@ -40,7 +40,7 @@ final class Events {
                                 "seq":sequence,"type":type,"data":payload]
         guard var line = try? JSONSerialization.data(withJSONObject:row, options:[.withoutEscapingSlashes,.sortedKeys]) else {
             // Do not emit a plausible result for an invalid stream.
-            fputs("ERROR 連携データを出力できません\n", stderr)
+            fputs(ui("ERROR 連携データを出力できません\n"), stderr)
             ended = true
             return
         }

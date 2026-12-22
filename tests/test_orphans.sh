@@ -7,7 +7,7 @@ cd "$root"
 mkdir -p build/tests
 work=$(mktemp -d "$root/build/tests/orphans.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-swiftc -parse-as-library -swift-version 5 src/common/{music_import,subprocess}.swift \
+swiftc src/common/messages.swift -parse-as-library -swift-version 5 src/common/{music_import,subprocess}.swift \
     src/orphan_{references,tree,diagnosis,log,report,trash}.swift tests/test_orphan_log.swift tests/test_orphans.swift -o "$work/regression"
 "$work/regression" "$work" "$@"
 if [[ $# == 0 ]]; then bash tests/benchmark_orphans.sh --check-batch; fi

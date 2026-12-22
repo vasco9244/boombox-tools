@@ -23,7 +23,7 @@ func collectionData(_ value: MusicCollection) -> [String: Any] {
 
 func collectionText(_ value: MusicCollection) -> String {
     guard value.kind == .album else { return value.description }
-    return value.description + " / アルバムアーティスト: " + clean(value.albumArtist ?? "不明")
+    return value.description + ui(" / アルバムアーティスト: ") + clean(value.albumArtist ?? ui("不明"))
 }
 
 let sourceHeadings = ["元音源の周波数", "ビット深度", "サンプル形式"]
@@ -57,10 +57,10 @@ enum ProcessingAction: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .export: return "書き出し"
-        case .record: return "録音"
-        case .excluded: return "対象外"
-        case .review: return "要確認"
+        case .export: return ui("書き出し")
+        case .record: return ui("録音")
+        case .excluded: return ui("対象外")
+        case .review: return ui("要確認")
         }
     }
 }
@@ -68,7 +68,7 @@ enum ProcessingAction: String, CaseIterable {
 enum TrackOutput: String { case text, tsv, json }
 
 func clockTime(_ seconds: Double?) -> String {
-    guard let seconds, seconds >= 0, let whole = Int(exactly: seconds.rounded(.down)) else { return "不明" }
+    guard let seconds, seconds >= 0, let whole = Int(exactly: seconds.rounded(.down)) else { return ui("不明") }
     let minutes = whole / 60
     let tail = String(format: "%02d", whole % 60)
     if minutes < 60 { return "\(minutes):\(tail)" }
@@ -169,7 +169,7 @@ func run(jsonMode: inout Bool) throws {
         args.removeFirst()
         Events.start("tracks","selection")
         guard !args.prefix(while: { $0 != "--" }).contains(where: { ["--format","--list","--self-test"].contains($0) }) else {
-            throw Failure(message:"選曲の逐次出力には一覧・形式指定を併用できません",exitCode:2)
+            throw Failure(message:ui("選曲の逐次出力には一覧・形式指定を併用できません"),exitCode:2)
         }
     }
     if args == ["--self-test"] { try testCollectionSelection(); return }
@@ -189,23 +189,23 @@ func run(jsonMode: inout Bool) throws {
         case "--non-interactive": nonInteractive = true
         case "--format":
             guard format == nil, let value = args.first, let requested = TrackOutput(rawValue: value) else {
-                throw Failure(message: "--format text|tsv|json を1つ指定してください", exitCode: 2)
+                throw Failure(message: ui("--format text|tsv|json を1つ指定してください"), exitCode: 2)
             }
             format = requested
             args.removeFirst()
         case "--album-id", "--playlist-id":
             try selectCollectionKind(&kind, flag == "--album-id" ? .album : .playlist)
-            guard id == nil, !args.isEmpty else { throw Failure(message: "IDを1つ指定してください", exitCode: 2) }
+            guard id == nil, !args.isEmpty else { throw Failure(message: ui("IDを1つ指定してください"), exitCode: 2) }
             id = args.removeFirst().uppercased()
-        default: throw Failure(message: "未対応のオプション: \(flag)", exitCode: 2)
+        default: throw Failure(message: ui("未対応のオプション: \(flag)"), exitCode: 2)
         }
     }
     guard args.count <= (id == nil ? 1 : 0), args.first != "" else {
-        throw Failure(message: "操作と対象を1つずつ指定してください", exitCode: 2)
+        throw Failure(message: ui("操作と対象を1つずつ指定してください"), exitCode: 2)
     }
-    guard !list || format != .tsv else { throw Failure(message: "TSVは曲一覧で指定してください", exitCode: 2) }
+    guard !list || format != .tsv else { throw Failure(message: ui("TSVは曲一覧で指定してください"), exitCode: 2) }
     if jsonMode, let id, id.range(of: #"^[0-9A-F]{16}$"#, options: .regularExpression) == nil {
-        throw Failure(message: "永続IDは16桁の16進文字列です", exitCode: 2)
+        throw Failure(message: ui("永続IDは16桁の16進文字列です"), exitCode: 2)
     }
     Events.active?.progress("library")
     let collections = try loadCollections(fixture: fixture)
@@ -215,14 +215,15 @@ func run(jsonMode: inout Bool) throws {
         else { for collection in matches { print(collectionText(collection)) } }
         return
     }
-    guard !matches.isEmpty else { throw Failure(message: "該当するアルバムまたはプレイリストがありません", code: "selection.not_found") }
+    guard !matches.isEmpty else { throw Failure(message: ui("該当するアルバムまたはプレイリストがありません"), code: "selection.not_found") }
     if (jsonMode || nonInteractive) && matches.count > 1 {
-        throw Failure(message: "候補が複数あります。IDで指定してください", code: "selection.ambiguous", candidates: matches)
+        throw Failure(message: ui("候補が複数あります。IDで指定してください"), code: "selection.ambiguous", candidates: matches)
     }
     let choice = matches[try collectionChoice(matches.map { $0.description })]
     let (selected, tracks) = try choice.resolved(in: collections)
-    if !jsonMode { report("INFO 対象: " + collectionText(selected)) }
+    if !jsonMode { report(ui("INFO 対象: ") + collectionText(selected)) }
     var lookup = SourceFormatLookup()
+    UIMessage.machineTable = format == .tsv || format == .json
     try trackQuery(tracks, collection: selected, output: format ?? .text, lookup: &lookup)
 }
 

@@ -56,21 +56,21 @@ struct OrphanSnapshot: Equatable {
 enum OrphanReferences {
     private struct Problem: LocalizedError {
         let errorDescription: String?
-        init(_ message: String) { errorDescription = "参照判定保留: " + message }
+        init(_ message: String) { errorDescription = ui("参照判定保留: ") + message }
     }
-    private static let invalid = Problem("Musicの応答が不正または不完全です")
-    private static let changed = Problem("照会中にライブラリまたはプレイリストの参照情報が変化しました")
+    private static let invalid = Problem(ui("Musicの応答が不正または不完全です"))
+    private static let changed = Problem(ui("照会中にライブラリまたはプレイリストの参照情報が変化しました"))
 
     // ITLibMediaEntity supplies an NSNumber. Never round-trip via a JS
     // Number, Double or a signed decimal description of a high-bit ID.
     static func apiID(_ number: NSNumber) throws -> String {
-        guard number.uint64Value != 0 else { throw Problem("iTunesLibraryのIDがありません") }
+        guard number.uint64Value != 0 else { throw Problem(ui("iTunesLibraryのIDがありません")) }
         return String(format: "%016llX", number.uint64Value)
     }
 
     private static func library() throws -> ITLibrary {
         do { return try ITLibrary(apiVersion: "1.0") }
-        catch { throw Problem("iTunesLibraryを開けません。システム設定でメディアライブラリへのアクセス許可を確認してください") }
+        catch { throw Problem(ui("iTunesLibraryを開けません。システム設定でメディアライブラリへのアクセス許可を確認してください")) }
     }
 
     static func root(api: URL?, configured: String?) throws -> String {
@@ -78,23 +78,23 @@ enum OrphanReferences {
             var directory: ObjCBool = false
             guard url.isFileURL, url.path.hasPrefix("/"), url.path != "/", !url.path.utf8.contains(0),
                   FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue else {
-                throw Problem("Musicメディアフォルダを確認できません。媒体の接続とアクセス権を確認してください")
+                throw Problem(ui("Musicメディアフォルダを確認できません。媒体の接続とアクセス権を確認してください"))
             }
             return url.resolvingSymlinksInPath().standardizedFileURL.path
         }
         let apiRoot = try api.map(folder)
         let musicRoot = try configured.map { value -> String in
-            guard let url = URL(string: value) else { throw Problem("Musicのメディアフォルダ設定が不正です") }
+            guard let url = URL(string: value) else { throw Problem(ui("Musicのメディアフォルダ設定が不正です")) }
             return try folder(url)
         }
         if let a = apiRoot, let b = musicRoot, a != b {
             var left = stat(), right = stat()
             guard stat(a, &left) == 0, stat(b, &right) == 0,
                   left.st_dev == right.st_dev, left.st_ino == right.st_ino else {
-                throw Problem("iTunesLibraryとMusicでメディアフォルダが異なります")
+                throw Problem(ui("iTunesLibraryとMusicでメディアフォルダが異なります"))
             }
         }
-        guard let root = apiRoot ?? musicRoot else { throw Problem("メディアフォルダの設定を取得できません") }
+        guard let root = apiRoot ?? musicRoot else { throw Problem(ui("メディアフォルダの設定を取得できません")) }
         return root
     }
 
@@ -143,7 +143,7 @@ enum OrphanReferences {
             for item in items {
                 let path = item.location.flatMap { $0.isFileURL ? $0.path : nil }
                 guard path.map({ $0.hasPrefix("/") && !$0.utf8.contains(0) }) ?? true else {
-                    throw Problem("iTunesLibraryの参照先が不正です")
+                    throw Problem(ui("iTunesLibraryの参照先が不正です"))
                 }
                 references.append(OrphanReference(id: try apiID(item.persistentID), title: item.title,
                     album: item.album.title ?? "", disc: Int(item.album.discNumber), track: Int(item.trackNumber),
@@ -153,11 +153,11 @@ enum OrphanReferences {
         }
         try append(library.allMediaItems)
         for list in library.allPlaylists {
-            guard list.isAllItemsPlaylist else { throw Problem("iTunesLibraryのプレイリストを全件取得できません") }
+            guard list.isAllItemsPlaylist else { throw Problem(ui("iTunesLibraryのプレイリストを全件取得できません")) }
             try append(list.items, list: list)
         }
         guard !playlists.isEmpty, Set(playlists).count == playlists.count else {
-            throw Problem("iTunesLibraryのプレイリスト一覧が空または不正です")
+            throw Problem(ui("iTunesLibraryのプレイリスト一覧が空または不正です"))
         }
         return APICatalog(references: references, playlists: playlists, root: try mediaRoot(library))
     }
@@ -193,7 +193,7 @@ enum OrphanReferences {
               live.elementsEqual(after.references.lazy.filter(\.music), by: {
                   $0.id == $1.id && $0.playlistID == $1.playlistID &&
                   ($0.path ?? "").utf8.elementsEqual(($1.path ?? "").utf8)
-              }) else { throw Problem("一括処理中にMusicの曲ID・所属・順序または参照先が変化しました") }
+              }) else { throw Problem(ui("一括処理中にMusicの曲ID・所属・順序または参照先が変化しました")) }
 
         struct Link: Hashable {
             let id: String, list: String?, path: String?
@@ -202,7 +202,7 @@ enum OrphanReferences {
         var counts: [Link: Int] = [:]
         for row in before.references where !row.music { counts[Link(id: row.id, list: row.playlistID, path: row.path), default: 0] += 1 }
         for row in after.references where !row.music { counts[Link(id: row.id, list: row.playlistID, path: row.path), default: 0] -= 1 }
-        let problem = Problem("一括処理中にiTunesLibraryの参照が変化しました")
+        let problem = Problem(ui("一括処理中にiTunesLibraryの参照が変化しました"))
         for (link, count) in counts where count > 0 {
             guard onlyAPI.contains(link.id), let path = link.path, moved.contains(path) else { throw problem }
             let missing = link.withoutPath
@@ -215,14 +215,14 @@ enum OrphanReferences {
 
     private static func readMusic(checkOnly: Bool, metrics: OrphanMetrics) throws -> Data {
         guard let script = Bundle.main.url(forResource: "orphan_snapshot", withExtension: "js") else {
-            throw Problem("Musicの参照確認用スクリプトがありません")
+            throw Problem(ui("Musicの参照確認用スクリプトがありません"))
         }
         do {
             return try metrics.measure("music") {
                 try ImportProcesses.output(URL(fileURLWithPath: "/usr/bin/osascript"),
                     ["-l", "JavaScript", script.path, checkOnly ? "check" : "full"], timeout: 300)
             }
-        } catch { throw Problem("Music参照の取得に失敗しました。\(error.localizedDescription)") }
+        } catch { throw Problem(ui("Music参照の取得に失敗しました。\(error.localizedDescription)")) }
     }
 
     private static func decoded(_ data: Data, metrics: OrphanMetrics?) throws -> (String, [Response.Group]) {
@@ -236,11 +236,11 @@ enum OrphanReferences {
         }
         switch response.status {
         case "ok": break
-        case "denied": throw Problem("Musicの照会が拒否されました。オートメーションの許可を確認してください")
-        case "timeout": throw Problem("Musicの照会がタイムアウトしました")
+        case "denied": throw Problem(ui("Musicの照会が拒否されました。オートメーションの許可を確認してください"))
+        case "timeout": throw Problem(ui("Musicの照会がタイムアウトしました"))
         case "changed": throw changed
         case "failed", "invalid":
-            let message = response.status == "invalid" ? "Musicの応答が不完全です" : "Music参照の取得に失敗しました"
+            let message = response.status == "invalid" ? ui("Musicの応答が不完全です") : ui("Music参照の取得に失敗しました")
             throw Problem(message + (response.step.map { " [\($0)]" } ?? "") + (response.code.map { " (\($0))" } ?? ""))
         default: throw invalid
         }
@@ -265,7 +265,7 @@ enum OrphanReferences {
         let all = api.filter { $0.playlistID == nil }
         let ids = Set(all.map(\.id))
         guard !ids.isEmpty, ids.count == all.count, all.contains(where: { $0.path != nil }) else {
-            throw Problem("iTunesLibraryの全曲または保存先を取得できません")
+            throw Problem(ui("iTunesLibraryの全曲または保存先を取得できません"))
         }
         var shared = false, hasPath = false
         var references = api
@@ -283,18 +283,18 @@ enum OrphanReferences {
                     playlistKind: library ? nil : kind))
             }
         }
-        guard shared else { throw Problem("iTunesLibraryとMusicのライブラリに共通の曲IDがありません") }
-        guard hasPath else { throw Problem("Musicでライブラリの保存先を1件も確認できません") }
+        guard shared else { throw Problem(ui("iTunesLibraryとMusicのライブラリに共通の曲IDがありません")) }
+        guard hasPath else { throw Problem(ui("Musicでライブラリの保存先を1件も確認できません")) }
         return OrphanSnapshot(references: references, libraryID: libraryID, mediaRoot: mediaRoot, musicLists: groups.map(\.id))
     }
 
     static func load(metrics: OrphanMetrics = OrphanMetrics(), progress: (String) -> Void = { _ in }) throws -> OrphanSnapshot {
-        progress("INFO iTunesLibraryの参照情報を取得しています")
+        progress(ui("INFO iTunesLibraryの参照情報を取得しています"))
         let (library, before) = try metrics.measure("api") {
             let source = try library()
             return (source, try apiCatalog(source))
         }
-        progress("INFO Musicライブラリと各プレイリストの参照情報を照合しています")
+        progress(ui("INFO Musicライブラリと各プレイリストの参照情報を照合しています"))
         let data = try readMusic(checkOnly: false, metrics: metrics)
         let result = try joined(api: before.references, mediaRoot: before.root, reply: data, metrics: metrics)
         try metrics.measure("api") {

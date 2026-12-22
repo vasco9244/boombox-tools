@@ -25,6 +25,8 @@ ln -s "$package" "$work/dev/build/dev-current"
 cp packaging/dev-entry.sh "$work/dev/packaging/"
 cp -RP bin/. "$work/dev/bin/"
 cp packaging/help/*.txt "$package/Resources/help/"
+cp packaging/display.sh "$package/libexec/"
+cp packaging/messages.en.json "$package/Resources/"
 cp packaging/boombox-{convert,writesd,info} "$package/libexec/"
 commit=0123456789abcdef0123456789abcdef01234567
 printf '{"product":"boombox-tools","version":"%s-dev","commit":"%s","schemas":["1.0","2.0"]}\n' "$target" "$commit" > "$package/manifest.json"

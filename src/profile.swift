@@ -14,7 +14,7 @@ func json(_ object: Any, pretty: Bool = false) throws -> String {
 }
 func object(_ data: Data) throws -> Fields {
     guard String(data: data, encoding: .utf8) != nil,
-          let result = try? JSONSerialization.jsonObject(with: data) as? Fields else { throw Problem("UTF-8 JSONの形式を確認してください") }
+          let result = try? JSONSerialization.jsonObject(with: data) as? Fields else { throw Problem(ui("UTF-8 JSONの形式を確認してください")) }
     return result
 }
 func safeName(_ value: String) -> Bool {
@@ -25,7 +25,7 @@ func safeName(_ value: String) -> Bool {
 // New names must be usable as an unambiguous value after --profile.
 func requireNewName(_ name:String) throws {
     guard safeName(name), !name.hasPrefix("--") else {
-        throw Problem("名前を確認してください。-- で始まる名前は使用できません","config.name")
+        throw Problem(ui("名前を確認してください。-- で始まる名前は使用できません"),"config.name")
     }
 }
 let formats = ["mp3","aac","alac","flac"]
@@ -55,24 +55,24 @@ func validated(_ input: Fields, draft: Bool = false) throws -> Fields {
         case "order": valid = ["ascending","descending","shuffle"].contains(value as? String ?? "")
         case "layout": valid = value as? String == (p["order"] as? String == "shuffle" ? "flat" : "preserve")
         case "passthrough":
-            guard let a = value as? [String] else { throw Problem("passthrough は形式の配列です") }
+            guard let a = value as? [String] else { throw Problem(ui("passthrough は形式の配列です")) }
             valid = Set(a).count == a.count && a.allSatisfy(formats.contains)
         case "copy_only": valid = (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true
         default: valid = false
         }
-        guard valid else { throw Problem("\(key) の値・型または他の項目との組み合わせが不正です", draft && key == "volume" ? "config.volume" : "config.invalid") }
+        guard valid else { throw Problem(ui("\(key) の値・型または他の項目との組み合わせが不正です"), draft && key == "volume" ? "config.volume" : "config.invalid") }
     }
     if p["copy_only"] as? Bool == true, p["channels"] as? String == "stereo" || p["bitrate"] != nil || p["quality"] != nil {
-        throw Problem("copy_only とステレオ化・新規エンコード設定は併用できません")
+        throw Problem(ui("copy_only とステレオ化・新規エンコード設定は併用できません"))
     }
     if let cap = integer(p["max_bitrate"]), let target = integer(p["bitrate"]), target > cap {
-        throw Problem("新規MP3の目標 \(target) kbps が上限 \(cap) kbps を超えます。bitrate を下げるか max_bitrate を見直してください")
+        throw Problem(ui("新規MP3の目標 \(target) kbps が上限 \(cap) kbps を超えます。bitrate を下げるか max_bitrate を見直してください"))
     }
     if p["format"] as? String == "aac", p["copy_only"] as? Bool != true,
        let cap = integer(p["max_bitrate"]), cap < 256 {
-        throw Problem("新規AACの目標は256 kbpsです。max_bitrate を256以上にするか、無変換だけなら --copy-only を指定してください")
+        throw Problem(ui("新規AACの目標は256 kbpsです。max_bitrate を256以上にするか、無変換だけなら --copy-only を指定してください"))
     }
-    if p["disk_uuid"] != nil && p["volume_uuid"] == nil { throw Problem("volume_uuid がありません") }
+    if p["disk_uuid"] != nil && p["volume_uuid"] == nil { throw Problem(ui("volume_uuid がありません")) }
     if p["format"] as? String == "mp3", p["bitrate"] == nil, p["copy_only"] as? Bool != true {
         return p.merging(["quality":"V0"]) { a,_ in a }
     }
@@ -94,16 +94,16 @@ struct Profiles {
         let root = try object(data)
         guard Set(root.keys).isSubset(of:["schema_version","default_profile","profiles","language","playlist_album_artist"]), integer(root["schema_version"]) == 1,
               let name = root["default_profile"] as? String, let profiles = root["profiles"] as? [String:Fields],
-              name.isEmpty || profiles[name] != nil else { throw Problem("schema_version / default_profile / profiles を確認してください") }
+              name.isEmpty || profiles[name] != nil else { throw Problem(ui("schema_version / default_profile / profiles を確認してください")) }
         do { preferences = try Preferences.parse(root) } catch { throw Problem(error.localizedDescription) }
         standard = name
         for (k,v) in profiles {
-            guard safeName(k), v["format"] != nil else { throw Problem("プロファイル名または format が不正です") }
+            guard safeName(k), v["format"] != nil else { throw Problem(ui("プロファイル名または format が不正です")) }
             entries[k] = try validated(v)
         }
     }
     func get(_ name: String) throws -> Fields {
-        guard let p = entries[name] else { throw Problem("指定されたプロファイルがありません: \(name)", "config.missing") }
+        guard let p = entries[name] else { throw Problem(ui("指定されたプロファイルがありません: \(name)"), "config.missing") }
         return p
     }
 }
@@ -116,13 +116,13 @@ func readConfig(_ file: URL) throws -> Data? {
 }
 func save(_ db: Profiles, original: Data?) throws {
     let data = Data((try json(db.content, pretty:true) + "\n").utf8)
-    guard data.count <= 1048576 else { throw Problem("設定ファイルが大きすぎます") }
+    guard data.count <= 1048576 else { throw Problem(ui("設定ファイルが大きすぎます")) }
     _ = try Profiles(data)
     try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories:true, attributes:[.posixPermissions:0o700])
     let lock = open(configDir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-    guard lock >= 0 else { throw Problem("設定フォルダを開けません") }
+    guard lock >= 0 else { throw Problem(ui("設定フォルダを開けません")) }
     defer { close(lock) }
-    guard flock(lock, LOCK_EX) == 0, try readConfig(configURL) == original else { throw Problem("設定が変更されました。やり直してください") }
+    guard flock(lock, LOCK_EX) == 0, try readConfig(configURL) == original else { throw Problem(ui("設定が変更されました。やり直してください")) }
     try data.write(to:configURL, options:.atomic)
 }
 func ask(_ title: String, _ fallback: String = "") throws -> String {
@@ -140,24 +140,24 @@ func edit(_ initial: Fields) throws -> Fields {
         return s == "-" ? "" : s
     }
     p["format"] = try input("format","mp3 / aac / flac / alac")
-    let extra = try ask("無変換を追加許可する形式（カンマ区切り、- で解除）",(p["passthrough"] as? [String])?.joined(separator:",") ?? "")
+    let extra = try ask(ui("無変換を追加許可する形式（カンマ区切り、- で解除）"),(p["passthrough"] as? [String])?.joined(separator:",") ?? "")
     p["passthrough"] = extra == "-" ? [] : extra.split(separator:",").map { $0.trimmingCharacters(in:.whitespaces) }
-    let copy = try ask("無変換のみ y/n",p["copy_only"] as? Bool == true ? "y":"n")
-    guard ["y","n"].contains(copy) else { throw Problem("y または n を指定してください") }
+    let copy = try ask(ui("無変換のみ y/n"),p["copy_only"] as? Bool == true ? "y":"n")
+    guard ["y","n"].contains(copy) else { throw Problem(ui("y または n を指定してください")) }
     p["copy_only"] = copy == "y"
     if p["format"] as? String == "mp3" && copy == "n" {
-        let value = try input("bitrate","新規MP3のCBR kbps（- でV0）")
-        if !value.isEmpty && Int(value) == nil { throw Problem("bitrate は整数です") }
+        let value = try input("bitrate",ui("新規MP3のCBR kbps（- でV0）"))
+        if !value.isEmpty && Int(value) == nil { throw Problem(ui("bitrate は整数です")) }
         p["bitrate"] = Int(value)
     } else { p["bitrate"] = nil }
     p["quality"] = nil
-    for (key,unit) in [("max_bitrate","既存MP3・AAC kbps"),("max_sample_rate","Hz"),("max_bit_depth","bit")] {
-        let s = try input(key,"上限 \(unit)（- で解除）")
-        if !s.isEmpty && Int(s) == nil { throw Problem("\(key) は整数です") }
+    for (key,unit) in [("max_bitrate",ui("既存MP3・AAC kbps")),("max_sample_rate","Hz"),("max_bit_depth","bit")] {
+        let s = try input(key,ui("上限 \(unit)（- で解除）"))
+        if !s.isEmpty && Int(s) == nil { throw Problem(ui("\(key) は整数です")) }
         p[key] = Int(s)
     }
-    p["channels"] = try input("channels","多チャンネル preserve / stereo / exclude")
-    let volume = try input("volume","ボリューム名")
+    p["channels"] = try input("channels",ui("多チャンネル preserve / stereo / exclude"))
+    let volume = try input("volume",ui("ボリューム名"))
     if volume != p["volume"] as? String { p["volume_uuid"] = nil; p["disk_uuid"] = nil }
     p["volume"] = volume
     let order = try input("order","ascending / descending / shuffle")
@@ -171,26 +171,26 @@ func configure(_ args:[String]) throws {
     if args == ["--path"] { print(configURL.path); return }
     let original = try readConfig(configURL)
     if args == ["--reset"] {
-        guard try ask("\(configURL.path) の全プロファイル・言語・アルバムアーティスト・標準設定を初期化します。音源・媒体は変更しません。RESET と入力") == "RESET" else { return }
+        guard try ask(ui("\(configURL.path) の全プロファイル・言語・アルバムアーティスト・標準設定を初期化します。音源・媒体は変更しません。RESET と入力")) == "RESET" else { return }
         if original != nil { try save(Profiles(nil),original:original) }
         return
     }
     var db = try Profiles(original)
     var cmd = args
     if cmd.isEmpty {
-        let op = try ask("list 一覧 / show 表示 / new 作成 / edit 編集 / delete 削除 / use 標準 / register 媒体登録 / preferences 個人設定 / artist 選曲者 / language 言語 / Enter 中止")
+        let op = try ask(ui("list 一覧 / show 表示 / new 作成 / edit 編集 / delete 削除 / use 標準 / register 媒体登録 / preferences 個人設定 / artist 選曲者 / language 言語 / Enter 中止"))
         if op.isEmpty { return }
-        guard ["list","show","new","edit","delete","use","register","preferences","artist","language"].contains(op) else { throw Problem("操作が不明です") }
+        guard ["list","show","new","edit","delete","use","register","preferences","artist","language"].contains(op) else { throw Problem(ui("操作が不明です")) }
         cmd = ["--" + op]
         if op == "artist" {
             let current = db.preferences.playlist_album_artist
             let suggestion = current ?? NSFullUserName()
-            let name = try ask("アルバムアーティスト（候補: \(suggestion) / 別名も可 / Enter 中止）")
-            guard !name.isEmpty, try ask("\(name) を音源のタグに保存しますか y/n") == "y" else { return }
+            let name = try ask(ui("アルバムアーティスト（候補: \(suggestion) / 別名も可 / Enter 中止）"))
+            guard !name.isEmpty, try ask(ui("\(name) を音源のタグに保存しますか y/n")) == "y" else { return }
             cmd = ["--playlist-album-artist", name]
         } else if op == "language" {
             cmd = ["--set-language",try ask("language: auto / ja / en")]
-        } else if op != "list" && op != "preferences" { cmd.append(try ask("プロファイル名", op == "new" ? "" : db.standard)) }
+        } else if op != "list" && op != "preferences" { cmd.append(try ask(ui("プロファイル名"), op == "new" ? "" : db.standard)) }
     }
     if cmd == ["--preferences"] {
         print(try json(["language": db.preferences.language ?? "auto", "playlist_album_artist":db.preferences.artist,
@@ -206,62 +206,62 @@ func configure(_ args:[String]) throws {
         default: db.preferences.playlist_album_artist = cmd[1]
         }
         try save(db,original:original)
-        print("INFO 保存しました \(configURL.path)")
+        print(ui("INFO 保存しました \(configURL.path)"))
         return
     }
     if cmd == ["--list"] {
         for key in db.entries.keys.sorted() { print(key == db.standard ? "*" : "-",key) }
-        if db.entries.isEmpty { print("INFO 未設定") }
+        if db.entries.isEmpty { print(ui("INFO 未設定")) }
         return
     }
     if cmd == ["--show"] {
         print(try json(db.standard.isEmpty ? validated(defaults) : db.get(db.standard), pretty:true))
         return
     }
-    guard cmd.count == 2, safeName(cmd[1]) else { throw Problem("操作と名前を確認してください") }
+    guard cmd.count == 2, safeName(cmd[1]) else { throw Problem(ui("操作と名前を確認してください")) }
     let name = cmd[1]
     switch cmd[0] {
     case "--show": print(try json(db.get(name), pretty:true)); return
     case "--use": _ = try db.get(name); db.standard = name
     case "--new","--edit":
         if cmd[0] == "--new" { try requireNewName(name) }
-        if cmd[0] == "--new", db.entries[name] != nil { throw Problem("同名の設定があります") }
+        if cmd[0] == "--new", db.entries[name] != nil { throw Problem(ui("同名の設定があります")) }
         let p = try edit(cmd[0] == "--new" ? defaults : db.get(name))
         print(try json(p,pretty:true))
-        guard try ask("保存しますか y/n") == "y" else { return }
+        guard try ask(ui("保存しますか y/n")) == "y" else { return }
         db.entries[name] = p
         if db.entries.count == 1 { db.standard = name }
     case "--delete":
         _ = try db.get(name)
-        guard try ask("\(name) を削除しますか y/n") == "y" else { return }
+        guard try ask(ui("\(name) を削除しますか y/n")) == "y" else { return }
         db.entries[name] = nil
         if db.standard == name { db.standard = "" }
     case "--register":
         var p = try db.get(name)
         let medium = try Medium(p["volume"] as! String)
         print(try json(medium,pretty:true))
-        guard try ask("この媒体を登録します（消去しません）。REGISTER と入力") == "REGISTER" else { return }
-        guard try json(Medium(p["volume"] as! String)) == json(medium) else { throw Problem("媒体が変更されました","media.changed") }
+        guard try ask(ui("この媒体を登録します（消去しません）。REGISTER と入力")) == "REGISTER" else { return }
+        guard try json(Medium(p["volume"] as! String)) == json(medium) else { throw Problem(ui("媒体が変更されました"),"media.changed") }
         p["volume_uuid"] = medium["uuid"]; p["disk_uuid"] = medium["partition"]
         db.entries[name] = p
     case "--export":
         try Data((json(db.content,pretty:true)+"\n").utf8).write(to: URL(fileURLWithPath:name),options:.withoutOverwriting)
         return
     case "--import":
-        guard let raw = try readConfig(URL(fileURLWithPath:name)) else { throw Problem("読み込めません") }
+        guard let raw = try readConfig(URL(fileURLWithPath:name)) else { throw Problem(ui("読み込めません")) }
         let incoming = try Profiles(raw)
         for (key,var p) in incoming.entries {
             try requireNewName(key)
-            guard db.entries[key] == nil else { throw Problem("同名の設定があります: \(key)") }
+            guard db.entries[key] == nil else { throw Problem(ui("同名の設定があります: \(key)")) }
             p["volume_uuid"] = nil; p["disk_uuid"] = nil
             db.entries[key] = p
         }
         if db.standard.isEmpty { db.standard = incoming.standard }
         // A shared device profile must not silently change the owner or language.
-    default: throw Problem("操作が不明です。--help を確認してください")
+    default: throw Problem(ui("操作が不明です。--help を確認してください"))
     }
     try save(db,original:original)
-    print("INFO 保存しました \(configURL.path)")
+    print(ui("INFO 保存しました \(configURL.path)"))
 }
 
 func resolve(_ args:[String], card requested:Bool?, database:Profiles? = nil, report: ((Fields,Bool,Bool) -> Void)? = nil) throws -> Fields {
@@ -272,11 +272,11 @@ func resolve(_ args:[String], card requested:Bool?, database:Profiles? = nil, re
     var it = args.makeIterator()
     while let option = it.next() {
         func value() throws -> String {
-            guard let s = it.next(), !s.isEmpty, !s.hasPrefix("--") else { throw Problem("\(option) の値がありません") }
+            guard let s = it.next(), !s.isEmpty, !s.hasPrefix("--") else { throw Problem(ui("\(option) の値がありません")) }
             return s
         }
         func set(_ key:String, _ value:Any) throws {
-            guard overrides[key] == nil else { throw Problem("\(key) が重複しています") }
+            guard overrides[key] == nil else { throw Problem(ui("\(key) が重複しています")) }
             overrides[key] = value
         }
         switch option {
@@ -288,16 +288,16 @@ func resolve(_ args:[String], card requested:Bool?, database:Profiles? = nil, re
             let s = try value()
             try set("passthrough",s == "none" ? [] : s.components(separatedBy:","))
         case "--bitrate","--max-bitrate","--max-bit-depth","--max-sample-rate":
-            guard let n = try Int(value()) else { throw Problem("\(option) は整数です") }
+            guard let n = try Int(value()) else { throw Problem(ui("\(option) は整数です")) }
             try set(String(option.dropFirst(2)).replacingOccurrences(of:"-",with:"_"),n)
         case "--channels": try set("channels",value())
         case "--volume" where requested != false: card = true; try set("volume",value())
         case "--dry-run" where !dry: dry = true
         case "--ascending","--descending","--reverse","-r","--shuffle","-s":
-            guard requested != false else { throw Problem("書き込み専用の引数です") }
+            guard requested != false else { throw Problem(ui("書き込み専用の引数です")) }
             card = true
             try set("order",option == "--ascending" ? "ascending" : (["-s","--shuffle"].contains(option) ? "shuffle" : "descending"))
-        default: throw Problem("引数を確認してください: \(option)")
+        default: throw Problem(ui("引数を確認してください: \(option)"))
         }
     }
     var p = try name.isEmpty ? defaults : db.get(name)
@@ -329,7 +329,7 @@ func Medium(_ label:String) throws -> Fields {
     guard lstat(path,&s) == 0, s.st_mode & S_IFMT == S_IFDIR,
           let names = try? FileManager.default.contentsOfDirectory(atPath:"/Volumes"),
           names.filter({ $0 == label || ($0.hasPrefix(label+" ") && Int($0.dropFirst(label.count+1)) != nil) }).count == 1 else {
-        throw changed("未接続・リンク・同名媒体の可能性があります")
+        throw changed(ui("未接続・リンク・同名媒体の可能性があります"))
     }
     let proc = Process(), pipe = Pipe()
     proc.executableURL = URL(fileURLWithPath:"/usr/sbin/diskutil")
@@ -347,13 +347,13 @@ func Medium(_ label:String) throws -> Fields {
           (bus == "Disk Image" || (["USB","Secure Digital","SD"].contains(bus) &&
              (d["Removable"] as? Bool == true || d["RemovableMedia"] as? Bool == true))),
           d["Writable"] as? Bool != false, d["WritableVolume"] as? Bool != false else {
-        throw changed("取り外せる書き込み先またはUUIDを確認できません")
+        throw changed(ui("取り外せる書き込み先またはUUIDを確認できません"))
     }
     var device = stat()
-    guard lstat(node,&device) == 0, device.st_rdev == s.st_dev else { throw changed("デバイス不一致") }
+    guard lstat(node,&device) == 0, device.st_rdev == s.st_dev else { throw changed(ui("デバイス不一致")) }
     guard let unit = integer(d["VolumeAllocationBlockSize"]), (512...33_554_432).contains(unit),
           unit.nonzeroBitCount == 1 else {
-        throw Problem("割当単位を確認できません。媒体の形式と接続を確認してください","media.capacity")
+        throw Problem(ui("割当単位を確認できません。媒体の形式と接続を確認してください"),"media.capacity")
     }
     var result:Fields = ["allocation":unit,"volume":label,"device":node,"uuid":uuid,"format":fs,"bytes":size,
                         "model":(d["MediaName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? bus,"bus":bus,"dev":Int(s.st_dev),
@@ -374,7 +374,7 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
           let target = p["format"] as? String,
           (ext == "m4a" && container.split(separator:",").contains("m4a") && ["aac","alac"].contains(kind)) ||
           (["flac","mp3"].contains(ext) && kind == ext && kind == container) else {
-        throw Problem("入力の音声形式を確認できません","audio.invalid")
+        throw Problem(ui("入力の音声形式を確認できません"),"audio.invalid")
     }
     let lossy = ["mp3","aac"].contains(kind)
     let depth = Int(a["bits_per_raw_sample"] as? String ?? "") ?? integer(a["bits_per_raw_sample"]) ?? 0
@@ -385,7 +385,7 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
     let channels = ch > 2 && mode == "stereo" ? 2 : ch
     let declared = a["time_base"] as? String == "1/\(sr)" ? integer(a["duration_ts"]) ?? 0 : 0
     guard (lossy || depth > 0), declared >= 0, kind != "flac" || a["time_base"] as? String == "1/\(sr)" else {
-        throw Problem("音声の精度・長さを確認できません","audio.invalid")
+        throw Problem(ui("音声の精度・長さを確認できません"),"audio.invalid")
     }
     let pictures = streams.filter { stream in
         let comment = ((stream["tags"] as? Fields)?["comment"] as? String ?? "").lowercased()
@@ -439,7 +439,7 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
 }
 
 func run(_ args:[String]) throws {
-    guard let op = args.first else { throw Problem("引数がありません") }
+    guard let op = args.first else { throw Problem(ui("引数がありません")) }
     switch op {
     case "resolve" where args.count >= 2:
         print(try json(resolve(Array(args.dropFirst(2)),card:args[1]=="writesd")))
@@ -453,28 +453,28 @@ func run(_ args:[String]) throws {
         if p["profile"] as? String != "" {
             guard let expected = p["volume_uuid"] as? String, expected == m["uuid"] as? String,
                   p["disk_uuid"] == nil || p["disk_uuid"] as? String == m["partition"] as? String else {
-                throw Problem("媒体を確認し boombox-config --register で登録してください","media.changed")
+                throw Problem(ui("媒体を確認し boombox-config --register で登録してください"),"media.changed")
             }
         }
         print(try json(m))
     case "invalid" where args.count == 2:
         Events.start(args[1],"invalid")
-        Events.active?.issue("usage.invalid","--events は先頭に1回だけ指定してください")
+        Events.active?.issue("usage.invalid",ui("--events は先頭に1回だけ指定してください"))
         Events.active?.finish(2)
         exit(2)
     case "missing":
         Events.start("record","record")
-        throw Problem("FFmpegの導入とPATHを確認してください","tool.missing")
+        throw Problem(ui("FFmpegの導入とPATHを確認してください"),"tool.missing")
     case "bridge" where args.count >= 2:
         exit(try eventBridge(args[1],Array(args.dropFirst(2))))
     case "config" where args.dropFirst().first == "--events":
         try configEvents(Array(args.dropFirst(2)))
     case "config": try configure(Array(args.dropFirst()))
-    default: throw Problem("内部操作が不正です")
+    default: throw Problem(ui("内部操作が不正です"))
     }
 }
 do { try run(Array(CommandLine.arguments.dropFirst())) }
-catch is CancellationError { print("ABORT 取り消しました") }
+catch is CancellationError { print(ui("ABORT 取り消しました")) }
 catch where Events.active != nil {
     let code = (error as? Problem)?.code ?? "operation.failed"
     let rc: Int32 = code.hasPrefix("config.") ? 2 : 1

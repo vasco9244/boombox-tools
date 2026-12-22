@@ -4,7 +4,7 @@ import Foundation
 // stream copy and integer ALAC; floating-point ALAC permits one 24-bit LSB.
 enum AudioVerifier {
     struct SampleCountMismatch: LocalizedError {
-        var errorDescription: String? { "サンプル数が一致しません" }
+        var errorDescription: String? { ui("サンプル数が一致しません") }
     }
     private final class Reader {
         let stream: ImportStream
@@ -17,14 +17,14 @@ enum AudioVerifier {
                 guard let chunk = try stream.read(65536 - data.count), !chunk.isEmpty else { break }
                 data.append(chunk)
             }
-            guard data.count % 8 == 0 else { throw AudioConversionError("PCMデータが不完全です") }
+            guard data.count % 8 == 0 else { throw AudioConversionError(ui("PCMデータが不完全です")) }
             return data
         }
         func finish() throws { try stream.finish() }
     }
     static func verify(ffmpeg: URL, source: URL, result: URL, gain: Double = 1, quantized: Bool = false,
                        timeout: TimeInterval = 3600, requireSignal: Bool = false) throws {
-        guard gain.isFinite, gain > 0, gain <= 1, quantized || gain == 1 else { throw AudioConversionError("無効な検証ゲインです") }
+        guard gain.isFinite, gain > 0, gain <= 1, quantized || gain == 1 else { throw AudioConversionError(ui("無効な検証ゲインです")) }
         let a = try Reader(ffmpeg, source, timeout: timeout), b = try Reader(ffmpeg, result, timeout: timeout)
         var seen = false, hasSignal = false
         var problem: Error?
@@ -43,12 +43,12 @@ enum AudioVerifier {
                 }
                 return true
             } }
-            if !matches && problem == nil { problem = AudioConversionError("音声波形が一致しません") }
+            if !matches && problem == nil { problem = AudioConversionError(ui("音声波形が一致しません")) }
         }
         try a.finish(); try b.finish()
         if let problem = problem { throw problem }
-        guard seen else { throw AudioConversionError("音声が空です") }
+        guard seen else { throw AudioConversionError(ui("音声が空です")) }
         // Sub-LSB captures can quantize entirely to zero and still pass the error bound.
-        if requireSignal && !hasSignal { throw AudioConversionError("24bit変換後の録音結果が無音です") }
+        if requireSignal && !hasSignal { throw AudioConversionError(ui("24bit変換後の録音結果が無音です")) }
     }
 }

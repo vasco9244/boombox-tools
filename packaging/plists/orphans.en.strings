@@ -1,0 +1,2 @@
+"NSAppleMusicUsageDescription" = "Read library and playlist references to identify files in use.";
+"NSAppleEventsUsageDescription" = "Read tracks and playlists in Music to identify and recheck candidates before moving them to Trash.";

@@ -13,6 +13,12 @@ for kind in tracks export record orphans; do
     app="$out/Helpers/$name.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$plist" "$app/Contents/Info.plist"
+    for language in ja en; do
+        strings="$app/Contents/Resources/$language.lproj"
+        mkdir -p "$strings"
+        cp "packaging/plists/$kind.$language.strings" "$strings/InfoPlist.strings"
+        /usr/bin/plutil -lint -s "$strings/InfoPlist.strings"
+    done
     if [[ $kind == orphans ]]; then
         cp src/orphan_snapshot.js "$app/Contents/Resources/"
         sources=(-parse-as-library src/orphan_{references,tree,diagnosis,log,report,trash,main}.swift
@@ -33,7 +39,7 @@ for kind in tracks export record orphans; do
             sources+=(src/common/export_planning.swift)
         fi
     fi
-    /usr/bin/xcrun swiftc "${flags[@]}" "${sources[@]}" -o "$app/Contents/MacOS/$name"
+    /usr/bin/xcrun swiftc "${flags[@]}" "${sources[@]}" src/common/messages.swift -o "$app/Contents/MacOS/$name"
     /usr/bin/codesign --force --sign - "$app"
     /usr/bin/codesign --verify --strict "$app"
 done

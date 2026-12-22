@@ -1,0 +1,20 @@
+Prepare audio under ./converted/ and keep originals and existing outputs.
+Usage: boombox-convert [OPTIONS]
+  --dry-run checks formats, conflicts and existing paths. --events first emits JSONL.
+  Both modes need a writable, searchable current directory. Scan recursive MP3,
+  FLAC and M4A (AAC/ALAC), excluding top-level converted/ and work/.
+  --bitrate kbps selects MP3 CBR (default VBR V0). New AAC uses AAC-LC 256 kbps.
+  Eligible passthrough files are copied intact. No lossy to lossless or MP3 to AAC.
+  Run boombox-writesd --dry-run inside converted/ for converted output only.
+  --profile NAME / --format mp3|aac|flac|alac (or --mp3, --aac, --flac, --alac)
+  --passthrough aac,mp3 (none clears) / --copy-only
+  --max-bitrate kbps / --max-sample-rate Hz / --max-bit-depth bit
+  --channels preserve|stereo|exclude. Built-in format is MP3.
+
+Example: boombox-convert --dry-run --mp3
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

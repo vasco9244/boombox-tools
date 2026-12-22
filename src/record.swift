@@ -35,7 +35,7 @@ func logHandle(_ url: URL) throws -> FileHandle {
     } while descriptor < 0 && errno == EINTR
     guard descriptor >= 0 else {
         let code = errno
-        throw Failure(message: "ログを開けません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]",systemCode:code)
+        throw Failure(message: ui("ログを開けません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]"),systemCode:code)
     }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
 }
@@ -48,10 +48,10 @@ func checkRecordingDirectories(_ output: URL) throws {
         }
         if result != 0 {
             let code = errno
-            throw Failure(message: "録音の保存先を参照できません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]",systemCode:code)
+            throw Failure(message: ui("録音の保存先を参照できません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]"),systemCode:code)
         }
         guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
-            throw Failure(message: "録音の保存先がディレクトリではありません: \(url.path)")
+            throw Failure(message: ui("録音の保存先がディレクトリではありません: \(url.path)"))
         }
     }
 }
@@ -101,12 +101,12 @@ final class Capture {
         while now() < deadline {
             try cancellation.check()
             guard process.isRunning else {
-                throw Failure(message: "録音を開始できません。BlackHoleとマイク許可を確認してください。詳細: \(log.path)")
+                throw Failure(message: ui("録音を開始できません。BlackHoleとマイク許可を確認してください。詳細: \(log.path)"))
             }
             if seconds() >= 0.2 { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        throw Failure(message: "BlackHoleから音声データが届きません。詳細: \(log.path)")
+        throw Failure(message: ui("BlackHoleから音声データが届きません。詳細: \(log.path)"))
     }
     @discardableResult func stop() -> Int32 {
         shutDown(process, input: input)
@@ -130,19 +130,19 @@ final class PCMRecording {
         do {
             file = try AVAudioFile(forWriting: url, settings: settings,
                                    commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-        } catch { throw Failure(message: "PCMファイルの作成: \(error.localizedDescription)") }
+        } catch { throw Failure(message: ui("PCMファイルの作成: \(error.localizedDescription)")) }
     }
     func append(_ buffer: AVAudioPCMBuffer, sampleTime: AVAudioFramePosition?) throws {
-        guard buffer.format == format else { throw Failure(message: "録音中に入力の音声形式が変わりました") }
-        guard let file else { throw Failure(message: "録音ファイルは閉じられています") }
+        guard buffer.format == format else { throw Failure(message: ui("録音中に入力の音声形式が変わりました")) }
+        guard let file else { throw Failure(message: ui("録音ファイルは閉じられています")) }
         if let sampleTime {
             if let expectedTime, abs(sampleTime - expectedTime) > 2 {
-                throw Failure(message: "音声データが不連続です（差: \(sampleTime - expectedTime)サンプル）。録音を中止しました",eventCode:"capture.gap")
+                throw Failure(message: ui("音声データが不連続です（差: \(sampleTime - expectedTime)サンプル）。録音を中止しました"),eventCode:"capture.gap")
             }
             expectedTime = sampleTime + AVAudioFramePosition(buffer.frameLength)
         }
         do { try file.write(from: buffer) }
-        catch { throw Failure(message: "PCMファイルへの書き込み: \(error.localizedDescription)") }
+        catch { throw Failure(message: ui("PCMファイルへの書き込み: \(error.localizedDescription)")) }
         frames += AVAudioFramePosition(buffer.frameLength)
     }
     func close() { file = nil }
@@ -152,7 +152,7 @@ func deviceUID(_ id: AudioDeviceID) throws -> String {
     var raw: UnsafeRawPointer?
     var size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
     let status = AudioObjectGetPropertyData(id, &property, 0, nil, &size, &raw)
-    guard status == noErr, let raw else { throw Failure(message: "音声機器UIDを取得できません（ID: \(id)、状態: \(status)）") }
+    guard status == noErr, let raw else { throw Failure(message: ui("音声機器UIDを取得できません（ID: \(id)、状態: \(status)）")) }
     return Unmanaged<CFString>.fromOpaque(raw).takeRetainedValue() as String
 }
 func aggregateDeviceUIDs(_ id: AudioDeviceID) throws -> [String] {
@@ -161,7 +161,7 @@ func aggregateDeviceUIDs(_ id: AudioDeviceID) throws -> [String] {
     var raw: UnsafeRawPointer?
     var size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
     let status = AudioObjectGetPropertyData(id, &property, 0, nil, &size, &raw)
-    guard status == noErr, let raw else { throw Failure(message: "複合音声機器の構成を取得できません（ID: \(id)、状態: \(status)）") }
+    guard status == noErr, let raw else { throw Failure(message: ui("複合音声機器の構成を取得できません（ID: \(id)、状態: \(status)）")) }
     return Unmanaged<CFArray>.fromOpaque(raw).takeRetainedValue() as? [String] ?? []
 }
 func containsOnlyTargetDevice(_ members: [String], target: String) -> Bool {
@@ -180,7 +180,7 @@ struct CaptureWarmup {
 }
 func pcmPeak(_ buffer: AVAudioPCMBuffer) throws -> Float {
     guard buffer.format.commonFormat == .pcmFormatFloat32 else {
-        throw Failure(message: "入力待機の音声形式がFloat32ではありません")
+        throw Failure(message: ui("入力待機の音声形式がFloat32ではありません"))
     }
     var peak: Float = 0
     for audio in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
@@ -188,7 +188,7 @@ func pcmPeak(_ buffer: AVAudioPCMBuffer) throws -> Float {
         let samples = data.assumingMemoryBound(to: Float.self)
         let count = Int(buffer.frameLength) * Int(audio.mNumberChannels)
         for index in 0..<count {
-            guard samples[index].isFinite else { throw Failure(message: "入力音声に不正なサンプルがあります") }
+            guard samples[index].isFinite else { throw Failure(message: ui("入力音声に不正なサンプルがあります")) }
             peak = max(peak, abs(samples[index]))
         }
     }
@@ -211,34 +211,34 @@ final class NativeCapture {
         warmup = CaptureWarmup(sampleRate: Double(device.sampleRate))
         // macOSのエンジン全体の機器は出力側のI/O Unitに指定する。
         // 入力ノードが元の機器の形式を確定する前に、入出力を持つBlackHoleへ接続する。
-        guard let outputUnit = engine.outputNode.audioUnit else { throw Failure(message: "CoreAudioのI/O Unitを開けません") }
+        guard let outputUnit = engine.outputNode.audioUnit else { throw Failure(message: ui("CoreAudioのI/O Unitを開けません")) }
         var requestedDevice = device.id
         let bindStatus = AudioUnitSetProperty(outputUnit, kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global, 0, &requestedDevice, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard bindStatus == noErr else { throw Failure(message: "録音エンジンをBlackHoleに接続できません (\(bindStatus))") }
+        guard bindStatus == noErr else { throw Failure(message: ui("録音エンジンをBlackHoleに接続できません (\(bindStatus))")) }
         let input = engine.inputNode
-        guard let unit = input.audioUnit else { throw Failure(message: "CoreAudioの入力を開けません") }
+        guard let unit = input.audioUnit else { throw Failure(message: ui("CoreAudioの入力を開けません")) }
         var deviceID: AudioDeviceID = 0
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         let status = AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global, 0, &deviceID, &size)
-        guard status == noErr else { throw Failure(message: "録音エンジンの機器を取得できません (\(status))") }
+        guard status == noErr else { throw Failure(message: ui("録音エンジンの機器を取得できません (\(status))")) }
         let targetUID = try deviceUID(device.id)
         let members = deviceID == device.id ? [] : try aggregateDeviceUIDs(deviceID)
-        let identityLog = "指定機器ID: \(device.id) / UID: \(targetUID)\nエンジン機器ID: \(deviceID)\n複合機器の構成: \(members)\n"
+        let identityLog = ui("指定機器ID: \(device.id) / UID: \(targetUID)\nエンジン機器ID: \(deviceID)\n複合機器の構成: \(members)\n")
         try identityLog.write(to: log, atomically: true, encoding: .utf8)
         guard deviceID == device.id || containsOnlyTargetDevice(members, target: targetUID) else {
-            throw Failure(message: "録音エンジンの入力構成を確認できません。詳細: \(log.path)")
+            throw Failure(message: ui("録音エンジンの入力構成を確認できません。詳細: \(log.path)"))
         }
         let hardwareFormat = input.inputFormat(forBus: 0)
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount == 2, hardwareFormat.channelCount == 2 else {
-            throw Failure(message: "BlackHoleのステレオ形式を取得できません（機器: \(deviceID)、入力: \(hardwareFormat)、録音側: \(format)）")
+            throw Failure(message: ui("BlackHoleのステレオ形式を取得できません（機器: \(deviceID)、入力: \(hardwareFormat)、録音側: \(format)）"))
         }
         sampleRate = format.sampleRate
         warmup = CaptureWarmup(sampleRate: format.sampleRate)
         writer = try PCMRecording(url: raw, format: format)
-        try (identityLog + "入力: \(device.name)\n録音方式: CoreAudio / AVAudioEngine\n実際の音声形式: \(format)\n")
+        try (identityLog + ui("入力: \(device.name)\n録音方式: CoreAudio / AVAudioEngine\n実際の音声形式: \(format)\n"))
             .write(to: log, atomically: true, encoding: .utf8)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
             guard let self else { return }
@@ -255,15 +255,15 @@ final class NativeCapture {
         }
         tapped = true
         do { try engine.start() }
-        catch { _ = stop(); throw Failure(message: "CoreAudio録音を開始できません: \(error.localizedDescription)。録音プログラムのマイク許可を確認してください") }
+        catch { _ = stop(); throw Failure(message: ui("CoreAudio録音を開始できません: \(error.localizedDescription)。録音プログラムのマイク許可を確認してください")) }
     }
     func check() throws {
         lock.lock()
         let problem = failure, last = lastBufferAt
         lock.unlock()
-        if let problem { throw Failure(message: problem + "。詳細: " + log.path) }
-        guard engine.isRunning else { throw Failure(message: "CoreAudioの録音が停止しました") }
-        guard now() - last < 5 else { throw Failure(message: "BlackHoleの音声データが5秒以上届きません") }
+        if let problem { throw Failure(message: problem + ui("。詳細: ") + log.path) }
+        guard engine.isRunning else { throw Failure(message: ui("CoreAudioの録音が停止しました")) }
+        guard now() - last < 5 else { throw Failure(message: ui("BlackHoleの音声データが5秒以上届きません")) }
     }
     func ready() throws {
         let deadline = now() + 25
@@ -276,7 +276,7 @@ final class NativeCapture {
             if settled { return }
             try wait(0.05)
         }
-        throw Failure(message: "再生前の入力が静かになりません。他のアプリの再生音や通知音を止めて再実行してください")
+        throw Failure(message: ui("再生前の入力が静かになりません。他のアプリの再生音や通知音を止めて再実行してください"))
     }
     @discardableResult func stop() -> Int32 {
         engine.stop()
@@ -286,7 +286,7 @@ final class NativeCapture {
             stopped = true
             let frames = writer?.frames ?? 0
             writer?.close()
-            let summary = "再生前に破棄したフレーム数: \(warmup.totalFrames)\n保存フレーム数: \(frames)\n保存時間: \(Double(frames) / sampleRate)秒\n結果: \(failure ?? "正常")\n"
+            let summary = ui("再生前に破棄したフレーム数: \(warmup.totalFrames)\n保存フレーム数: \(frames)\n保存時間: \(Double(frames) / sampleRate)秒\n結果: \(failure ?? ui("正常"))\n")
             if let handle = try? FileHandle(forWritingTo: log) {
                 _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(summary.utf8)); try? handle.close()
             }
@@ -310,21 +310,21 @@ func tapPCMBuffer(_ input: UnsafePointer<AudioBufferList>, format: AVAudioFormat
     let channelsPerBuffer = format.isInterleaved ? format.channelCount : 1
     let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
     guard list.count == expectedBuffers, bytesPerFrame > 0 else {
-        throw Failure(message: "直接録音のチャンネル配置が想定と異なります")
+        throw Failure(message: ui("直接録音のチャンネル配置が想定と異なります"))
     }
     var frames: Int?
     for buffer in list {
         guard buffer.mData != nil, buffer.mDataByteSize > 0 else { return nil }
         guard buffer.mNumberChannels == channelsPerBuffer,
               Int(buffer.mDataByteSize) % bytesPerFrame == 0 else {
-            throw Failure(message: "直接録音の音声データの配置が不正です")
+            throw Failure(message: ui("直接録音の音声データの配置が不正です"))
         }
         let count = Int(buffer.mDataByteSize) / bytesPerFrame
-        guard frames == nil || frames == count else { throw Failure(message: "左右の音声データの長さが異なります") }
+        guard frames == nil || frames == count else { throw Failure(message: ui("左右の音声データの長さが異なります")) }
         frames = count
     }
     guard let result = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil) else {
-        throw Failure(message: "直接録音のPCMバッファを作成できません")
+        throw Failure(message: ui("直接録音のPCMバッファを作成できません"))
     }
     return result
 }
@@ -332,7 +332,7 @@ func tapPCMBuffer(_ input: UnsafePointer<AudioBufferList>, format: AVAudioFormat
 // The callback's memory expires when it returns; retain an independent copy.
 func copyTapPCM(_ source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
     guard let copy = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: source.frameLength) else {
-        throw Failure(message: "録音バッファを確保できません")
+        throw Failure(message: ui("録音バッファを確保できません"))
     }
     copy.frameLength = source.frameLength
     let src = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
@@ -340,7 +340,7 @@ func copyTapPCM(_ source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
     for index in 0..<src.count {
         guard let input = src[index].mData, let output = dst[index].mData,
               dst[index].mDataByteSize >= src[index].mDataByteSize else {
-            throw Failure(message: "録音バッファをコピーできません")
+            throw Failure(message: ui("録音バッファをコピーできません"))
         }
         memcpy(output, input, Int(src[index].mDataByteSize))
     }
@@ -374,7 +374,7 @@ final class DirectCapture: RecordingCapture {
         if useBundleID {
             result.bundleIDs = ["com.apple.Music"]
         } else if processes.isEmpty {
-            throw Failure(message: "Musicの音声プロセスがありません。Musicで一度曲を再生して停止し、再実行してください")
+            throw Failure(message: ui("Musicの音声プロセスがありません。Musicで一度曲を再生して停止し、再実行してください"))
         }
         return result
     }
@@ -382,19 +382,19 @@ final class DirectCapture: RecordingCapture {
         self.log = log
         do {
             let description = try Self.description(processes: [], useBundleID: true)
-            try checked(AudioHardwareCreateProcessTap(description, &tap), "Music専用音声タップ作成")
+            try checked(AudioHardwareCreateProcessTap(description, &tap), ui("Music専用音声タップ作成"))
             var asbd = AudioStreamBasicDescription()
             var property = address(kAudioTapPropertyFormat)
             var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-            try checked(AudioObjectGetPropertyData(tap, &property, 0, nil, &size, &asbd), "音声形式の取得")
+            try checked(AudioObjectGetPropertyData(tap, &property, 0, nil, &size, &asbd), ui("音声形式の取得"))
             guard let format = AVAudioFormat(streamDescription: &asbd), format.sampleRate > 0,
                   format.channelCount == 2, format.commonFormat == .pcmFormatFloat32 else {
-                throw Failure(message: "直接録音のステレオPCM形式を取得できません")
+                throw Failure(message: ui("直接録音のステレオPCM形式を取得できません"))
             }
             self.format = format
             warmup = CaptureWarmup(sampleRate: format.sampleRate)
             writer = try PCMRecording(url: raw, format: format)
-            try "方式: Core Audio Process Tap\n対象: com.apple.Music\n形式: \(format)\n"
+            try ui("方式: Core Audio Process Tap\n対象: com.apple.Music\n形式: \(format)\n")
                 .write(to: log, atomically: true, encoding: .utf8)
             // 入力はMusicのタップだけ。物理マイクやシステム全体のタップを含めない。
             let configuration: [String: Any] = [
@@ -405,16 +405,16 @@ final class DirectCapture: RecordingCapture {
                 kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString,
                                                   kAudioSubTapDriftCompensationKey: true]]
             ]
-            try checked(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregate), "録音用デバイス作成")
+            try checked(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregate), ui("録音用デバイス作成"))
             try checked(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, queue) { [weak self] _, input, time, _, _ in
                 self?.consume(input, time: time.pointee)
-            }, "音声受信の準備")
-            try checked(AudioDeviceStart(aggregate, io), "音声受信開始")
+            }, ui("音声受信の準備"))
+            try checked(AudioDeviceStart(aggregate, io), ui("音声受信開始"))
         } catch { _ = stop(); throw error }
     }
     private func checked(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else {
-            throw Failure(message: "\(operation)に失敗しました (\(status))。システム設定の『プライバシーとセキュリティ』でシステムオーディオ録音の許可を確認してください")
+            throw Failure(message: ui("\(operation)に失敗しました (\(status))。システム設定の『プライバシーとセキュリティ』でシステムオーディオ録音の許可を確認してください"))
         }
     }
     private func consume(_ input: UnsafePointer<AudioBufferList>, time: AudioTimeStamp) {
@@ -425,7 +425,7 @@ final class DirectCapture: RecordingCapture {
             if armed {
                 let position: AVAudioFramePosition? = time.mFlags.contains(.sampleTimeValid) ? Int64(time.mSampleTime) : nil
                 guard pendingFrames + Int(buffer.frameLength) <= Int(format.sampleRate * 5) else {
-                    throw Failure(message: "ディスクへの保存が5秒以上遅れています。録音を停止しました")
+                    throw Failure(message: ui("ディスクへの保存が5秒以上遅れています。録音を停止しました"))
                 }
                 let copy = try copyTapPCM(buffer)
                 let count = Int(copy.frameLength)
@@ -453,9 +453,9 @@ final class DirectCapture: RecordingCapture {
     func check() throws {
         lock.lock(); defer { lock.unlock() }
         if let failure { throw Failure(message: failure) }
-        guard !stopped else { throw Failure(message: "直接録音が停止しました") }
+        guard !stopped else { throw Failure(message: ui("直接録音が停止しました")) }
         if armed && now() - lastBufferAt > 15 {
-            throw Failure(message: "Musicの音声が15秒以上届きません。システムオーディオ録音の許可と、Musicでこの曲を再生できるか確認してください")
+            throw Failure(message: ui("Musicの音声が15秒以上届きません。システムオーディオ録音の許可と、Musicでこの曲を再生できるか確認してください"))
         }
     }
     func ready() throws {
@@ -470,7 +470,7 @@ final class DirectCapture: RecordingCapture {
             if ready { return }
             try wait(0.05)
         }
-        throw Failure(message: "Musicの再生前の音声が静かになりません")
+        throw Failure(message: ui("Musicの再生前の音声が静かになりません"))
     }
     @discardableResult func stop() -> Int32 {
         // コールバックが止まるまでlockは保持しない。
@@ -487,7 +487,7 @@ final class DirectCapture: RecordingCapture {
             stopped = true
             let frames = writer?.frames ?? 0
             writer?.close()
-            let text = "最大保存待ちフレーム数: \(maximumPendingFrames)\n保存フレーム数: \(frames)\n結果: \(failure ?? "正常")\n"
+            let text = ui("最大保存待ちフレーム数: \(maximumPendingFrames)\n保存フレーム数: \(frames)\n結果: \(failure ?? ui("正常"))\n")
             if let handle = try? FileHandle(forWritingTo: log) {
                 _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(text.utf8)); try? handle.close()
             }
@@ -512,11 +512,11 @@ func runFFmpeg(_ ffmpeg: String, _ arguments: [String], log: URL,
     let deadline = now() + timeout
     while process.isRunning {
         try cancellation.check()
-        if now() > deadline { throw Failure(message: "音声処理がタイムアウトしました: \(log.path)") }
+        if now() > deadline { throw Failure(message: ui("音声処理がタイムアウトしました: \(log.path)")) }
         Thread.sleep(forTimeInterval: 0.1)
     }
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw Failure(message: "音声処理に失敗しました: \(log.path)") }
+    guard process.terminationStatus == 0 else { throw Failure(message: ui("音声処理に失敗しました: \(log.path)")) }
 }
 func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
             artist: String, album: String, number: Int, discNumber: Int? = nil, originalTrack: Int? = nil,
@@ -525,19 +525,19 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
     defer { try? check.close() }
     func note(_ line: String) throws { try check.write(contentsOf: Data((line + "\n").utf8)) }
     let tool = URL(fileURLWithPath: ffmpeg)
-    var stage = "入力PCM検査"
+    var stage = ui("入力PCM検査")
     do {
         try cancellation.check()
         var peak = 0.0
         let gain = try AudioConversion.peakGain(ffmpeg: tool, source: raw, timeout: timeout) { peak = $0 }
         try note("peak=\(peak) peak_dBFS=\(20 * log10(peak)) gain=\(gain) attenuation_dB=\(-20 * log10(gain))")
         guard peak > 0 else {
-            throw Failure(message: "録音結果が無音です。音声録音の許可・Musicの再生状態・入力設定を確認してください。直接録音では保護された音源などを取得できない場合もあります",eventCode:"capture.silent")
+            throw Failure(message: ui("録音結果が無音です。音声録音の許可・Musicの再生状態・入力設定を確認してください。直接録音では保護された音源などを取得できない場合もあります"),eventCode:"capture.silent")
         }
         if gain < 1 {
-            report(String(format: "INFO %03d クリッピング防止のため全チャンネルを %.6f dB 減衰します", number, -20 * log10(gain)))
+            report(String(format: ui("INFO %03d クリッピング防止のため全チャンネルを %.6f dB 減衰します"), number, -20 * log10(gain)))
         }
-        stage = "24bit ALAC変換"
+        stage = ui("24bit ALAC変換")
         try cancellation.check()
         try writeALAC(ffmpeg, raw: raw, destination: destination, title: title, artist: artist,
                       album: album, track: originalTrack ?? number, discNumber: discNumber,
@@ -545,7 +545,7 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
         if let artwork {
             try Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report, warning:{ Events.active?.coverWarning($0) })
         }
-        stage = "ALAC検証"
+        stage = ui("ALAC検証")
         try cancellation.check()
         let input = try AVAudioFile(forReading: raw)
         let output = try AVAudioFile(forReading: destination)
@@ -555,12 +555,12 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
               format.mSampleRate == input.fileFormat.sampleRate,
               format.mChannelsPerFrame == input.fileFormat.channelCount,
               input.length > 0, input.length == output.length else {
-            throw Failure(message: "録音の音声形式・フレーム数を確認できません")
+            throw Failure(message: ui("録音の音声形式・フレーム数を確認できません"))
         }
         try AudioVerifier.verify(ffmpeg: tool, source: raw, result: destination, gain: gain,
                                  quantized: true, timeout: timeout, requireSignal: true)
         try cancellation.check()
-        try note("ALAC 24bit rate=\(format.mSampleRate) channels=\(format.mChannelsPerFrame) frames=\(output.length) PCM検証OK（全サンプル 1 LSB以内）")
+        try note(ui("ALAC 24bit rate=\(format.mSampleRate) channels=\(format.mChannelsPerFrame) frames=\(output.length) PCM検証OK（全サンプル 1 LSB以内）"))
         try check.synchronize()
     } catch {
         try? note("ERROR \(stage): \(error.localizedDescription)")
@@ -591,25 +591,25 @@ func defaultDevice(_ selector: AudioObjectPropertySelector) throws -> AudioDevic
     var property = address(selector), value: AudioDeviceID = 0
     var size = UInt32(MemoryLayout<AudioDeviceID>.size)
     let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, &value)
-    guard status == noErr, value != 0 else { throw Failure(message: "音声出力先を取得できません (\(status))") }
+    guard status == noErr, value != 0 else { throw Failure(message: ui("音声出力先を取得できません (\(status))")) }
     return value
 }
 func setDefaultDevice(_ selector: AudioObjectPropertySelector, _ value: AudioDeviceID) throws {
     var property = address(selector), device = value
     let status = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil,
                                           UInt32(MemoryLayout<AudioDeviceID>.size), &device)
-    guard status == noErr else { throw Failure(message: "音声出力先を切り替えられません (\(status))") }
+    guard status == noErr else { throw Failure(message: ui("音声出力先を切り替えられません (\(status))")) }
 }
 func devices() throws -> [Device] {
     var property = address(kAudioHardwarePropertyDevices), size: UInt32 = 0
     var status = AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size)
-    guard status == noErr else { throw Failure(message: "オーディオ機器一覧を取得できません (\(status))") }
+    guard status == noErr else { throw Failure(message: ui("オーディオ機器一覧を取得できません (\(status))")) }
     if size == 0 { return [] }
     var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
     status = ids.withUnsafeMutableBytes {
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, $0.baseAddress!)
     }
-    guard status == noErr else { throw Failure(message: "オーディオ機器一覧を読み取れません (\(status))") }
+    guard status == noErr else { throw Failure(message: ui("オーディオ機器一覧を読み取れません (\(status))")) }
     return ids.compactMap { id in
         var property = address(kAudioObjectPropertyName), rawName: UnsafeRawPointer? = nil
         var size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
@@ -643,7 +643,7 @@ final class AudioRoute {
         if !changeOutput {
             guard try read(kAudioHardwarePropertyDefaultOutputDevice) != target.id,
                   try read(kAudioHardwarePropertyDefaultSystemOutputDevice) != target.id else {
-                throw Failure(message: "--soundsourceではMacの標準出力と通知音をスピーカー等に設定してください。MusicだけをSoundSourceでBlackHoleへ送ります")
+                throw Failure(message: ui("--soundsourceではMacの標準出力と通知音をスピーカー等に設定してください。MusicだけをSoundSourceでBlackHoleへ送ります"))
             }
         }
         changed = true
@@ -659,19 +659,19 @@ final class AudioRoute {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
             if try read(kAudioHardwarePropertyDefaultInputDevice) == target.id { return }
         } while now() < deadline
-        throw Failure(message: "BlackHoleへの入力切り替えを確認できません")
+        throw Failure(message: ui("BlackHoleへの入力切り替えを確認できません"))
     }
     func restore() -> [String] {
         guard changed else { return [] }
         var errors: [String] = []
         if changeOutput {
             do { try write(kAudioHardwarePropertyDefaultOutputDevice, oldOutput) }
-            catch { errors.append("出力先の復元に失敗しました: \(error.localizedDescription)") }
+            catch { errors.append(ui("出力先の復元に失敗しました: \(error.localizedDescription)")) }
             do { try write(kAudioHardwarePropertyDefaultSystemOutputDevice, oldSystem) }
-            catch { errors.append("通知音の出力先の復元に失敗しました: \(error.localizedDescription)") }
+            catch { errors.append(ui("通知音の出力先の復元に失敗しました: \(error.localizedDescription)")) }
         }
         do { try write(kAudioHardwarePropertyDefaultInputDevice, oldInput) }
-        catch { errors.append("入力先の復元に失敗しました: \(error.localizedDescription)") }
+        catch { errors.append(ui("入力先の復元に失敗しました: \(error.localizedDescription)")) }
         changed = false
         return errors
     }
@@ -696,7 +696,7 @@ final class MusicControl {
                 .first(where: { !$0.isTerminated })
         }
         if runningMusic() == nil {
-            report("INFO Musicを起動しています。")
+            report(ui("INFO Musicを起動しています。"))
             let launch = Process()
             launch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             launch.arguments = ["-g", "-b", "com.apple.Music"]
@@ -705,9 +705,9 @@ final class MusicControl {
             defer { if launch.isRunning { launch.terminate() } }
             let deadline = now() + 15
             while launch.isRunning && now() < deadline { try wait(0.1) }
-            guard !launch.isRunning else { throw Failure(message: "Musicの起動要求がタイムアウトしました") }
+            guard !launch.isRunning else { throw Failure(message: ui("Musicの起動要求がタイムアウトしました")) }
             launch.waitUntilExit()
-            guard launch.terminationStatus == 0 else { throw Failure(message: "Musicを起動できませんでした") }
+            guard launch.terminationStatus == 0 else { throw Failure(message: ui("Musicを起動できませんでした")) }
         }
         let deadline = now() + 30
         while now() < deadline {
@@ -719,18 +719,18 @@ final class MusicControl {
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         }
-        throw Failure(message: "Musicの起動完了を30秒以内に確認できませんでした。Musicの初回設定やダイアログを確認してください")
+        throw Failure(message: ui("Musicの起動完了を30秒以内に確認できませんでした。Musicの初回設定やダイアログを確認してください"))
     }
     static func communicationError(_ error: NSError) -> String {
         switch error.code {
         case -600:
-            return "Musicの接続先プロセスが見つかりません (-600)。Musicが終了していないか確認し、再実行してください"
+            return ui("Musicの接続先プロセスが見つかりません (-600)。Musicが終了していないか確認し、再実行してください")
         case -1743:
-            return "Musicの操作が許可されていません (-1743)。システム設定の『プライバシーとセキュリティ → オートメーション』で実行元のMusic操作を許可してください"
+            return ui("Musicの操作が許可されていません (-1743)。システム設定の『プライバシーとセキュリティ → オートメーション』で実行元のMusic操作を許可してください")
         case -1712:
-            return "Musicからの応答がタイムアウトしました (-1712)。Musicのダイアログや応答状態を確認してください"
+            return ui("Musicからの応答がタイムアウトしました (-1712)。Musicのダイアログや応答状態を確認してください")
         default:
-            return "Musicとの通信に失敗しました: \(error.localizedDescription)"
+            return ui("Musicとの通信に失敗しました: \(error.localizedDescription)")
         }
     }
 
@@ -743,7 +743,7 @@ final class MusicControl {
         record.setDescriptor(selector, forKeyword: fourCC("seld"))
         record.setDescriptor(container, forKeyword: fourCC("from"))
         guard let object = record.coerce(toDescriptorType: fourCC("obj ")) else {
-            throw Failure(message: "Musicへのオブジェクト参照を作成できません")
+            throw Failure(message: ui("Musicへのオブジェクト参照を作成できません"))
         }
         return object
     }
@@ -753,7 +753,7 @@ final class MusicControl {
     private func event(_ suite: String, _ command: String,
                        parameters: [(String, NSAppleEventDescriptor)] = []) throws -> NSAppleEventDescriptor {
         if let sender { return try sender(suite, command, parameters) }
-        guard let target else { throw Failure(message: "Musicへの接続が準備されていません") }
+        guard let target else { throw Failure(message: ui("Musicへの接続が準備されていません")) }
         let event = NSAppleEventDescriptor.appleEvent(withEventClass: fourCC(suite), eventID: fourCC(command),
             targetDescriptor: target, returnID: -1, transactionID: 0)
         for (key, value) in parameters { event.setParam(value, forKeyword: fourCC(key)) }
@@ -761,18 +761,18 @@ final class MusicControl {
         do { reply = try event.sendEvent(options: [.waitForReply, .canInteract], timeout: 20) }
         catch { throw Failure(message: Self.communicationError(error as NSError), musicCode: Int32(clamping: (error as NSError).code)) }
         if let error = reply.paramDescriptor(forKeyword: fourCC("errn")), error.int32Value != 0 {
-            let text = reply.paramDescriptor(forKeyword: fourCC("errs"))?.stringValue ?? "詳細なし"
-            throw Failure(message: "Musicの操作エラー \(error.int32Value) [\(suite)/\(command)]: \(text)", musicCode: error.int32Value)
+            let text = reply.paramDescriptor(forKeyword: fourCC("errs"))?.stringValue ?? ui("詳細なし")
+            throw Failure(message: ui("Musicの操作エラー \(error.int32Value) [\(suite)/\(command)]: \(text)"), musicCode: error.int32Value)
         }
         return reply.paramDescriptor(forKeyword: fourCC("----")) ?? .null()
     }
     private func get(_ code: String, of container: NSAppleEventDescriptor = .null()) throws -> NSAppleEventDescriptor {
         do { return try event("core", "getd", parameters: [("----", property(code, of: container))]) }
-        catch { throw Failure(message: "設定・情報の取得 \(code): \(error.localizedDescription)", musicCode: (error as? Failure)?.musicCode) }
+        catch { throw Failure(message: ui("設定・情報の取得 \(code): \(error.localizedDescription)"), musicCode: (error as? Failure)?.musicCode) }
     }
     private func set(_ code: String, to value: NSAppleEventDescriptor) throws {
         do { _ = try event("core", "setd", parameters: [("----", property(code)), ("data", value)]) }
-        catch { throw Failure(message: "設定の変更 \(code): \(error.localizedDescription)",eventCode:"music.set." + code) }
+        catch { throw Failure(message: ui("設定の変更 \(code): \(error.localizedDescription)"),eventCode:"music.set." + code) }
     }
     private func library() throws -> NSAppleEventDescriptor {
         try Self.object("cLiP", form: "indx", selector: NSAppleEventDescriptor(int32: 1))
@@ -780,7 +780,7 @@ final class MusicControl {
     // 「persistent ID が一致する曲」を検索。全曲のプロパティ一括取得は使わない。
     static func matchingTrack(_ id: String, in container: NSAppleEventDescriptor, desiredClass: String = "cTrk") throws -> NSAppleEventDescriptor {
         guard let examined = NSAppleEventDescriptor(descriptorType: fourCC("exmn"), data: Data()) else {
-            throw Failure(message: "Musicへの検索条件を作成できません")
+            throw Failure(message: ui("Musicへの検索条件を作成できません"))
         }
         let comparison = NSAppleEventDescriptor.record()
         comparison.setDescriptor(NSAppleEventDescriptor(enumCode: fourCC("=   ")), forKeyword: fourCC("relo"))
@@ -788,7 +788,7 @@ final class MusicControl {
                                             container: examined), forKeyword: fourCC("obj1"))
         comparison.setDescriptor(NSAppleEventDescriptor(string: id.uppercased()), forKeyword: fourCC("obj2"))
         guard let test = comparison.coerce(toDescriptorType: fourCC("cmpd")) else {
-            throw Failure(message: "Musicへの検索条件を作成できません")
+            throw Failure(message: ui("Musicへの検索条件を作成できません"))
         }
         return try object(desiredClass, form: "test", selector: test, container: container)
     }
@@ -810,20 +810,20 @@ final class MusicControl {
             } else if let playlistID,
                       let playlist = try lookup(Self.matchingTrack(playlistID, in: .null(), desiredClass: "cPly")) {
                 guard try get("pPIS", of: playlist).stringValue?.uppercased() == playlistID.uppercased() else {
-                    throw Failure(message: "検索されたプレイリストIDが一致しません")
+                    throw Failure(message: ui("検索されたプレイリストIDが一致しません"))
                 }
                 found = try lookup(Self.matchingTrack(id, in: playlist))
-                if found != nil { report("INFO ライブラリ全体では見つからなかった曲を、選択したプレイリスト内で確認しました: \(id)") }
+                if found != nil { report(ui("INFO ライブラリ全体では見つからなかった曲を、選択したプレイリスト内で確認しました: \(id)")) }
             } else { found = nil }
-        } catch { throw Failure(message: "曲ID \(id) の検索: \(error.localizedDescription)") }
+        } catch { throw Failure(message: ui("曲ID \(id) の検索: \(error.localizedDescription)")) }
         guard let track = found else {
-            throw Failure(message: "Musicで曲ID \(id) が見つかりません（ライブラリ全体・選択プレイリストID \(playlistID ?? "未指定")）。Music上でこの曲が再生できるか確認してください")
+            throw Failure(message: ui("Musicで曲ID \(id) が見つかりません（ライブラリ全体・選択プレイリストID \(playlistID ?? ui("未指定"))）。Music上でこの曲が再生できるか確認してください"))
         }
         let actualID: String?
         do { actualID = try get("pPIS", of: track).stringValue?.uppercased() }
-        catch { throw Failure(message: "再生前の曲ID \(id) の確認: \(error.localizedDescription)") }
+        catch { throw Failure(message: ui("再生前の曲ID \(id) の確認: \(error.localizedDescription)")) }
         guard actualID == id.uppercased() else {
-            throw Failure(message: "Musicで検索された曲IDが一致しません: \(id)")
+            throw Failure(message: ui("Musicで検索された曲IDが一致しません: \(id)"))
         }
         return track
     }
@@ -833,19 +833,19 @@ final class MusicControl {
         if current.descriptorType == fourCC("list") {
             for index in 1..<(current.numberOfItems + 1) {
                 if let device = current.atIndex(index), try get("pKnd", of: device).enumCodeValue != fourCC("kAPC") {
-                    throw Failure(message: "Musicの再生先がAirPlay機器です。Musicで『このコンピュータ』を選択してから再実行してください")
+                    throw Failure(message: ui("Musicの再生先がAirPlay機器です。Musicで『このコンピュータ』を選択してから再実行してください"))
                 }
             }
         }
         try stop()
         modified = true
         let settings: [(String, String, NSAppleEventDescriptor, Bool)] = [
-            ("pVol", "音量", NSAppleEventDescriptor(int32: 100), true),
-            ("pMut", "ミュート", NSAppleEventDescriptor(boolean: false), true),
+            ("pVol", ui("音量"), NSAppleEventDescriptor(int32: 100), true),
+            ("pMut", ui("ミュート"), NSAppleEventDescriptor(boolean: false), true),
             ("pEQ ", "EQ", NSAppleEventDescriptor(boolean: false), false),
-            ("pShE", "シャッフル", NSAppleEventDescriptor(boolean: false), false),
-            ("pRpt", "リピート", NSAppleEventDescriptor(enumCode: fourCC("kRpO")), false),
-            ("pFix", "固定インデックス", NSAppleEventDescriptor(boolean: true), false)
+            ("pShE", ui("シャッフル"), NSAppleEventDescriptor(boolean: false), false),
+            ("pRpt", ui("リピート"), NSAppleEventDescriptor(enumCode: fourCC("kRpO")), false),
+            ("pFix", ui("固定インデックス"), NSAppleEventDescriptor(boolean: true), false)
         ]
         for (code, name, desired, required) in settings {
             do {
@@ -862,7 +862,7 @@ final class MusicControl {
                 saved.append((code, name, original))
             } catch {
                 if required { throw error }
-                report("INFO \(name)は変更できないため、現在の設定で続行します: \(error.localizedDescription)")
+                report(ui("INFO \(name)は変更できないため、現在の設定で続行します: \(error.localizedDescription)"))
             }
         }
     }
@@ -875,7 +875,7 @@ final class MusicControl {
             guard ["doub", "sing", "long", "shor", "comp", "magn"].map(fourCC).contains(reply.descriptorType),
                   let numeric = reply.coerce(toDescriptorType: fourCC("doub")), numeric.data.count == 8,
                   numeric.doubleValue.isFinite else {
-                throw Failure(message: "\(code) が有効な数値ではありません")
+                throw Failure(message: ui("\(code) が有効な数値ではありません"))
             }
             readings[code] = numeric.doubleValue
             return numeric.doubleValue
@@ -890,14 +890,14 @@ final class MusicControl {
             actual = PlaybackBounds(start: start, stop: stop, total: total)
         } catch {
             func value(_ code: String) -> String {
-                readings[code].map { String(format: "%.3f秒", $0) } ?? "未取得"
+                readings[code].map { String(format: ui("%.3f秒"), $0) } ?? ui("未取得")
             }
-            let partial = "開始 \(value("pStr"))・終了 \(value("pStp"))・全長 \(value("pDur"))"
-            throw Failure(message: "再生範囲を取得できないため停止します（予定 \(planned) / 実際 \(partial)）: \(error.localizedDescription)", eventCode:"playback.range_unavailable")
+            let partial = ui("開始 \(value("pStr"))・終了 \(value("pStp"))・全長 \(value("pDur"))")
+            throw Failure(message: ui("再生範囲を取得できないため停止します（予定 \(planned) / 実際 \(partial)）: \(error.localizedDescription)"), eventCode:"playback.range_unavailable")
         }
         guard actual.valid, planned.valid, actual == planned else {
-            let reason = actual.valid && planned.valid ? "一致しない" : "不正な"
-            throw Failure(message: "再生範囲が\(reason)ため停止します（予定 \(planned) / 実際 \(actual)）。Musicの開始・終了位置を確認してください", eventCode:"playback.range_mismatch")
+            let reason = actual.valid && planned.valid ? ui("一致しない") : ui("不正な")
+            throw Failure(message: ui("再生範囲が\(reason)ため停止します（予定 \(planned) / 実際 \(actual)）。Musicの開始・終了位置を確認してください"), eventCode:"playback.range_mismatch")
         }
         // A failed response can still mean Music received the Play command.
         playbackStopped = false
@@ -911,12 +911,12 @@ final class MusicControl {
             do { return try readStatus() }
             catch {
                 guard (error as? Failure)?.musicCode == -1728, attempt < 3 else {
-                    throw Failure(message: "再生状態の確認: \(error.localizedDescription)")
+                    throw Failure(message: ui("再生状態の確認: \(error.localizedDescription)"))
                 }
                 try wait(0.1)
             }
         }
-        throw Failure(message: "再生状態を確認できません")
+        throw Failure(message: ui("再生状態を確認できません"))
     }
     private func readStatus() throws -> PlayerStatus {
         let code = try get("pPlS").enumCodeValue
@@ -945,10 +945,10 @@ final class MusicControl {
         guard modified else { return [] }
         var errors: [String] = []
         do { try finishPlayback() }
-        catch { errors.append("Musicの再生停止に失敗しました: \(error.localizedDescription)") }
+        catch { errors.append(ui("Musicの再生停止に失敗しました: \(error.localizedDescription)")) }
         for (key, name, value) in saved.reversed() {
             do { try set(key, to: value) }
-            catch { errors.append("Music設定 \(name) (\(key)) の復元に失敗しました: \(error.localizedDescription)") }
+            catch { errors.append(ui("Music設定 \(name) (\(key)) の復元に失敗しました: \(error.localizedDescription)")) }
         }
         saved.removeAll()
         modified = false
@@ -978,7 +978,7 @@ func withRecordingSettings(music: MusicControl?, route: AudioRoute?,
     try result.get()
     try cancellation.check()
     guard errors.isEmpty else {
-        throw Failure(message: "録音後の復元に失敗しました。保存済みの録音は保持しています。設定を確認してください",eventCode:"restore.failed")
+        throw Failure(message: ui("録音後の復元に失敗しました。保存済みの録音は保持しています。設定を確認してください"),eventCode:"restore.failed")
     }
 }
 struct Song {
@@ -1083,22 +1083,22 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
                 Events.active?.progress("sample",actual,Int(exactly:testSeconds.rounded(.up)),"seconds")
             }
             if let activeAt, let testSeconds, now() - activeAt >= testSeconds { break }
-            if activeAt != nil && now() - lastAdvance > 45 { throw Failure(message: "再生位置が45秒以上進みません。録音を停止しました") }
+            if activeAt != nil && now() - lastAdvance > 45 { throw Failure(message: ui("再生位置が45秒以上進みません。録音を停止しました")) }
         } else if let activeAt {
             if state.state == "stopped" &&
                 (maximumPosition >= bounds.end - 1.5 || now() - activeAt >= bounds.duration - 1.5) { break }
             if state.id != song.id && state.state == "playing" {
-                throw Failure(message: "予定外の曲に切り替わりました。Musicの『次に再生』を空にして再実行してください")
+                throw Failure(message: ui("予定外の曲に切り替わりました。Musicの『次に再生』を空にして再実行してください"))
             }
-            throw Failure(message: "曲の終了前に再生が停止・一時停止されました。録音を中止しました")
+            throw Failure(message: ui("曲の終了前に再生が停止・一時停止されました。録音を中止しました"))
         }
-        if activeAt == nil && now() > startDeadline { throw Failure(message: "45秒以内に曲が再生されませんでした。Musicでこの曲を再生できるか確認してください") }
-        if now() > deadline { throw Failure(message: "再生終了を検出できません。録音を停止しました") }
+        if activeAt == nil && now() > startDeadline { throw Failure(message: ui("45秒以内に曲が再生されませんでした。Musicでこの曲を再生できるか確認してください")) }
+        if now() > deadline { throw Failure(message: ui("再生終了を検出できません。録音を停止しました")) }
         try wait(0.15)
     }
     try music.finishPlayback()
     try wait(0.35)
-    guard capture.stop() == 0 else { throw Failure(message: "録音の終了処理に失敗しました。録音ログを確認してください") }
+    guard capture.stop() == 0 else { throw Failure(message: ui("録音の終了処理に失敗しました。録音ログを確認してください")) }
     try finishCapture(song, prefix: prefix, ffmpeg: ffmpeg, output: output, raw: raw)
     return bounds
 }
@@ -1109,7 +1109,7 @@ func finishCapture(_ song: Song, prefix: String, ffmpeg: String, output: URL, ra
     let destination = output.appendingPathComponent("\(prefix) \(safeTitle(song.title)).m4a")
     try requireFreeRecordingName(destination)
     let artwork = Cover.library(song.mediaItem,id:song.id)
-    if artwork == nil { Events.active?.coverWarning("artwork.unavailable"); report("WARN [artwork.unavailable] \(song.ordinal) 表紙を取得できませんでした") }
+    if artwork == nil { Events.active?.coverWarning("artwork.unavailable"); report(ui("WARN [artwork.unavailable] \(song.ordinal) 表紙を取得できませんでした")) }
     try encode(ffmpeg, raw: raw, destination: destination, title: song.title, artist: song.artist,
                album: song.album, number: song.ordinal, discNumber: song.originalDisc > 0 ? song.originalDisc : nil,
                originalTrack: song.originalTrack > 0 ? song.originalTrack : nil, artwork: artwork,
@@ -1124,16 +1124,16 @@ final class RecordingLock {
     private var descriptor: Int32 = -1
     init(path: String) throws {
         descriptor = Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(0o600))
-        guard descriptor >= 0 else { throw Failure(message: "録音ロックを開けません: \(String(cString: strerror(errno)))") }
+        guard descriptor >= 0 else { throw Failure(message: ui("録音ロックを開けません: \(String(cString: strerror(errno)))")) }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_uid == geteuid(), info.st_nlink == 1 else {
             close(descriptor); descriptor = -1
-            throw Failure(message: "録音ロックの実体を確認できません")
+            throw Failure(message: ui("録音ロックの実体を確認できません"))
         }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
             close(descriptor); descriptor = -1
-            throw Failure(message: "別の録音が実行中です。終了してから再実行してください")
+            throw Failure(message: ui("別の録音が実行中です。終了してから再実行してください"))
         }
     }
     func release() { if descriptor >= 0 { close(descriptor); descriptor = -1 } }
@@ -1165,8 +1165,8 @@ struct FinishedRecording: Codable {
         // Sample recordings never count as completed tracks.
         if !required && verifiedRange == nil { return }
         guard song.planned.valid, verifiedRange == song.planned else {
-            let actual = verifiedRange?.description ?? "照合記録なし"
-            throw Failure(message: "\(filename) の再生範囲を確認できません（予定 \(song.planned) / 実際 \(actual)）。音源を保持して停止します")
+            let actual = verifiedRange?.description ?? ui("照合記録なし")
+            throw Failure(message: ui("\(filename) の再生範囲を確認できません（予定 \(song.planned) / 実際 \(actual)）。音源を保持して停止します"))
         }
     }
 }
@@ -1198,7 +1198,7 @@ struct RecordingDestination: Codable {
     init(_ folder: URL) throws {
         let url = folder.resolvingSymlinksInPath().standardizedFileURL
         guard let info = try entryInfo(url), info.st_mode & S_IFMT == S_IFDIR else {
-            throw Failure(message: "録音の保存先を確認できません: \(url.path)")
+            throw Failure(message: ui("録音の保存先を確認できません: \(url.path)"))
         }
         volumeUUID = try url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
         device = info.st_dev
@@ -1209,7 +1209,7 @@ struct RecordingDestination: Codable {
         let current = try Self(folder)
         guard current.inode == inode,
               volumeUUID.map({ $0 == current.volumeUUID }) ?? (current.device == device) else {
-            throw Failure(message: "録音の保存先が変更されています: \(folder.path)")
+            throw Failure(message: ui("録音の保存先が変更されています: \(folder.path)"))
         }
     }
 }
@@ -1269,14 +1269,14 @@ struct RecordingLayout {
 
     static func resume(at input: URL, session: RecordingSession) throws -> Self {
         guard session.version == RecordingSession.currentVersion, let sidecars = session.sidecars, let destination = session.destination else {
-            throw Failure(message: "録音セッションの形式または再開先が不正です")
+            throw Failure(message: ui("録音セッションの形式または再開先が不正です"))
         }
         let audio = input.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
         try destination.verify(audio)
         let workspace = audio.appendingPathComponent(".boombox-record-" + sidecars.id.uuidString, isDirectory: true)
         let layout = Self(workspace: workspace, audio: audio, destination: destination, sidecars: sidecars)
         guard input.lastPathComponent == layout.journal.lastPathComponent else {
-            throw Failure(message: "セッションと音源の保存先が一致しません")
+            throw Failure(message: ui("セッションと音源の保存先が一致しません"))
         }
         return layout
     }
@@ -1287,7 +1287,7 @@ struct RecordingLayout {
                 try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             }
             guard try entryInfo(url).map({ $0.st_mode & S_IFMT == S_IFDIR }) == true else {
-                throw Failure(message: "録音の作業場所がフォルダではありません: \(url.path)")
+                throw Failure(message: ui("録音の作業場所がフォルダではありません: \(url.path)"))
             }
         }
     }
@@ -1299,7 +1299,7 @@ struct RecordingLayout {
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_ino == inode, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
-            throw Failure(message: "録音ログの実体が変わりました: \(url.path)")
+            throw Failure(message: ui("録音ログの実体が変わりました: \(url.path)"))
         }
         return handle
     }
@@ -1309,7 +1309,7 @@ struct RecordingLayout {
         let encoded = try JSONEncoder().encode(session)
         if let previous {
             guard try entryInfo(journal).map({ $0.st_mode & S_IFMT == S_IFREG }) == true,
-                  try Data(contentsOf: journal) == previous else { throw Failure(message: "再開情報が変更されています") }
+                  try Data(contentsOf: journal) == previous else { throw Failure(message: ui("再開情報が変更されています")) }
             try encoded.write(to: journal, options: .atomic)
         } else {
             try encoded.write(to: journal, options: .withoutOverwriting)
@@ -1336,7 +1336,7 @@ struct RecordingLayout {
             guard name.range(of: #"^[0-9]+-(capture|audio-check|encode|resume-check)\.log$"#, options: .regularExpression) != nil else { continue }
             let file = directory.appendingPathComponent(name)
             guard try entryInfo(file).map({ $0.st_mode & S_IFMT == S_IFREG }) == true else {
-                throw Failure(message: "診断ログが通常ファイルではありません: \(file.path)")
+                throw Failure(message: ui("診断ログが通常ファイルではありません: \(file.path)"))
             }
             let input = try FileHandle(forReadingFrom: file)
             defer { try? input.close() }
@@ -1365,7 +1365,7 @@ func entryInfo(_ url: URL) throws -> stat? {
 
 func requireFreeRecordingName(_ url: URL) throws {
     guard try entryInfo(url) == nil else {
-        throw Failure(message: "保存先に同名のファイルがあります: \(url.path)")
+        throw Failure(message: ui("保存先に同名のファイルがあります: \(url.path)"))
     }
 }
 
@@ -1373,7 +1373,7 @@ func pendingRecording(_ staged: URL, number: String, layout: RecordingLayout,
                       verifiedRange: PlaybackBounds?) throws -> PendingRecording {
     try layout.destination.verify(layout.audio)
     guard let info = try entryInfo(staged), info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else {
-        throw Failure(message: "保存前の録音ファイルを確認できません: \(staged.path)")
+        throw Failure(message: ui("保存前の録音ファイルを確認できません: \(staged.path)"))
     }
     let file = FinishedRecording(filename: staged.lastPathComponent, sha256: try recordingDigest(staged),
                                  sample: false, verifiedRange: verifiedRange)
@@ -1384,23 +1384,23 @@ func pendingRecording(_ staged: URL, number: String, layout: RecordingLayout,
 // before the exclusive rename so a retry can distinguish either crash point.
 func publishRecording(_ pending: PendingRecording, expectedName: String, layout: RecordingLayout) throws {
     guard pending.file.filename == expectedName, !pending.file.sample else {
-        throw Failure(message: "保存待ち録音のファイル名または種別が不正です")
+        throw Failure(message: ui("保存待ち録音のファイル名または種別が不正です"))
     }
     let staged = layout.workspace.appendingPathComponent(expectedName)
     let destination = layout.audio.appendingPathComponent(expectedName)
     try layout.destination.verify(layout.audio)
     guard let info = try entryInfo(staged) else {
         guard try entryInfo(destination)?.st_ino == pending.inode else {
-            throw Failure(message: "保存待ち録音の実体が変わりました: \(expectedName)")
+            throw Failure(message: ui("保存待ち録音の実体が変わりました: \(expectedName)"))
         }
         try verifyFinished(pending.file, expectedName: expectedName, output: layout.audio)
         return
     }
-    guard info.st_ino == pending.inode, info.st_nlink == 1 else { throw Failure(message: "録音の作業ファイルが変更されています") }
+    guard info.st_ino == pending.inode, info.st_nlink == 1 else { throw Failure(message: ui("録音の作業ファイルが変更されています")) }
     try verifyFinished(pending.file, expectedName: expectedName, output: layout.workspace)
     if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
         let code = errno
-        if code == EEXIST { throw Failure(message: "保存先に同名のファイルがあります: \(destination.path)") }
+        if code == EEXIST { throw Failure(message: ui("保存先に同名のファイルがあります: \(destination.path)")) }
         throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 }
@@ -1416,7 +1416,7 @@ func validateSession(_ session: RecordingSession, songs: [Song]) throws {
           !session.ordinals.isEmpty, Set(session.ordinals).count == session.ordinals.count,
           session.ordinals == session.ordinals.sorted(),
           session.ordinals.allSatisfy({ $0 > 0 && $0 <= songs.count }) else {
-        throw Failure(message: "再開情報と現在の対象が一致しません（曲順・曲ID・タイトル・長さ・録音対象を確認してください）")
+        throw Failure(message: ui("再開情報と現在の対象が一致しません（曲順・曲ID・タイトル・長さ・録音対象を確認してください）"))
     }
 }
 func recoverRecordingFiles(output: URL, number: String, title: String) throws {
@@ -1429,22 +1429,22 @@ func recoverRecordingFiles(output: URL, number: String, title: String) throws {
     let recovery = output.appendingPathComponent("recovery")
     try fm.createDirectory(at: recovery, withIntermediateDirectories: true)
     guard try entryInfo(recovery).map({ $0.st_mode & S_IFMT == S_IFDIR }) == true else {
-        throw Failure(message: "退避先がディレクトリではありません: \(recovery.path)")
+        throw Failure(message: ui("退避先がディレクトリではありません: \(recovery.path)"))
     }
     let archive = recovery.appendingPathComponent(UUID().uuidString)
     try fm.createDirectory(at: archive, withIntermediateDirectories: false)
     for file in existing { try fm.moveItem(at: file, to: archive.appendingPathComponent(file.lastPathComponent)) }
-    report("INFO 未完了・試し録音と関連ログを保存: \(archive.path)")
+    report(ui("INFO 未完了・試し録音と関連ログを保存: \(archive.path)"))
 }
 
 func verifyFinished(_ item: FinishedRecording, expectedName: String, output: URL) throws {
-    guard item.filename == expectedName else { throw Failure(message: "再開情報のファイル名が不正です") }
+    guard item.filename == expectedName else { throw Failure(message: ui("再開情報のファイル名が不正です")) }
     let file = output.appendingPathComponent(expectedName)
     let attrs = try fm.attributesOfItem(atPath: file.path)
     guard attrs[.type] as? FileAttributeType == .typeRegular,
           (attrs[.size] as? NSNumber)?.int64Value ?? 0 > 0,
           try recordingDigest(file) == item.sha256 else {
-        throw Failure(message: "完成済み録音が欠落・変更されています: \(expectedName)")
+        throw Failure(message: ui("完成済み録音が欠落・変更されています: \(expectedName)"))
     }
 }
 
@@ -1460,12 +1460,12 @@ struct Options {
         var selectedMode: String?, explicitOutput: String?
         var test = false, fromSpecified = false
         func selectMode(_ mode: String) throws {
-            guard selectedMode == nil || selectedMode == mode else { throw Failure(message: "録音モードは1つだけ指定してください", exitCode: 2) }
+            guard selectedMode == nil || selectedMode == mode else { throw Failure(message: ui("録音モードは1つだけ指定してください"), exitCode: 2) }
             selectedMode = mode
         }
         func next() throws -> String {
             guard let value = args.first, !value.isEmpty, !value.hasPrefix("--") else {
-                throw Failure(message: "オプションの値がありません", exitCode: 2)
+                throw Failure(message: ui("オプションの値がありません"), exitCode: 2)
             }
             return args.removeFirst()
         }
@@ -1481,68 +1481,68 @@ struct Options {
             case "--direct": try selectMode("direct")
             case "--blackhole": try selectMode("blackhole")
             case "--resume":
-                guard resume == nil else { throw Failure(message: "--resume は1つだけ指定してください", exitCode: 2) }
+                guard resume == nil else { throw Failure(message: ui("--resume は1つだけ指定してください"), exitCode: 2) }
                 resume = try next()
             case "--output":
-                guard explicitOutput == nil else { throw Failure(message: "--output は1つだけ指定してください", exitCode: 2) }
+                guard explicitOutput == nil else { throw Failure(message: ui("--output は1つだけ指定してください"), exitCode: 2) }
                 explicitOutput = try next()
             case "--test": test = true
             case "--from":
-                guard let value = Int(try next()), value >= 1 else { throw Failure(message: "--from は1以上です", exitCode: 2) }
-                guard !fromSpecified || from == value else { throw Failure(message: "--from の値が異なります", exitCode: 2) }
+                guard let value = Int(try next()), value >= 1 else { throw Failure(message: ui("--from は1以上です"), exitCode: 2) }
+                guard !fromSpecified || from == value else { throw Failure(message: ui("--from の値が異なります"), exitCode: 2) }
                 from = value
                 fromSpecified = true
             case "--limit":
-                guard let value = Int(try next()), value >= 1 else { throw Failure(message: "--limit は1以上です", exitCode: 2) }
-                guard limit == nil || limit == value else { throw Failure(message: "--limit の値が異なります", exitCode: 2) }
+                guard let value = Int(try next()), value >= 1 else { throw Failure(message: ui("--limit は1以上です"), exitCode: 2) }
+                guard limit == nil || limit == value else { throw Failure(message: ui("--limit の値が異なります"), exitCode: 2) }
                 limit = value
             case "--seconds":
-                guard let value = Double(try next()), value > 0, value.isFinite else { throw Failure(message: "--seconds は正の秒数です", exitCode: 2) }
-                guard seconds == nil || seconds == value else { throw Failure(message: "--seconds の値が異なります", exitCode: 2) }
+                guard let value = Double(try next()), value > 0, value.isFinite else { throw Failure(message: ui("--seconds は正の秒数です"), exitCode: 2) }
+                guard seconds == nil || seconds == value else { throw Failure(message: ui("--seconds の値が異なります"), exitCode: 2) }
                 seconds = value
             case "--device": device = try next()
             case "--album": try selectCollectionKind(&kind, .album)
             case "--playlist": try selectCollectionKind(&kind, .playlist)
             case "--album-id":
                 try selectCollectionKind(&kind, .album)
-                guard id == nil else { throw Failure(message: "IDは1つだけ指定してください", exitCode: 2) }
+                guard id == nil else { throw Failure(message: ui("IDは1つだけ指定してください"), exitCode: 2) }
                 id = try next().uppercased()
             case "--playlist-id":
                 try selectCollectionKind(&kind, .playlist)
-                guard id == nil else { throw Failure(message: "IDは1つだけ指定してください", exitCode: 2) }
+                guard id == nil else { throw Failure(message: ui("IDは1つだけ指定してください"), exitCode: 2) }
                 id = try next().uppercased()
-            default: throw Failure(message: "未対応のオプション: \(flag)", exitCode: 2)
+            default: throw Failure(message: ui("未対応のオプション: \(flag)"), exitCode: 2)
             }
         }
         // Without an explicit mode, --device selects BlackHole.
         let mode = selectedMode ?? (device == nil ? "direct" : "blackhole")
         direct = mode == "direct"
         soundSource = mode == "soundsource"
-        guard !direct || device == nil else { throw Failure(message: "--directと--deviceは併用できません", exitCode: 2) }
+        guard !direct || device == nil else { throw Failure(message: ui("--directと--deviceは併用できません"), exitCode: 2) }
         if test {
             guard (limit ?? 1) == 1, (seconds ?? 10) == 10 else {
-                throw Failure(message: "--test は1曲・約10秒です。曲数や秒数を変えるには --test を外し、--seconds N と --limit M を指定してください", exitCode: 2)
+                throw Failure(message: ui("--test は1曲・約10秒です。曲数や秒数を変えるには --test を外し、--seconds N と --limit M を指定してください"), exitCode: 2)
             }
             seconds = 10
         }
         if seconds != nil && limit == nil { limit = 1 }
         guard !args.contains(where: { $0.hasPrefix("--") }) else {
-            throw Failure(message: "オプションは名前・出力先より前に指定してください", exitCode: 2)
+            throw Failure(message: ui("オプションは名前・出力先より前に指定してください"), exitCode: 2)
         }
-        guard args.count <= (id == nil ? 2 : 1) else { throw Failure(message: "引数が多すぎます", exitCode: 2) }
+        guard args.count <= (id == nil ? 2 : 1) else { throw Failure(message: ui("引数が多すぎます"), exitCode: 2) }
         if id == nil { name = args.first; if args.count == 2 { output = args[1] } }
         else if let path = args.first { output = path }
         if let explicitOutput {
-            guard args.count <= (id == nil ? 1 : 0) else { throw Failure(message: "出力先は--outputか位置引数のどちらか一方で指定してください", exitCode: 2) }
+            guard args.count <= (id == nil ? 1 : 0) else { throw Failure(message: ui("出力先は--outputか位置引数のどちらか一方で指定してください"), exitCode: 2) }
             output = explicitOutput
         }
         if let resume {
             guard !resume.isEmpty, !grouped, args.isEmpty, explicitOutput == nil, id == nil, kind == nil,
                   !fromSpecified, limit == nil, seconds == nil, !list, !showDevices, !selfTest else {
-                throw Failure(message: "--resumeは録音セッションを指定し、名前・ID・出力先・範囲・試し録音とは併用できません", exitCode: 2)
+                throw Failure(message: ui("--resumeは録音セッションを指定し、名前・ID・出力先・範囲・試し録音とは併用できません"), exitCode: 2)
             }
         }
-        guard !output.isEmpty else { throw Failure(message: "出力先が空です", exitCode: 2) }
+        guard !output.isEmpty else { throw Failure(message: ui("出力先が空です"), exitCode: 2) }
     }
 }
 func selfTest(_ ffmpeg: String) throws {
@@ -2121,7 +2121,7 @@ func fixtureStart(_ song: Song, number: String, catalog: URL) throws -> Playback
 
 func run() throws {
     ImportProcesses.interrupted = { cancellation.requested }
-    guard CommandLine.arguments.count >= 2 else { throw Failure(message: "FFmpegのパスがありません") }
+    guard CommandLine.arguments.count >= 2 else { throw Failure(message: ui("FFmpegのパスがありません")) }
     let ffmpeg = CommandLine.arguments[1]
     var args = Array(CommandLine.arguments.dropFirst(2))
     if args.first == "--events" {
@@ -2130,16 +2130,16 @@ func run() throws {
             (args.contains("--test") || args.contains("--seconds")) ? "test":"record"
         Events.start("record",op)
         guard !args.contains(where: { ["--list","--self-test","--devices","--self-test-flat-output"].contains($0) }) else {
-            throw Failure(message:"録音対象を指定してください",exitCode:2)
+            throw Failure(message:ui("録音対象を指定してください"),exitCode:2)
         }
     }
     let stream = Events.active
     guard !args.contains("-h") else {
-        throw Failure(message: "-h は先頭に指定してください。保存先の名前が -h なら ./-h を指定してください", exitCode: 2)
+        throw Failure(message: ui("-h は先頭に指定してください。保存先の名前が -h なら ./-h を指定してください"), exitCode: 2)
     }
     if args.first == "--self-test-flat-output" {
         args.removeFirst()
-        guard let path = args.first else { throw Failure(message: "合成ALACを指定してください") }
+        guard let path = args.first else { throw Failure(message: ui("合成ALACを指定してください")) }
         let options = try Options(Array(args.dropFirst()))
         let folder = URL(fileURLWithPath: options.output, isDirectory: true)
         let filename = "002 Second.m4a"
@@ -2178,7 +2178,7 @@ func run() throws {
     }
     let catalog = try takeFixtureDirectory(&args)
     var options = try Options(args)
-    if catalog != nil && (!options.direct || options.showDevices || options.selfTest) { throw Failure(message: "合成入力では機器を使用できません") }
+    if catalog != nil && (!options.direct || options.showDevices || options.selfTest) { throw Failure(message: ui("合成入力では機器を使用できません")) }
     var loadedSession: RecordingSession?
     var resumeLayout: RecordingLayout?
     var loadedBytes: Data?
@@ -2187,23 +2187,23 @@ func run() throws {
         do {
             let journal = input
             guard try entryInfo(journal).map({ $0.st_mode & S_IFMT == S_IFREG }) == true else {
-                throw Failure(message: "再開情報ファイルが見つかりません")
+                throw Failure(message: ui("再開情報ファイルが見つかりません"))
             }
             let bytes = try Data(contentsOf: journal)
             let session = try JSONDecoder().decode(RecordingSession.self, from: bytes)
             loadedSession = session
             loadedBytes = bytes
-        } catch { throw Failure(message: "再開情報を読めません。指定したJSONファイルを確認してください。\(error.localizedDescription)") }
+        } catch { throw Failure(message: ui("再開情報を読めません。指定したJSONファイルを確認してください。\(error.localizedDescription)")) }
         resumeLayout = try RecordingLayout.resume(at: input, session: loadedSession!)
         options.id = loadedSession!.playlistID
-        guard let rawKind = loadedSession!.sourceKind, let savedKind = CollectionKind(rawValue: rawKind) else { throw Failure(message: "再開情報の対象種類が不正です") }
+        guard let rawKind = loadedSession!.sourceKind, let savedKind = CollectionKind(rawValue: rawKind) else { throw Failure(message: ui("再開情報の対象種類が不正です")) }
         options.kind = savedKind
     }
     if options.selfTest { try selfTest(ffmpeg); return }
     if options.showDevices {
         let all = try devices()
         for device in all { print("\(device.id): \(device.name) / \(device.sampleRate) Hz") }
-        if all.isEmpty { throw Failure(message: "機器一覧が空です。通常のターミナルから実行してください") }
+        if all.isEmpty { throw Failure(message: ui("機器一覧が空です。通常のターミナルから実行してください")) }
         return
     }
     stream?.progress("library")
@@ -2233,11 +2233,11 @@ func run() throws {
     }
     let chosen = loadedSession.map { state in state.ordinals.map { songs[$0 - 1] } }
         ?? plannedSongs(songs, from: options.from, limit: options.limit)
-    guard !chosen.isEmpty else { throw Failure(message: "指定した範囲に曲がありません") }
+    guard !chosen.isEmpty else { throw Failure(message: ui("指定した範囲に曲がありません")) }
     let width = max(3, String(songs.count).count)
     func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
     let recordableCount = chosen.filter { $0.recordingSkipReason == nil }.count
-    report("INFO \(selected.kind.label): \(selected.name) / 確認: \(chosen.count)曲 / DRM録音対象: \(recordableCount)曲")
+    report(ui("INFO \(selected.kind.label): \(selected.name) / 確認: \(chosen.count)曲 / DRM録音対象: \(recordableCount)曲"))
     if let stream {
         stream.summary["recordable"] = recordableCount
         stream.summary["remaining"] = recordableCount
@@ -2262,12 +2262,12 @@ func run() throws {
     if selected.kind == .playlist {
         if let session = loadedSession, session.playlistSignature == nil ||
             (session.compilation == nil && (session.pending != nil || session.finished.values.contains(where:{ !$0.sample }))) {
-            throw Failure(message:"旧形式の再開情報です。別の出力先を指定してください")
+            throw Failure(message:ui("旧形式の再開情報です。別の出力先を指定してください"))
         } else {
             playlist = try PlaylistOutput(id: selected.id, name: selected.name, tracks: items, output: parent)
             if let saved = loadedSession?.playlistSignature, saved != playlist?.signature {
                 stream?.reason = "resume.mismatch"
-                throw Failure(message: "再開情報と現在のプレイリストの出力条件が異なります。曲順・再生範囲・音源を確認してください。照合できない場合は、別の出力先で新規録音を開始してください。")
+                throw Failure(message: ui("再開情報と現在のプレイリストの出力条件が異なります。曲順・再生範囲・音源を確認してください。照合できない場合は、別の出力先で新規録音を開始してください。"))
             }
             for song in chosen {
                 if let reason = song.recordingSkipReason { playlist?.omit(prefix(song), reason: "SKIP " + reason) }
@@ -2300,10 +2300,10 @@ func run() throws {
                 stream?.summary["matched"] = matched
                 stream?.summary["remaining"] = recordableCount - matched
                 code = "resume.matched"
-                reason = "完成済み録音（本実行時に音声も検証）"
+                reason = ui("完成済み録音（本実行時に音声も検証）")
             } else if loadedSession?.pending?.number == prefix(song) {
                 code = "resume.pending"
-                reason = "録音済み（本実行時に保存を再開）"
+                reason = ui("録音済み（本実行時に保存を再開）")
             }
             if let stream {
                 stream.item(song.ordinal,reason == nil ? "planned":"skipped",code,["occurrence":stream.occurrence(song.ordinal)])
@@ -2317,14 +2317,14 @@ func run() throws {
     }
     if recordableCount == 0 {
         if options.seconds == nil { try playlist?.finish() }
-        report("INFO 指定範囲にDRM付きと判定された音楽がないため、録音は行いません。")
+        report(ui("INFO 指定範囲にDRM付きと判定された音楽がないため、録音は行いません。"))
         return
     }
     var summary = ""
     try withPlaylist(options.seconds == nil ? playlist : nil) {
         if let frozen = loadedSession?.compilation, frozen != playlist?.compilation,
            loadedSession?.pending != nil || loadedSession?.finished.values.contains(where:{ !$0.sample }) == true {
-            throw Failure(message:"再開時にアルバム情報が変わりました")
+            throw Failure(message:ui("再開時にアルバム情報が変わりました"))
         }
         summary = try recordSelection(ffmpeg: ffmpeg, options: options, catalog: catalog, selected: selected, items: items,
                                       songs: songs, chosen: chosen, parent: parent, resumeLayout: resumeLayout,
@@ -2346,35 +2346,35 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
         guard (mkdir(lockDirectory.path, 0o700) == 0 || errno == EEXIST),
               lstat(lockDirectory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
               info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else {
-            throw Failure(message: "録音ロック用のフォルダが安全ではありません")
+            throw Failure(message: ui("録音ロック用のフォルダが安全ではありません"))
         }
     }
     let recordingLock = try RecordingLock(path: lockDirectory.appendingPathComponent("recording.lock").path)
     defer { recordingLock.release() }
     if let loadedBytes, let resumeLayout,
        try Data(contentsOf: resumeLayout.journal) != loadedBytes {
-        throw Failure(message: "録音セッションが更新されました。再度 --resume を実行してください")
+        throw Failure(message: ui("録音セッションが更新されました。再度 --resume を実行してください"))
     }
     let target: Device?
     if options.direct {
         target = nil
-        report("INFO Music専用の直接録音 / 標準入出力の変更なし")
+        report(ui("INFO Music専用の直接録音 / 標準入出力の変更なし"))
     } else {
     let candidates = try devices().filter { $0.name.lowercased().contains("blackhole") }
     if let name = options.device {
-        guard let device = candidates.first(where: { $0.name == name }) else { throw Failure(message: "指定のBlackHoleがありません: \(name)") }
+        guard let device = candidates.first(where: { $0.name == name }) else { throw Failure(message: ui("指定のBlackHoleがありません: \(name)")) }
         target = device
     } else {
         guard let device = candidates.first(where: { $0.name == "BlackHole 2ch" }) ?? candidates.first else {
-            throw Failure(message: "BlackHoleが見つかりません。--devices で一覧を確認してください")
+            throw Failure(message: ui("BlackHoleが見つかりません。--devices で一覧を確認してください"))
         }
         target = device
     }
     }
     let route = try target.map { try AudioRoute($0, changeOutput: !options.soundSource) }
     if options.soundSource {
-        report("INFO SoundSourceモード: MusicだけをSoundSourceで \(target!.name) へ送ってください。Macの標準出力・通知音は変更しません。")
-        report("INFO 終了後、SoundSourceのMusic出力は手動で『リダイレクトなし』に戻してください。")
+        report(ui("INFO SoundSourceモード: MusicだけをSoundSourceで \(target!.name) へ送ってください。Macの標準出力・通知音は変更しません。"))
+        report(ui("INFO 終了後、SoundSourceのMusic出力は手動で『リダイレクトなし』に戻してください。"))
     }
     let music = MusicControl(playlistID: selected.kind == .playlist ? selected.id : nil)
     try checkOutputVolume(parent)
@@ -2389,16 +2389,16 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     try layout.prepareWorkspace()
     defer {
         do { try layout.collectDetails() }
-        catch { report("ERROR 詳細ログをまとめられません: \(error.localizedDescription)") }
+        catch { report(ui("ERROR 詳細ログをまとめられません: \(error.localizedDescription)")) }
         layout.cleanEmptyWorkspace()
     }
     try layout.collectDetails()  // retain diagnostics left by an abrupt interruption
     let savedAudio = options.seconds == nil ? layout.audio : output
-    report("INFO 保存先: \(savedAudio.path)")
-    report("INFO ログ: \(layout.log.path)")
-    report("INFO --resume の指定先: \(layout.journal.path)")
-    if let target { report("INFO 入力: \(target.name) / \(target.sampleRate) Hz / ALAC .m4a") }
-    else { report("INFO 入力: Musicのみ / ALAC .m4a") }
+    report(ui("INFO 保存先: \(savedAudio.path)"))
+    report(ui("INFO ログ: \(layout.log.path)"))
+    report(ui("INFO --resume の指定先: \(layout.journal.path)"))
+    if let target { report(ui("INFO 入力: \(target.name) / \(target.sampleRate) Hz / ALAC .m4a")) }
+    else { report(ui("INFO 入力: Musicのみ / ALAC .m4a")) }
     var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, compilation: playlist?.compilation, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
     if options.seconds == nil { session.compilation = playlist?.compilation }
     let stream = Events.active
@@ -2444,7 +2444,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     }
     if let pending = session.pending {
         guard let song = chosen.first(where: { prefix($0) == pending.number && $0.recordingSkipReason == nil }) else {
-            throw Failure(message: "保存待ち録音が再開対象と一致しません")
+            throw Failure(message: ui("保存待ち録音が再開対象と一致しません"))
         }
         try finishPending(pending, song: song)
     }
@@ -2466,7 +2466,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     if options.seconds == nil { stream?.progress("record",0,targetCount-matched,"tracks") }
     try saveLog()
     if loadedSession != nil && chosen.allSatisfy({ $0.recordingSkipReason != nil || session.finished[prefix($0)]?.sample == false }) {
-        return "SUMMARY 全対象が完成済みです。録音は行いません。"
+        return ui("SUMMARY 全対象が完成済みです。録音は行いません。")
     }
     var recorded = 0, skipped = 0
     try withRecordingSettings(music: catalog == nil ? music : nil, route: route) {
@@ -2482,26 +2482,26 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
             // A stop between items belongs to the run, never to the next song.
             try cancellation.check()
             if let reason = song.recordingSkipReason {
-                report("\(number) SKIP \(clean(song.title)) (\(clean(reason)))")
+                if !UIMessage.quiet { report("\(number) SKIP \(clean(song.title)) (\(clean(reason)))") }
                 rows.append([number, "SKIP", song.title, "", reason, song.id, String(song.originalDisc), String(song.originalTrack)])
                 skipped += 1; try saveLog(); continue
             }
             if let done = session.finished[number], !done.sample {
-                report("\(number) SKIP \(clean(song.title)) (完成済み録音を検証済み)")
+                if !UIMessage.quiet { report(ui("\(number) SKIP \(clean(song.title)) (完成済み録音を検証済み)")) }
                 skipped += 1; continue
             }
             do {
                 stream?.current = song.ordinal
                 defer { stream?.current = nil }
                 if loadedSession != nil { try recoverRecordingFiles(output: output, number: number, title: song.title) }
-                report("\(number) START \(clean(song.title))"); fflush(stdout)
+                if !UIMessage.quiet { report("\(number) START \(clean(song.title))"); fflush(stdout) }
                 let filename = "\(number) \(safeTitle(song.title)).m4a"
                 let staged = output.appendingPathComponent(filename)
                 let verified: PlaybackBounds
                 if let seconds = options.seconds { stream?.progress("sample",0,Int(exactly:seconds.rounded(.up)),"seconds") }
                 if let catalog {
                     verified = try fixtureStart(song, number: number, catalog: catalog)
-                    guard let sample = items[song.ordinal - 1].location else { throw Failure(message: "合成音源がありません") }
+                    guard let sample = items[song.ordinal - 1].location else { throw Failure(message: ui("合成音源がありません")) }
                     if sample.pathExtension.lowercased() == "caf" {
                         let raw = output.appendingPathComponent("raw/\(number).caf")
                         try fm.copyItem(at: sample, to: raw)
@@ -2530,7 +2530,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                     stream?.item(song.ordinal,"sample","record.sample")
                 }
                 recorded += 1
-                report("\(number) SAVED \(filename)")
+                if !UIMessage.quiet { report("\(number) SAVED \(filename)") }
             } catch {
                 let stopped = cancellation.requested
                 let cause = stopped ? "record.interrupted" : (error as? Failure)?.eventCode ?? "record.failed"
@@ -2546,12 +2546,12 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                 report(trackMessage(number, status, song.title, error.localizedDescription)); fflush(stdout)
                 rows.append([number, status, song.title, "", error.localizedDescription, song.id, String(song.originalDisc), String(song.originalTrack)])
                 do { try saveLog() }
-                catch { report("ERROR (録音ログを保存できません: \(clean(error.localizedDescription)))") }
+                catch { report(ui("ERROR (録音ログを保存できません: \(clean(error.localizedDescription)))")) }
                 throw error
             }
         }
     }
-    return "SUMMARY 完了: 録音 \(recorded)曲 / スキップ \(skipped)曲\nINFO 保存先: \(savedAudio.path)"
+    return ui("SUMMARY 完了: 録音 \(recorded)曲 / スキップ \(skipped)曲\nINFO 保存先: \(savedAudio.path)")
 }
 do { try run(); try Events.active?.complete() }
 catch {

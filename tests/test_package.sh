@@ -2,6 +2,7 @@
 set -euo pipefail
 pkg=$BOOMBOX_TEST_PACKAGE
 root=$(cd "$(dirname "$0")/.." && pwd -P)
+bash "$root/tests/check-localizations.sh" "$pkg"
 cmp "$root/LICENSE" "$pkg/Resources/LICENSE"
 cmp "$root/THIRD_PARTY_NOTICES.md" "$pkg/Resources/THIRD_PARTY_NOTICES.md"
 work=$(mktemp -d "$root/build/tests/package.XXXXXXXX")
@@ -62,7 +63,7 @@ for app in MusicTracks MusicPlaylistExporter MusicPlaylistRecorder; do
     cmp "$root/src/album_snapshot.js" "$script"
     for key in NSAppleMusicUsageDescription NSAppleEventsUsageDescription; do
         purpose=$(/usr/bin/plutil -extract "$key" raw "$bundle/Contents/Info.plist")
-        [[ $purpose == *アルバム* ]] || exit 1
+        [[ -n $purpose ]] || exit 1
     done
     /usr/bin/codesign --verify --strict "$bundle"
     echo '// changed' >> "$script"

@@ -5,7 +5,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/cover.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 export XDG_CONFIG_HOME="$work/config"
-swiftc -parse-as-library "$root/src/common/cover.swift" "$root/tests/test_cover.swift" -o inspect
+swiftc "$root/src/common/messages.swift" -parse-as-library "$root/src/common/cover.swift" "$root/tests/test_cover.swift" -o inspect
 ff() { ffmpeg -nostdin -v error -xerror -n "$@"; }
 art() { ff -i "$1" -map "0:v:${2:-0}" -c:v copy -frames:v 1 -f image2pipe -; }
 audio() { ff -i "$1" -map 0:a:0 -c:a copy -f hash -hash sha256 -; }

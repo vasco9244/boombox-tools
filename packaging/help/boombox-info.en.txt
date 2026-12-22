@@ -1,0 +1,11 @@
+Display metadata for one track selected in Music. Select exactly one track first.
+Usage: boombox-info
+  No arguments. Missing values may be N/A. Check Automation access.
+
+Example: boombox-info
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

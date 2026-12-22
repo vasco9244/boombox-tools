@@ -4,3 +4,10 @@ yt-dlpが対応するサイトの動画1件から音声を取り込み、macOS�
 この場合も、必要に応じてサイトから動画情報を取得します。
 
 --capabilities  対応する操作と通信仕様をJSONで表示します。  逐次出力は未対応です。
+
+例: boombox-import-ytdlp --dry-run "https://example.org/video"
+共通指定（操作の前）
+  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
+  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
+  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
+  --help / --version / --capabilities（対応操作のJSON）

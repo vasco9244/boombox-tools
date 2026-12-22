@@ -4,7 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 mkdir -p "$root/build/tests"
 work="$(mktemp -d "$root/build/tests/video-swift.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
-swiftc "$root/src/common/subprocess.swift" "$root/src/video_artwork.swift" "$root/src/common/audio_conversion.swift" "$root/src/common/audio_media.swift" "$root/src/common/audio_verify.swift" "$root/src/common/music_import.swift" "$root/src/import_file.swift" "$root/src/video_import_policy.swift" "$root/src/video_audio.swift" "$root/tests/test_video_swift.swift" -o "$work/test"
+swiftc "$root/src/common/messages.swift" "$root/src/common/subprocess.swift" "$root/src/video_artwork.swift" "$root/src/common/audio_conversion.swift" "$root/src/common/audio_media.swift" "$root/src/common/audio_verify.swift" "$root/src/common/music_import.swift" "$root/src/import_file.swift" "$root/src/video_import_policy.swift" "$root/src/video_audio.swift" "$root/tests/test_video_swift.swift" -o "$work/test"
 "$work/test" "$work" "$(command -v ffmpeg)" "$(command -v ffprobe)"
 # The video importer owns the lossless M4A remux. Check compressed packets too.
 packet_hashes() {

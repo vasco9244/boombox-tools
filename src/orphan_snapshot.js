@@ -144,7 +144,9 @@ function orphanSnapshot(music, checkOnly) {
         current.groups = current.playlists.map(function (p, i) {
             if (previous) unchanged(current.ids[i] === previous.ids[i]);
             if (Date.now() - lastNotice >= 10000) {
-                console.log('INFO プレイリスト照合 ' + (previous ? '2' : '1') + '/2（' + (i+1) + '/' + current.ids.length + '）');
+                var english = false;
+                try { english = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('BOOMBOX_UI')) === 'en'; } catch (_) {}
+                console.log((english ? 'INFO Checking playlists ' : 'INFO プレイリスト照合 ') + (previous ? '2' : '1') + '/2（' + (i+1) + '/' + current.ids.length + '）');
                 lastNotice = Date.now();
             }
             return members(p, current.ids[i], previous && previous.groups[i], cache);

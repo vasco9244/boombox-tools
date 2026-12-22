@@ -13,3 +13,13 @@
   新規の設定名に -- で始まる名前は使えません。
   --events --validate 名前 [--editing 元名 | --duplicate 元名] '設定JSON'
   --events --check-medium [--profile 名前]  接続媒体を照合します。
+  --preferences / --set-language auto|ja|en / --clear-language
+  --playlist-album-artist 名前 / --clear-playlist-album-artist
+  個人設定は機器間で共通。1操作ずつ指定してください。初期化前に設定を保管してください。
+
+例: boombox-config --preferences
+共通指定（操作の前）
+  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
+  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
+  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
+  --help / --version / --capabilities（対応操作のJSON）

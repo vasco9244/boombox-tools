@@ -16,7 +16,7 @@ struct Preferences: Codable, Equatable {
         }
         if let raw = root["playlist_album_artist"] {
             guard let value = raw as? String, valid(value) else {
-                throw PreferenceError("playlist_album_artist の名前を確認してください")
+                throw PreferenceError(ui("playlist_album_artist の名前を確認してください"))
             }
             values.playlist_album_artist = value
         }
@@ -30,7 +30,7 @@ struct Preferences: Codable, Equatable {
     static func current() throws -> Preferences {
         guard let bytes = try readPersonalFile(personalURL) else { return Preferences() }
         guard let fields = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
-              fields["schema_version"] as? Int == 1 else { throw PreferenceError("設定形式を確認してください") }
+              fields["schema_version"] as? Int == 1 else { throw PreferenceError(ui("設定形式を確認してください")) }
         return try parse(fields)
     }
 }
@@ -49,15 +49,15 @@ var personalURL: URL {
 }
 func readPersonalFile(_ file: URL) throws -> Data? {
     var st = stat()
-    if lstat(file.deletingLastPathComponent().path, &st) == 0, st.st_mode & S_IFMT != S_IFDIR { throw PreferenceError("設定ディレクトリがリンクです") }
+    if lstat(file.deletingLastPathComponent().path, &st) == 0, st.st_mode & S_IFMT != S_IFDIR { throw PreferenceError(ui("設定ディレクトリがリンクです")) }
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     if fd == -1 && errno == ENOENT { return nil }
     guard fd >= 0 else {
-        if errno == EACCES || errno == EPERM { throw PreferenceError("設定の読み取り権限を確認してください",denied:true) }
-        throw PreferenceError("設定ファイルを開けません")
+        if errno == EACCES || errno == EPERM { throw PreferenceError(ui("設定の読み取り権限を確認してください"),denied:true) }
+        throw PreferenceError(ui("設定ファイルを開けません"))
     }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close() }
-    guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= 1048576 else { throw PreferenceError("設定は1MiB以下の通常ファイルにしてください") }
+    guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= 1048576 else { throw PreferenceError(ui("設定は1MiB以下の通常ファイルにしてください")) }
     return try handle.readToEnd() ?? Data()
 }

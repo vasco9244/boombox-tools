@@ -42,21 +42,21 @@ struct OrphanPlan {
         func ordinal(_ raw: Substring) throws -> Int {
             let digits = raw.trimmingCharacters(in: .whitespaces)
             guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }) else {
-                throw InvalidSelection(reason: "候補番号を数字で指定してください。")
+                throw InvalidSelection(reason: ui("候補番号を数字で指定してください。"))
             }
             guard let value = Int(digits), value > 0, value <= count else {
-                throw InvalidSelection(reason: "候補番号は1〜\(count)の範囲で指定してください。")
+                throw InvalidSelection(reason: ui("候補番号は1〜\(count)の範囲で指定してください。"))
             }
             return value - 1
         }
         for token in line.split(separator: ",", omittingEmptySubsequences: false) {
             let parts = token.split(separator: "-", omittingEmptySubsequences: false)
             guard parts.count <= 2 else {
-                throw InvalidSelection(reason: "範囲ごとにハイフンを1つ使ってください。")
+                throw InvalidSelection(reason: ui("範囲ごとにハイフンを1つ使ってください。"))
             }
             let first = try ordinal(parts[0])
             let last = parts.count == 2 ? try ordinal(parts[1]) : first
-            guard first <= last else { throw InvalidSelection(reason: "範囲は小さい番号から指定してください。") }
+            guard first <= last else { throw InvalidSelection(reason: ui("範囲は小さい番号から指定してください。")) }
             result.formUnion(first...last)
         }
         return result
@@ -83,27 +83,27 @@ struct OrphanPlan {
     }
 
     func confirm(_ read: (String) -> String?, output: (String) -> Void, batch: Bool = false) -> Confirmation {
-        for unit in omitted { output("KEEP 音源が未選択のため保持 \(orphanDisplay(unit.path))") }
+        for unit in omitted { output(ui("KEEP 音源が未選択のため保持 \(orphanDisplay(unit.path))")) }
         guard !units.isEmpty else {
             if omitted.isEmpty { return .cancelled }
-            output("移動できる項目がありません。必要な音源も選ぶか、別の候補を選んでください。")
+            output(ui("移動できる項目がありません。必要な音源も選ぶか、別の候補を選んでください。"))
             return .reselect
         }
         for unit in units {
-            output("TRASH予定 \(unit.description)")
+            output(ui("TRASH予定 \(unit.description)"))
             unit.describeContents(output)
         }
         let folders = units.filter(\.isFolder).count
-        output("確認 音源 \(units.count - folders)件 / フォルダ \(folders)件 / 付随ファイル \(units.reduce(0) { $0 + $1.extras })件 / 合計 \(units.reduce(0) { $0 + $1.bytes }) bytes")
+        output(ui("確認 音源 \(units.count - folders)件 / フォルダ \(folders)件 / 付随ファイル \(units.reduce(0) { $0 + $1.extras })件 / 合計 \(units.reduce(0) { $0 + $1.bytes }) bytes"))
         if batch {
-            output("INFO 一括処理中はMusicや外部アプリで曲やプレイリストの登録・編集を行わないでください。")
-            output("INFO 通常の --trash と異なり、全参照の照合は移動前後の2回です。途中の新しい参照を移動前に検出できないことがあります。自動復元はしません。")
+            output(ui("INFO 一括処理中はMusicや外部アプリで曲やプレイリストの登録・編集を行わないでください。"))
+            output(ui("INFO 通常の --trash と異なり、全参照の照合は移動前後の2回です。途中の新しい参照を移動前に検出できないことがあります。自動復元はしません。"))
         }
-        while let answer = Self.response(read("実行しますか？（y:実行 / b:選び直す / Enter:中止）>")) {
+        while let answer = Self.response(read(ui("実行しますか？（y:実行 / b:選び直す / Enter:中止）>"))) {
             switch answer {
             case "y", "yes", "trash": return .approved
             case "b": return .reselect
-            default: output("入力を確認してください。実行は y、選び直しは b、中止は Enter です。")
+            default: output(ui("入力を確認してください。実行は y、選び直しは b、中止は Enter です。"))
             }
         }
         return .cancelled
@@ -124,12 +124,12 @@ final class OrphanJournal {
         guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
               info.st_uid == geteuid(), info.st_mode & 0o077 == 0,
               MusicImport.canonical(directory).path == directory.path else {
-            throw OrphanError("処理記録には所有者専用の通常ディレクトリが必要です")
+            throw OrphanError(ui("処理記録には所有者専用の通常ディレクトリが必要です"))
         }
         let run = UUID().uuidString
         file = directory.appendingPathComponent("trash-\(run).jsonl")
         let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw OrphanError("処理記録を新規作成できません") }
+        guard fd >= 0 else { throw OrphanError(ui("処理記録を新規作成できません")) }
         stream = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -154,7 +154,7 @@ final class OrphanJournal {
         var opened = stat(), linked = stat()
         guard fstat(stream.fileDescriptor, &opened) == 0, lstat(file.path, &linked) == 0,
               opened.st_dev == linked.st_dev, opened.st_ino == linked.st_ino, opened.st_nlink == 1 else {
-            throw OrphanError("処理記録の入れ替わりを検出しました")
+            throw OrphanError(ui("処理記録の入れ替わりを検出しました"))
         }
         var data = try encoder.encode(record)
         data.append(10)
@@ -194,7 +194,7 @@ struct OrphanExecution {
     func run(_ plan: OrphanPlan) throws -> Int32 {
         guard !plan.units.isEmpty else { return 0 }
         let start = OrphanMetrics.now
-        output("INFO ゴミ箱への移動を準備しています（全\(plan.units.count)件）")
+        output(ui("INFO ゴミ箱への移動を準備しています（全\(plan.units.count)件）"))
         return try MusicImport.withLock(support) {
             try MusicImport.withLock(support.appendingPathComponent("import-ytdlp")) {
                 try locked(plan, start: start)
@@ -206,7 +206,7 @@ struct OrphanExecution {
         let metrics = OrphanMetrics()
         let original = plan.diagnosis
         let journal = try metrics.measure("journal") { try OrphanJournal(directory: logs, plan: plan, batch: batch) }
-        output("INFO 処理記録 \(orphanDisplay(journal.file.path))")
+        output(ui("INFO 処理記録 \(orphanDisplay(journal.file.path))"))
         var moved = Set<String>()
         var statuses: [String: OrphanEvent.Status] = [:]
         // Keep the confirmed destination and pre-move evidence for the
@@ -219,13 +219,13 @@ struct OrphanExecution {
             do { try metrics.measure("journal") { try record(journal, event) } }
             catch {
                 recordingError = true
-                throw OrphanError("記録失敗。最終記録とゴミ箱を確認してください。\(event.status.rawValue) \(event.path) → \(event.destination?.absoluteString ?? "未確認") / \(error.localizedDescription)")
+                throw OrphanError(ui("記録失敗。最終記録とゴミ箱を確認してください。\(event.status.rawValue) \(event.path) → \(event.destination?.absoluteString ?? ui("未確認")) / \(error.localizedDescription)"))
             }
         }
         func checkedSnapshot() throws -> OrphanSnapshot {
             let now = try load?() ?? OrphanReferences.load(metrics: metrics, progress: output)
             guard now.libraryID == original.snapshot.libraryID, now.mediaRoot == original.snapshot.mediaRoot else {
-                throw OrphanError("ライブラリまたはメディアフォルダが変更されました")
+                throw OrphanError(ui("ライブラリまたはメディアフォルダが変更されました"))
             }
             return now
         }
@@ -248,25 +248,25 @@ struct OrphanExecution {
             let initial = batch ? try metrics.measure("index") { try OrphanIndex(prepared) } : nil
             var holds: [String: String] = [:]
             if let initial {
-                output("INFO 一括処理の全候補を最新の参照と照合しています")
+                output(ui("INFO 一括処理の全候補を最新の参照と照合しています"))
                 metrics.measure("batchPlan") {
                     for unit in plan.units {
                         if let why = reason(unit, in: initial) { holds[unit.path] = why }
                     }
                 }
             }
-            output("INFO ゴミ箱への移動を開始します（全\(plan.units.count)件）")
+            output(ui("INFO ゴミ箱への移動を開始します（全\(plan.units.count)件）"))
             var notice = -Double.infinity
             for (i, unit) in plan.units.enumerated() {
                 let path = unit.path
                 if cancelled() { break }
                 progress = "[\(i + 1)/\(plan.units.count)]"
                 if !moved.isSuperset(of: unit.requires) {
-                    try keep(unit, "必要な音源が移動済みではありません")
+                    try keep(unit, ui("必要な音源が移動済みではありません"))
                     continue
                 }
                 if !batch && OrphanMetrics.now - notice >= 10000 {
-                    output("INFO \(progress) Musicの最新の参照とファイルの使用状況を確認しています")
+                    output(ui("INFO \(progress) Musicの最新の参照とファイルの使用状況を確認しています"))
                     notice = OrphanMetrics.now
                 }
                 let hold = try metrics.measure("preMove") { () throws -> String? in
@@ -293,23 +293,23 @@ struct OrphanExecution {
                     failed = true
                     statuses[path] = .failed
                     try log(OrphanEvent(status: .failed, path: path, message: error.localizedDescription))
-                    output("ERROR \(progress) 移動失敗 \(orphanDisplay(path)) \(orphanDisplay(error.localizedDescription))")
+                    output(ui("ERROR \(progress) 移動失敗 \(orphanDisplay(path)) \(orphanDisplay(error.localizedDescription))"))
                     var remaining = stat()
-                    if lstat(path, &remaining) != 0 { throw OrphanError("移動元を再確認できないため中止しました") }
+                    if lstat(path, &remaining) != 0 { throw OrphanError(ui("移動元を再確認できないため中止しました")) }
                     continue
                 }
                 let destination: URL
                 do {
-                    guard let target else { throw OrphanError("移動先URLを取得できません") }
+                    guard let target else { throw OrphanError(ui("移動先URLを取得できません")) }
                     try metrics.measure("verifyMove") { try original.tree.verifyMove(path, destination: target, before: before) }
                     destination = target
                 } catch {
                     statuses[path] = .unverified
                     if batch {
-                        output("ERROR 復旧確認 結果未確認の移動元 \(orphanDisplay(path)) → 移動先 \(orphanDisplay(target?.path ?? "未確認"))")
+                        output(ui("ERROR 復旧確認 結果未確認の移動元 \(orphanDisplay(path)) → 移動先 \(orphanDisplay(target?.path ?? ui("未確認")))"))
                     }
                     try log(OrphanEvent(status: .unverified, path: path, destination: target, message: error.localizedDescription))
-                    throw OrphanError("移動結果を確認できません。ゴミ箱と処理記録を確認してください。\(error.localizedDescription)")
+                    throw OrphanError(ui("移動結果を確認できません。ゴミ箱と処理記録を確認してください。\(error.localizedDescription)"))
                 }
                 statuses[path] = .moved
                 moved.insert(path)
@@ -319,7 +319,7 @@ struct OrphanExecution {
             }
             progress = ""
             if !cancelled() {
-                output("INFO 移動後の参照状態を確認しています")
+                output(ui("INFO 移動後の参照状態を確認しています"))
                 let checkStart = OrphanMetrics.now
                 defer { metrics.add("postMove", OrphanMetrics.now - checkStart) }
                 let after = try checkedSnapshot()
@@ -329,20 +329,20 @@ struct OrphanExecution {
                     moved.contains(unit.path) && (final.status(unit.item) != nil || unit.contents.contains { final.status($0) != nil })
                 }
                 if let initial {
-                    guard !changed else { throw OrphanError("一括処理で移動した対象に新しい参照が見つかりました") }
+                    guard !changed else { throw OrphanError(ui("一括処理で移動した対象に新しい参照が見つかりました")) }
                     try OrphanReferences.validateBatch(current, after, moved: moved, onlyAPI: initial.onlyAPI)
                     try initial.validateBindings(against: final)
                     try original.tree.validateRoot()
                     for receipt in receipts {
-                        if cancelled() { throw OrphanError("移動後の検証を中断しました") }
+                        if cancelled() { throw OrphanError(ui("移動後の検証を中断しました")) }
                         try original.tree.verifyMove(receipt.source, destination: receipt.destination, before: receipt.before)
                     }
                 }
-                if batch && cancelled() { throw OrphanError("移動後の検証を中断しました") }
-                let result = "現在のMusic参照ID \(final.currentIDs.count) / API側だけに残るID \(final.onlyAPI.count)件 \(remaining)"
+                if batch && cancelled() { throw OrphanError(ui("移動後の検証を中断しました")) }
+                let result = ui("現在のMusic参照ID \(final.currentIDs.count) / API側だけに残るID \(final.onlyAPI.count)件 \(remaining)")
                 try log(OrphanEvent(status: .checked, path: original.tree.root, message: result))
-                output("INFO 再照合 \(result)（実ファイルの整理によりDBを修復することはありません）")
-                if changed { throw OrphanError("移動対象に新しい参照が見つかりました。ゴミ箱と処理記録を確認してください") }
+                output(ui("INFO 再照合 \(result)（実ファイルの整理によりDBを修復することはありません）"))
+                if changed { throw OrphanError(ui("移動対象に新しい参照が見つかりました。ゴミ箱と処理記録を確認してください")) }
             }
         } catch {
             failed = true
@@ -354,7 +354,7 @@ struct OrphanExecution {
         if !recordingError {
             do {
                 for item in pending {
-                    try log(OrphanEvent(status: .pending, path: item.path, message: cancelled() ? "中断" : "照合・処理の中止"))
+                    try log(OrphanEvent(status: .pending, path: item.path, message: cancelled() ? ui("中断") : ui("照合・処理の中止")))
                 }
             } catch {
                 failed = true
@@ -365,16 +365,16 @@ struct OrphanExecution {
             let units = plan.units.filter { $0.isFolder == folder }
             func count(_ status: OrphanEvent.Status) -> Int { units.filter { (statuses[$0.path] ?? .pending) == status }.count }
             let held = count(.kept) + (folder ? plan.omitted.count : 0)
-            output("SUMMARY \(folder ? "フォルダ" : "音源") 移動済み \(count(.moved)) / 保持 \(held) / 未処理 \(count(.pending)) / 失敗 \(count(.failed)) / 結果未確認 \(count(.unverified))")
+            output(ui("SUMMARY \(folder ? ui("フォルダ") : ui("音源")) 移動済み \(count(.moved)) / 保持 \(held) / 未処理 \(count(.pending)) / 失敗 \(count(.failed)) / 結果未確認 \(count(.unverified))"))
         }
         let done = plan.units.filter { moved.contains($0.path) }
         let extras = done.reduce(0) { $0 + $1.extras }
         let bytes = done.reduce(Int64(0)) { $0 + $1.bytes }
         var batchResult: String {
             guard batch else { return "" }
-            return " / 一括処理 " + (cancelled() ? "中断" : failed ? "異常あり" : "照合完了")
+            return ui(" / 一括処理 ") + (cancelled() ? ui("中断") : failed ? ui("異常あり") : ui("照合完了"))
         }
-        let summary = "付随ファイル \(extras)件 / ゴミ箱へ移動 \(bytes) bytes / 記録 \(orphanDisplay(journal.file.path))"
+        let summary = ui("付随ファイル \(extras)件 / ゴミ箱へ移動 \(bytes) bytes / 記録 \(orphanDisplay(journal.file.path))")
         let elapsed = OrphanMetrics.now - start
         metrics.add("approved", elapsed)
         if !recordingError {
@@ -383,14 +383,14 @@ struct OrphanExecution {
             catch { failed = true; output("ERROR \(orphanDisplay(error.localizedDescription))") }
         }
         output("SUMMARY \(summary)\(batchResult)")
-        output("SUMMARY 承認後の処理時間 " + String(format: "%.2f秒", (OrphanMetrics.now - start) / 1000))
+        output(ui("SUMMARY 承認後の処理時間 ") + String(format: ui("%.2f秒"), (OrphanMetrics.now - start) / 1000))
         if batch && (failed || cancelled()) && !receipts.isEmpty {
-            output("INFO 復旧確認のため処理記録とゴミ箱を確認してください。自動復元は行いません。")
+            output(ui("INFO 復旧確認のため処理記録とゴミ箱を確認してください。自動復元は行いません。"))
             for receipt in receipts {
-                output("INFO 復旧確認 移動元 \(orphanDisplay(receipt.source)) → 移動先 \(orphanDisplay(receipt.destination.path))")
+                output(ui("INFO 復旧確認 移動元 \(orphanDisplay(receipt.source)) → 移動先 \(orphanDisplay(receipt.destination.path))"))
             }
         }
-        if cancelled() { output("ABORT 中断しました"); return 130 }
+        if cancelled() { output(ui("ABORT 中断しました")); return 130 }
         return failed ? 1 : 0
     }
 }

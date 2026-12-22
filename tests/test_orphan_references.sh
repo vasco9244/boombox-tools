@@ -12,5 +12,5 @@ if [[ -n ${BOOMBOX_TEST_PACKAGE:-} ]]; then
 fi
 /usr/bin/osascript -l JavaScript tests/test_orphan_snapshot_changes.js "$bridge"
 /usr/bin/osascript -l JavaScript tests/test_orphan_references.js "$bridge" > "$work/cases.json"
-swiftc -swift-version 5 -parse-as-library src/common/subprocess.swift src/orphan_references.swift tests/test_orphan_references.swift -o "$work/test"
+swiftc src/common/messages.swift -swift-version 5 -parse-as-library src/common/subprocess.swift src/orphan_references.swift tests/test_orphan_references.swift -o "$work/test"
 "$work/test" "$work/cases.json"

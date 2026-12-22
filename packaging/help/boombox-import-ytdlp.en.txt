@@ -1,0 +1,13 @@
+Import the soundtrack of one supported video into Music using yt-dlp.
+Usage: boombox-import-ytdlp [--best] [--dry-run] [--cookies-from-browser BROWSER[:PROFILE]]
+  [--playlist NAME] [--title TITLE] [--artist ARTIST] [--album ALBUM] URL
+  Preview checks registration and may query the site without saving audio.
+  Check access rights and site terms. Keep browser credentials private.
+
+Example: boombox-import-ytdlp --dry-run "https://example.org/video"
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

@@ -49,32 +49,32 @@ func makePlans(_ tracks: [Track], resolver: MediaProtectionResolver = MediaProte
                  filename: "", reason: reason, protection: protection,
                  recordingProtection: recordingProtection, needsReview: review, reasonCode: code)
         }
-        if protection == .protected { return skip("audio.protected", "DRM付き") }
-        if !track.song { return skip("audio.not_music", "音楽トラックではありません") }
+        if protection == .protected { return skip("audio.protected", ui("DRM付き")) }
+        if !track.song { return skip("audio.not_music", ui("音楽トラックではありません")) }
         guard let location = track.location, location.isFileURL else {
-            return skip("audio.not_local", "ローカルファイルなし")
+            return skip("audio.not_local", ui("ローカルファイルなし"))
         }
         let source = location.resolvingSymlinksInPath()
         let ext = source.pathExtension.lowercased()
-        if protection == .protectedExtension { return skip("audio.protected_extension", "保護された拡張子 m4p") }
+        if protection == .protectedExtension { return skip("audio.protected_extension", ui("保護された拡張子 m4p")) }
         if protection == .unknown { return skip("audio.unknown_protection", MediaProtection.unknownReason, review: true) }
         let extensions: Set<String> = ["m4a", "mp3", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac", "alac"]
-        if !extensions.contains(ext) && ext != "mp4" { return skip("audio.unsupported", "対象外の形式: \(ext)") }
+        if !extensions.contains(ext) && ext != "mp4" { return skip("audio.unsupported", ui("対象外の形式: \(ext)")) }
         guard let attributes = try? fm.attributesOfItem(atPath: source.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               fm.isReadableFile(atPath: source.path) else {
-            return skip("audio.missing", "元ファイルが存在しないか、読み取れません", review: true)
+            return skip("audio.missing", ui("元ファイルが存在しないか、読み取れません"), review: true)
         }
         var outputExtension = ext
         if ext == "mp4" {
             protection = try readAssetProtection(source)
-            if protection == .protected { return skip("audio.protected", "DRM付き") }
-            guard protection == .unflagged else { return skip("audio.unknown_protection", "MP4の保護状態を確認できません", review: true) }
+            if protection == .protected { return skip("audio.protected", ui("DRM付き")) }
+            guard protection == .unflagged else { return skip("audio.unknown_protection", ui("MP4の保護状態を確認できません"), review: true) }
             do {
-                guard try isSurroundALAC(source) else { return skip("audio.unsupported", "対象外のMP4（音声のみの5.1ch ALACが必要です）") }
+                guard try isSurroundALAC(source) else { return skip("audio.unsupported", ui("対象外のMP4（音声のみの5.1ch ALACが必要です）")) }
             } catch {
                 try cancellation.check()
-                return skip("audio.probe_failed", "MP4の音声形式を確認できません: \(error.localizedDescription)", review: true)
+                return skip("audio.probe_failed", ui("MP4の音声形式を確認できません: \(error.localizedDescription)"), review: true)
             }
             outputExtension = "m4a"
         }
@@ -88,13 +88,13 @@ func executable(_ name: String) throws -> URL {
         let url = URL(fileURLWithPath: String(directory)).appendingPathComponent(name)
         if fm.isExecutableFile(atPath: url.path) { return url }
     }
-    throw Failure(message: "\(name)が必要です。Homebrew等でFFmpegを導入してください")
+    throw Failure(message: ui("\(name)が必要です。Homebrew等でFFmpegを導入してください"))
 }
 func validateBounds(_ track: Track) throws {
     guard track.startTime.isFinite, track.stopTime.isFinite, track.totalTime.isFinite,
           track.startTime >= 0, track.stopTime >= 0, track.totalTime >= 0,
           track.totalTime == 0 || track.startTime < track.totalTime,
           track.stopTime == 0 || track.stopTime > track.startTime else {
-        throw Failure(message: "開始・終了時間が不正です: \(track.title)")
+        throw Failure(message: ui("開始・終了時間が不正です: \(track.title)"))
     }
 }

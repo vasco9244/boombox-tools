@@ -12,7 +12,7 @@ enum ImportProcesses {
         let child = try ImportStream(executable, arguments, directory: directory, input: input, inputFile: inputFile, timeout: timeout, cancelled: cancelled)
         var result = Data()
         while let part = try child.read(65536) {
-            guard result.count + part.count <= 128 * 1024 * 1024 else { throw ImportProcessError("コマンドの出力が大きすぎます") }
+            guard result.count + part.count <= 128 * 1024 * 1024 else { throw ImportProcessError(ui("コマンドの出力が大きすぎます")) }
             result.append(part)
         }
         try child.finish()
@@ -46,9 +46,9 @@ final class ImportStream {
             if code != 0 { throw ImportProcessError("\(exe.lastPathComponent): \(String(cString: strerror(code)))") }
         }
         var out = [Int32](repeating: -1, count: 2), incoming = out
-        guard pipe(&out) == 0 else { throw ImportProcessError("出力パイプを作成できません") }
+        guard pipe(&out) == 0 else { throw ImportProcessError(ui("出力パイプを作成できません")) }
         defer { for fd in out + incoming where fd >= 0 { close(fd) } }
-        if input != nil { guard pipe(&incoming) == 0 else { throw ImportProcessError("入力パイプを作成できません") } }
+        if input != nil { guard pipe(&incoming) == 0 else { throw ImportProcessError(ui("入力パイプを作成できません")) } }
         var actions: posix_spawn_file_actions_t?, attr: posix_spawnattr_t?
         try checked(posix_spawn_file_actions_init(&actions))
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -82,11 +82,11 @@ final class ImportStream {
         var argv = strings([exe.path] + args)
         var env = strings(ProcessInfo.processInfo.environment.map { $0.key + "=" + $0.value })
         defer { (argv + env).forEach { free($0) } }
-        guard !argv.dropLast().contains(nil), !env.dropLast().contains(nil) else { throw ImportProcessError("メモリ不足") }
+        guard !argv.dropLast().contains(nil), !env.dropLast().contains(nil) else { throw ImportProcessError(ui("メモリ不足")) }
         for fd in [out[0], incoming[1]] where fd >= 0 {
-            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ImportProcessError("パイプを設定できません") }
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ImportProcessError(ui("パイプを設定できません")) }
         }
-        if input != nil { guard fcntl(incoming[1], F_SETNOSIGPIPE, 1) == 0 else { throw ImportProcessError("入力パイプを設定できません") } }
+        if input != nil { guard fcntl(incoming[1], F_SETNOSIGPIPE, 1) == 0 else { throw ImportProcessError(ui("入力パイプを設定できません")) } }
         var child: pid_t = 0
         try checked(posix_spawn(&child, exe.path, &actions, &attr, &argv, &env))
         pid = child
@@ -95,8 +95,8 @@ final class ImportStream {
     }
 
     private func check() throws {
-        if cancelled() || ImportProcesses.interrupted() { throw ImportProcessError("\(name) を中断しました") }
-        if ProcessInfo.processInfo.systemUptime >= deadline { throw ImportProcessError("\(name) がタイムアウトしました",timedOut:true) }
+        if cancelled() || ImportProcesses.interrupted() { throw ImportProcessError(ui("\(name) を中断しました")) }
+        if ProcessInfo.processInfo.systemUptime >= deadline { throw ImportProcessError(ui("\(name) がタイムアウトしました"),timedOut:true) }
     }
 
     private func feed() throws {
@@ -104,7 +104,7 @@ final class ImportStream {
         if offset < data.count {
             let count = data.withUnsafeBytes { Darwin.write(inputFD, $0.baseAddress!.advanced(by: offset), min(65536, data.count - offset)) }
             if count > 0 { offset += count }
-            else if errno != EAGAIN && errno != EINTR { throw ImportProcessError("\(name) が入力を受け取れません: \(String(cString: strerror(errno)))") }
+            else if errno != EAGAIN && errno != EINTR { throw ImportProcessError(ui("\(name) が入力を受け取れません: \(String(cString: strerror(errno)))")) }
         }
         if offset == data.count { close(inputFD); inputFD = -1; input = nil }
     }
@@ -117,9 +117,9 @@ final class ImportStream {
             let count = Darwin.read(outputFD, &bytes, size)
             if count > 0 { return Data(bytes.prefix(count)) }
             if count == 0 { return nil }
-            guard errno == EINTR || errno == EAGAIN else { throw ImportProcessError("\(name) の出力を読めません") }
+            guard errno == EINTR || errno == EAGAIN else { throw ImportProcessError(ui("\(name) の出力を読めません")) }
             var fds = [pollfd(fd: outputFD, events: Int16(POLLIN), revents: 0), pollfd(fd: inputFD, events: Int16(POLLOUT), revents: 0)]
-            if poll(&fds, 2, 50) < 0 && errno != EINTR { throw ImportProcessError("\(name) のパイプ監視に失敗しました") }
+            if poll(&fds, 2, 50) < 0 && errno != EINTR { throw ImportProcessError(ui("\(name) のパイプ監視に失敗しました")) }
         }
     }
 
@@ -131,10 +131,10 @@ final class ImportStream {
             let result = waitpid(pid, &status, WNOHANG)
             if result == pid {
                 pid = 0
-                guard status == 0 && inputFD < 0 else { throw ImportProcessError("\(name) の実行失敗 (wait status \(status))") }
+                guard status == 0 && inputFD < 0 else { throw ImportProcessError(ui("\(name) の実行失敗 (wait status \(status))")) }
                 return
             }
-            if result < 0 && errno != EINTR { throw ImportProcessError("\(name) の終了を確認できません") }
+            if result < 0 && errno != EINTR { throw ImportProcessError(ui("\(name) の終了を確認できません")) }
             usleep(10000)
         }
     }

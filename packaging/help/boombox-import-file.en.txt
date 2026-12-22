@@ -1,0 +1,12 @@
+Import local audio and video soundtracks into Music. Originals stay in place.
+Usage: boombox-import-file [--dry-run] [--playlist NAME]
+  Scans the current directory only. Preview before importing. A named standard
+  playlist is created if needed. Check Music access and library location.
+
+Example: boombox-import-file --dry-run
+Common options before the operation
+  --language auto|ja|en   Temporary > saved > LC_ALL, LC_MESSAGES, LANG.
+  auto uses the first nonempty locale. English (en) uses English. Other locales
+  and missing translations use Japanese. macOS chooses permission dialog language.
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

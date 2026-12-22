@@ -11,7 +11,7 @@ struct PlaybackBounds: Codable, Equatable, CustomStringConvertible {
         start.isFinite && end.isFinite && total.isFinite && start >= 0 && start < end && end <= total
     }
     var description: String {
-        String(format: "開始 %.3f秒・終了 %.3f秒・全長 %.3f秒", start, end, total)
+        String(format: ui("開始 %.3f秒・終了 %.3f秒・全長 %.3f秒"), start, end, total)
     }
 
     init(start: Double = 0, stop: Double = 0, total: Double) {
@@ -94,7 +94,7 @@ final class PlaylistOutput {
 
     init(id: String, name: String, tracks: [Track], output: URL) throws {
         guard id.utf8.count <= 64, id.range(of: #"^[0-9A-Za-z]+$"#, options: .regularExpression) != nil,
-              !id.contains(where: \.isNewline) else { throw Failure(message: "プレイリストIDが不正です") }
+              !id.contains(where: \.isNewline) else { throw Failure(message: ui("プレイリストIDが不正です")) }
         self.id = id; compilation = try Compilation(album:name,artist:Preferences.current().artist,count:tracks.count)
         directory = output.resolvingSymlinksInPath().standardizedFileURL
         let base = "playlist-" + id
@@ -116,7 +116,7 @@ final class PlaylistOutput {
 
     func preview() throws {
         if try info(stateURL) != nil { try withState { _,_ in } }
-        report("INFO コンピレーション予定: \(clean(compilation.album)) / \(clean(compilation.artist)) / \(compilation.count)曲")
+        report(ui("INFO コンピレーション予定: \(clean(compilation.album)) / \(clean(compilation.artist)) / \(compilation.count)曲"))
     }
     // The directory lock serializes the initial choice of name and artist,
     // including concurrent exporters and recorders for different playlist IDs.
@@ -125,7 +125,7 @@ final class PlaylistOutput {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         try locked { state, identity in
             if identity == nil {
-                guard try info(copiesURL) == nil else { throw Failure(message:"コピー記録の出力条件がありません") }
+                guard try info(copiesURL) == nil else { throw Failure(message:ui("コピー記録の出力条件がありません")) }
                 try save(state,&identity)
             }
             checkpointed = true
@@ -141,7 +141,7 @@ final class PlaylistOutput {
         var result = stat()
         if lstat(url.path, &result) == 0 {
             guard (result.st_mode & S_IFMT) == S_IFREG, result.st_nlink == 1 else {
-                throw Failure(message: "通常ファイル以外、またはリンクを保持します: \(url.lastPathComponent)")
+                throw Failure(message: ui("通常ファイル以外、またはリンクを保持します: \(url.lastPathComponent)"))
             }
             return result
         }
@@ -160,30 +160,30 @@ final class PlaylistOutput {
         var current = stat()
         guard fstat(fd, &current) == 0, current.st_dev == original.st_dev,
               Stamp(current, "") == Stamp(original, ""), current.st_mode & S_IFMT == S_IFREG,
-              current.st_nlink == 1 else { throw Failure(message: "読み取り中にファイルが変わりました") }
+              current.st_nlink == 1 else { throw Failure(message: ui("読み取り中にファイルが変わりました")) }
         var bytes = Data(), hash = SHA256(), length: Int64 = 0
         while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
             hash.update(data: chunk); length += Int64(chunk.count)
             if keepBytes {
-                guard length <= 64 * 1024 * 1024 else { throw Failure(message: "プレイリスト管理情報が大きすぎます") }
+                guard length <= 64 * 1024 * 1024 else { throw Failure(message: ui("プレイリスト管理情報が大きすぎます")) }
                 bytes.append(chunk)
             }
         }
         guard let final = try info(url), final.st_dev == original.st_dev, length == original.st_size,
               Stamp(final, "") == Stamp(original, "") else {
-            throw Failure(message: "読み取り中にファイルが変わりました: \(url.lastPathComponent)")
+            throw Failure(message: ui("読み取り中にファイルが変わりました: \(url.lastPathComponent)"))
         }
         return (Stamp(final, Self.hex(hash.finalize())), bytes)
     }
 
     private func exclusive(_ action: () throws -> Void) throws {
         let fd = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
-        guard fd >= 0 else { throw Failure(message: "プレイリストのロックを開けません: \(lockURL.path)") }
+        guard fd >= 0 else { throw Failure(message: ui("プレイリストのロックを開けません: \(lockURL.path)")) }
         defer { close(fd) }
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK, ProcessInfo.processInfo.systemUptime < deadline else {
-                throw Failure(message: "プレイリストの排他を取得できません。別の処理の終了後に再試行してください")
+                throw Failure(message: ui("プレイリストの排他を取得できません。別の処理の終了後に再試行してください"))
             }
             try cancellation.check()
             Thread.sleep(forTimeInterval: 0.05)
@@ -192,7 +192,7 @@ final class PlaylistOutput {
         guard fstat(fd, &held) == 0, held.st_mode & S_IFMT == S_IFREG, held.st_nlink == 1,
               let lock = try info(lockURL),
               held.st_dev == lock.st_dev, held.st_ino == lock.st_ino else {
-            throw Failure(message: "プレイリストの排他に失敗しました")
+            throw Failure(message: ui("プレイリストの排他に失敗しました"))
         }
         try action()
     }
@@ -205,30 +205,30 @@ final class PlaylistOutput {
 
     private func withState(_ action: (inout State, inout Stamp?) throws -> Void) throws {
         let existing = try read(stateURL, keepBytes: true)
-        if existing == nil && checkpointed { throw Failure(message: "処理途中でプレイリスト管理情報がなくなりました") }
+        if existing == nil && checkpointed { throw Failure(message: ui("処理途中でプレイリスト管理情報がなくなりました")) }
         var identity = existing?.stamp
         let other = try FileManager.default.contentsOfDirectory(atPath:directory.path).contains {
             $0.hasPrefix(".playlist-") && $0.hasSuffix(".json") &&
                 $0 != stateURL.lastPathComponent && $0 != copiesURL.lastPathComponent
         }
-        guard !other else { throw Failure(message:"別のプレイリストの記録があります。別の出力先を指定してください") }
+        guard !other else { throw Failure(message:ui("別のプレイリストの記録があります。別の出力先を指定してください")) }
         var state = State(format: 2, playlistID: id, signature: signature, compilation: compilation)
         if let existing {
             guard let decoded = try? JSONDecoder().decode(State.self, from: existing.bytes),
                   decoded.format == 2, try decoded.digest() == decoded.checksum,
                   decoded.compilation.count == stems.count,
                   !checkpointed || decoded.compilation == compilation else {
-                throw Failure(message:"プレイリストの記録が旧形式または不正です。別の出力先を指定してください")
+                throw Failure(message:ui("プレイリストの記録が旧形式または不正です。別の出力先を指定してください"))
             }
             state = decoded
             compilation = state.compilation
             guard state.playlistID == id, state.signature == signature else {
-                throw Failure(message: "保存済みのプレイリスト管理情報と今回の出力計画を照合できません。曲順・構成・再生範囲を確認し、別の出力先を指定してください。")
+                throw Failure(message: ui("保存済みのプレイリスト管理情報と今回の出力計画を照合できません。曲順・構成・再生範囲を確認し、別の出力先を指定してください。"))
             }
             for (number, entry) in state.completed {
                 try validate(number, entry.filename)
                 guard entry.sha256.utf8.count == 64, entry.sha256.allSatisfy(\.isHexDigit) else {
-                    throw Failure(message: "完成記録のハッシュ値が不正です")
+                    throw Failure(message: ui("完成記録のハッシュ値が不正です"))
                 }
             }
         }
@@ -242,7 +242,7 @@ final class PlaylistOutput {
               (filename as NSString).deletingPathExtension == stems[ordinal - 1],
               !(filename as NSString).pathExtension.isEmpty, !filename.contains("/"),
               !filename.unicodeScalars.contains(where: { invalid.contains($0) })
-        else { throw Failure(message: "プレイリストの項目番号またはファイル名が不正です") }
+        else { throw Failure(message: ui("プレイリストの項目番号またはファイル名が不正です")) }
     }
 
     // Write and verify a new inode on the same volume. Before rename, journal
@@ -253,7 +253,7 @@ final class PlaylistOutput {
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var own = stat()
-        guard fstat(fd, &own) == 0 else { throw Failure(message: "一時ファイルを確認できません") }
+        guard fstat(fd, &own) == 0 else { throw Failure(message: ui("一時ファイルを確認できません")) }
         defer {
             try? handle.close()
             if (try? info(staged))?.st_ino == own.st_ino { _ = unlink(staged.path) }
@@ -261,13 +261,13 @@ final class PlaylistOutput {
         try handle.write(contentsOf: bytes)
         try handle.synchronize()
         guard let written = try read(staged)?.stamp, written.inode == own.st_ino,
-              written.hash == Self.hex(SHA256.hash(data: bytes)) else { throw Failure(message: "保存内容を照合できません") }
+              written.hash == Self.hex(SHA256.hash(data: bytes)) else { throw Failure(message: ui("保存内容を照合できません")) }
         guard try read(staged)?.stamp == written, try read(url)?.stamp == previous else {
-            throw Failure(message: "保存直前にファイルが変更されました: \(url.lastPathComponent)")
+            throw Failure(message: ui("保存直前にファイルが変更されました: \(url.lastPathComponent)"))
         }
         let rc = previous == nil ? renamex_np(staged.path, url.path, UInt32(RENAME_EXCL)) : rename(staged.path, url.path)
         guard rc == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard try read(url)?.stamp == written else { throw Failure(message: "保存後のファイルを確認できません: \(url.path)") }
+        guard try read(url)?.stamp == written else { throw Failure(message: ui("保存後のファイルを確認できません: \(url.path)")) }
         return written
     }
 
@@ -281,9 +281,9 @@ final class PlaylistOutput {
         guard let file = try read(copiesURL, keepBytes: true) else { return (Copies(signature: signature), nil) }
         let copies = try JSONDecoder().decode(Copies.self, from: file.bytes)
         guard copies.signature == signature else {
-            throw Failure(message: "保存待ちのコピーと出力計画が異なります。別の出力先を指定してください")
+            throw Failure(message: ui("保存待ちのコピーと出力計画が異なります。別の出力先を指定してください"))
         }
-        guard !copies.pending.isEmpty else { throw Failure(message: "保存待ちのコピー記録が空です") }
+        guard !copies.pending.isEmpty else { throw Failure(message: ui("保存待ちのコピー記録が空です")) }
         for (number, copy) in copies.pending { try validate(number, copy.filename) }
         return (copies, file.stamp)
     }
@@ -294,13 +294,13 @@ final class PlaylistOutput {
                      publishAudio: () throws -> Void) throws {
         try validate(number, filename)
         guard let stamp = try read(staged)?.stamp, stamp.inode == inode, stamp.size > 0 else {
-            throw Failure(message: "保存前の音源を確認できません: \(filename)")
+            throw Failure(message: ui("保存前の音源を確認できません: \(filename)"))
         }
         try locked { _,_ in
             // A competing exporter may already have journaled and published
             // this number while we staged it. Never replace its evidence.
             guard try info(directory.appendingPathComponent(filename)) == nil else {
-                throw Failure(message: "コピー先に同名ファイルがあります")
+                throw Failure(message: ui("コピー先に同名ファイルがあります"))
             }
             var (copies, previous) = try readCopies()
             let prepared = PreparedCopy(filename: filename, stamp: stamp)
@@ -319,7 +319,7 @@ final class PlaylistOutput {
             try validate(number, filename)
             guard let stamp = try read(directory.appendingPathComponent(filename))?.stamp, stamp.size > 0,
                   sha256 == nil || stamp.hash == sha256, inode == nil || stamp.inode == inode else {
-                throw Failure(message: "保存した音源の確認に失敗しました: \(filename)")
+                throw Failure(message: ui("保存した音源の確認に失敗しました: \(filename)"))
             }
             try locked { state, identity in
                 let entry = Entry(filename: filename, sha256: stamp.hash)
@@ -339,15 +339,15 @@ final class PlaylistOutput {
                 var reasons: [String: Int] = [:]
                 for stem in stems {
                     let number = String(stem.prefix(while: \.isNumber))
-                    reasons[omissions[number] ?? "未処理・別処理待ち", default: 0] += 1
+                    reasons[omissions[number] ?? ui("未処理・別処理待ち"), default: 0] += 1
                 }
-                summary(0, reasons: reasons, action: "対象なし")
+                summary(0, reasons: reasons, action: ui("対象なし"))
                 return
             }
             try locked { state, identity in
                 let (copies, copyStamp) = try readCopies()
                 guard publishedCopies.allSatisfy({ copies.pending[$0]?.entry == $1 || state.completed[$0] == $1 }) else {
-                    throw Failure(message: "処理途中でコピーの完成記録が変わりました")
+                    throw Failure(message: ui("処理途中でコピーの完成記録が変わりました"))
                 }
                 var included = [Int]()
                 var reasons: [String: Int] = [:]
@@ -355,46 +355,46 @@ final class PlaylistOutput {
                     let number = String(stem.prefix(while: \.isNumber))
                     let prepared = copies.pending[number]
                     guard let entry = prepared?.entry ?? state.completed[number] else {
-                        reasons[omissions[number] ?? "未処理・別処理待ち", default: 0] += 1
+                        reasons[omissions[number] ?? ui("未処理・別処理待ち"), default: 0] += 1
                         continue
                     }
                     guard let file = try read(directory.appendingPathComponent(entry.filename))?.stamp else {
-                        reasons["参照先不在", default: 0] += 1; continue
+                        reasons[ui("参照先不在"), default: 0] += 1; continue
                     }
                     if let prepared {
                         guard file == prepared.stamp, file.size > 0 else {
-                            throw Failure(message: "保存待ちの音源が変更されています: \(entry.filename)")
+                            throw Failure(message: ui("保存待ちの音源が変更されています: \(entry.filename)"))
                         }
                         state.completed[number] = entry
                     }
-                    guard file.size > 0 else { reasons["空ファイル", default: 0] += 1; continue }
+                    guard file.size > 0 else { reasons[ui("空ファイル"), default: 0] += 1; continue }
                     guard file.hash == entry.sha256 else {
-                        throw Failure(message: "完成音源が変更されています: \(entry.filename)")
+                        throw Failure(message: ui("完成音源が変更されています: \(entry.filename)"))
                     }
                     if let n = Int(number) { included.append(n) }
                 }
                 if let copyStamp {
                     try save(state, &identity)
                     guard try read(copiesURL)?.stamp == copyStamp, unlink(copiesURL.path) == 0 else {
-                        throw Failure(message: "保存待ちのコピー記録を確認・整理できません")
+                        throw Failure(message: ui("保存待ちのコピー記録を確認・整理できません"))
                     }
                 }
-                guard try read(stateURL)?.stamp == identity else { throw Failure(message:"照合中に管理情報が変わりました") }
+                guard try read(stateURL)?.stamp == identity else { throw Failure(message:ui("照合中に管理情報が変わりました")) }
                 let count = included.count
                 Events.active?.summary["playlist_ordinals"] = included
-                summary(count, reasons: reasons, action: "照合済み")
+                summary(count, reasons: reasons, action: ui("照合済み"))
             }
         } catch {
             Events.active?.issue("playlist.failed",error.localizedDescription)
-            throw Failure(message: "プレイリスト更新を完了できません: \(clean(compilation.album)) / \(clean(compilation.artist)) / \(error.localizedDescription)。完成音源は保持します")
+            throw Failure(message: ui("プレイリスト更新を完了できません: \(clean(compilation.album)) / \(clean(compilation.artist)) / \(error.localizedDescription)。完成音源は保持します"))
         }
     }
 
     private func summary(_ count: Int, reasons: [String: Int], action: String) {
         Events.active?.summary["playlist_layout"] = "compilation"
         Events.active?.summary["playlist_count"] = count
-        let details = reasons.keys.sorted().map { "\($0) \(reasons[$0]!)件" }.joined(separator: "、")
-        report("INFO プレイリスト \(action): \(clean(compilation.album)) / \(clean(compilation.artist)) / 対象 \(stems.count)件・完成 \(count)件・未完成 \(stems.count - count)件 \(details)")
+        let details = reasons.keys.sorted().map { ui("\($0) \(reasons[$0]!)件") }.joined(separator: ui("、"))
+        report(ui("INFO プレイリスト \(action): \(clean(compilation.album)) / \(clean(compilation.artist)) / 対象 \(stems.count)件・完成 \(count)件・未完成 \(stems.count - count)件 \(details)"))
     }
 }
 

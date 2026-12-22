@@ -10,7 +10,7 @@ import Glibc
     static func main() {
         func log(_ message: String) { FileHandle.standardError.write(Data((message + "\n").utf8)) }
         let args = Array(CommandLine.arguments.dropFirst())
-        if args == ["--help"] || args == ["-h"] { print("使い方: boombox-import-ytdlp [--best] [--dry-run] [--cookies-from-browser BROWSER[:PROFILE]] [--playlist NAME] [--title TITLE] [--artist ARTIST] [--album ALBUM] URL"); return }
+        if args == ["--help"] || args == ["-h"] { print(ui("使い方: boombox-import-ytdlp [--best] [--dry-run] [--cookies-from-browser BROWSER[:PROFILE]] [--playlist NAME] [--title TITLE] [--artist ARTIST] [--album ALBUM] URL")); return }
         let options: VideoOptions
         do { options = try VideoOptions.parse(args) } catch { log("ERROR " + error.localizedDescription); exit(2) }
         let cancellation = ImportCancellation()
@@ -21,7 +21,7 @@ import Glibc
                     let url = URL(fileURLWithPath: String(path)).appendingPathComponent(name)
                     if FileManager.default.isExecutableFile(atPath: url.path) { return url }
                 }
-                throw MusicImportError("必要なコマンドがありません: " + name)
+                throw MusicImportError(ui("必要なコマンドがありません: ") + name)
             }
             let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/yt-dlp/config")
             let ffmpeg = try executable("ffmpeg"), ffprobe = try executable("ffprobe")
@@ -30,16 +30,16 @@ import Glibc
                 try ImportProcesses.output(exe, args, directory: dir, input: input, timeout: dir == nil ? 120 : 3600)
             }, log: log)
             let audio = VideoAudio(ffmpeg: ffmpeg, ffprobe: ffprobe, log: log)
-            guard let executableURL = Bundle.main.executableURL else { throw MusicImportError("実行パスを確認できません") }
+            guard let executableURL = Bundle.main.executableURL else { throw MusicImportError(ui("実行パスを確認できません")) }
             let bridgeURL = executableURL.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("Resources/music_import_bridge.js")
             let bridge: MusicRequest = { action, params in
                 var request = params; request["action"] = action
                 let data = try JSONSerialization.data(withJSONObject: request)
-                if action != "inspect" { log("INFO Music操作開始: " + action) }
+                if action != "inspect" { log(ui("INFO Music操作開始: ") + action) }
                 let response = try ImportProcesses.output(URL(fileURLWithPath: "/usr/bin/osascript"), ["-l", "JavaScript", bridgeURL.path, String(decoding: data, as: UTF8.self)], timeout: 120)
                 let value = try JSONSerialization.jsonObject(with: response, options: [.fragmentsAllowed])
-                if action != "inspect" { log("INFO Music操作完了: " + action) }
+                if action != "inspect" { log(ui("INFO Music操作完了: ") + action) }
                 return value
             }
             let importer = VideoImporter(extract: downloader.extract, download: { try downloader.download(info: $0, selected: $1, work: $2) },
@@ -50,7 +50,7 @@ import Glibc
             try importer.run(options, support: support)
             if cancellation.requested() { exit(130) }
         } catch {
-            if cancellation.requested() { log("ABORT 中断しました"); exit(130) }
+            if cancellation.requested() { log(ui("ABORT 中断しました")); exit(130) }
             log("ERROR " + error.localizedDescription); exit(1)
         }
     }
