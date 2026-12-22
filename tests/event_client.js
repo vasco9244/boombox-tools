@@ -117,6 +117,8 @@ function run(argv) {
     }
     for(const file of argv.slice(2)) load(file)
     if (argv[2] === "card") return cardChecks(load)
+    const compatible = caps=>caps.schemas.includes("2.0") && caps.events.includes("convert")
+    check(!compatible({schemas:["1.0"],events:["convert"]}) && !compatible({schemas:["2.0"],events:[]}))
     const legacy = JSON.parse(read(root+"/CLI-v1.schema.json"))
     for(const name of ["query","error"]) {
         const row = JSON.parse(read(base+"/"+name+".json"))
@@ -169,6 +171,8 @@ function run(argv) {
     check(combine(load("sample"))===0,"sample")
     const warnings = events(first,"warning")
     check(warnings.length===1 && warnings[0].item_id===first[0].run_id+":13","artwork occurrence")
+    check(warnings[0].details.ordinal===13 && receive(load("take"),0).ready,"typed recording and export warnings")
+    check(!validate(schema.$defs.issue,Object.assign({},warnings[0],{details:{ordinal:"13"}}),schema),"typed detail rejection")
     warnings[0].message="Artwork not available"
     check(combine(first)===77 && receive(first,0).ready,"translated")
     // Replay only those states without a shipping writer (registration and UI).

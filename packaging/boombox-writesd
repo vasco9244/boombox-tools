@@ -552,7 +552,11 @@ main() {
     printf 'INFO 設定 %s\n' "$settings"
     order=$(/usr/bin/jq -er .order <<< "$settings")
     volume=$(/usr/bin/jq -er .volume <<< "$settings")
-    medium=$("$profile" medium "$settings") || { notify reject media.changed '媒体の接続と登録を確認してください'; return 1; }
+    medium=$("$profile" medium "$settings") || {
+        if [[ $? == 3 ]]; then notify reject media.capacity '容量と割当単位を確認してください'
+        else notify reject media.changed '媒体の接続と登録を確認してください'; fi
+        return 1
+    }
     notify medium "$medium"
     printf 'INFO 媒体 %s\n' "$medium"
     filesystem=$(/usr/bin/jq -er .format <<< "$medium")

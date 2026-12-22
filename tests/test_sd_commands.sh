@@ -203,12 +203,13 @@ bash "$root/tests/test_shuffle_flat.sh"
 # Give the deletion primitive a fixed inventory of synthetic paths, even
 # those rejected by normal eligibility (non-audio and link fixtures).
 fixture_inventory() {
-    local phase=plan cursor=0 other=0
+    local phase=plan cursor=0 other=0 retained=0 folders=0
     erase_root=$1
     erase_identity=$(stat -f '%d:%i' "$1")
     original_device=${erase_identity%%:*}
     probe_song() { return 0; }
     card_entries "$1"
+    if [[ ${1##*/} == card ]]; then [[ $retained == 5 && $folders == 3 ]] || exit 95; fi
     erase_count=$cursor
 }
 export -f fixture_inventory

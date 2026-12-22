@@ -23,6 +23,10 @@ if [[ ${1:-} == --capabilities && $# == 1 ]]; then
          "boombox-convert":["plan","convert"],"boombox-writesd":["plan"]} as $ops |
         {command:$command,version,commit,schemas,events:($ops[$command] // [])}' "$package/manifest.json"
 fi
+if [[ ${1:-} == --stream-worker && ( $name == boombox-convert || $name == boombox-writesd ) ]]; then
+    echo "ERROR 使用できない引数です" >&2
+    exit 2
+fi
 events=0 invalid=0
 if [[ ${1:-} == --events ]]; then events=1; shift; fi
 for opt in "$@"; do

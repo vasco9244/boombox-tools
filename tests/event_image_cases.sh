@@ -59,7 +59,17 @@ echo 'PASS T06 T08 T09 T10 T11 T20 same-label swap, plans, approvals, changes, i
 # Count all actual deletions, independently from the number of erased songs.
 check_large_plans() {
 cp "$work/old.mp3" many/A/200.mp3
-plan_event many allExcluded 1 --flac
+source "$here/event_probe.sh"
+install_probe "$work/hooks"
+swiftc "$here/receive.swift" -o "$work/receive"
+(
+    cd "$input/many"
+    verify_card
+    TEST_GATE="$work/permit" PATH="$work/hooks:$PATH" "$work/receive" "$out/allExcluded" "$real_cli" --events --dry-run --volume "$volume" --flac
+    [[ -s $work/permit && -d $work/permit.started && $(cat "$out/allExcluded.rc") == 1 && $(wc -c < "$out/allExcluded.stderr") -gt 262144 ]]
+    verify_card
+)
+echo 'PASS T02 writesd 201 received started and inspect while first probe blocked'
 jq -se '.[-1].data.counts.excluded==201 and all(.[];.data.stage!="media_scan" and .data.stage!="names" and .type!="entry" and .data.required_bytes==null)' "$out/allExcluded.jsonl"
 plan_event many card 0 --shuffle
 /usr/bin/osascript -l JavaScript "$here/event_client.js" "$root" "$out" card redraw again from same extra different zero allExcluded names other matched mismatch

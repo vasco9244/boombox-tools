@@ -50,7 +50,13 @@
       ]
     },
     "data": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "display_key": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   },
   "$defs": {
@@ -73,7 +79,35 @@
           "type": "boolean"
         },
         "details": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "source": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            },
+            "input_format": {
+              "type": "string"
+            },
+            "output_format": {
+              "type": "string"
+            },
+            "sample_rate_hz": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "decision": {
+              "type": "string"
+            }
+          }
         },
         "item_id": {
           "type": "string"

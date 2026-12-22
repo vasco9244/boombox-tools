@@ -62,7 +62,12 @@ final class Events {
     func issue(_ code: String, _ message: String, _ ordinal: Int? = nil,
                warning: Bool = false, retryable: Bool = false, details: EventFields = [:]) {
         var row: EventFields = ["code":code,"message":message,"retryable":retryable,"details":details]
-        if let n = ordinal ?? current { row["item_id"] = itemID(n) }
+        if let n = ordinal ?? current {
+            row["item_id"] = itemID(n)
+            var arguments = details
+            arguments["ordinal"] = n
+            row["details"] = arguments
+        }
         send(warning ? "warning":"error",row)
         if !warning && reason == nil { reason = code }
     }

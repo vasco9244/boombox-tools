@@ -26,6 +26,10 @@ for name in orphans info import-file import-ytdlp; do
     rc=0; "$bin/boombox-$name" --events >/dev/null 2>&1 || rc=$?
     [[ $rc == 2 ]]
 done
+for name in convert writesd; do
+    rc=0; "$bin/boombox-$name" --stream-worker >/dev/null 2>&1 || rc=$?
+    [[ $rc == 2 ]]
+done
 call repeated convert 2 --events
 assert repeated '.[-1].data.reason=="usage.invalid"'
 call unsupported writesd 2
@@ -117,6 +121,15 @@ assert record '.[-1].data | .counts.saved==124 and .summary.playlist_count==124'
 assert secondExport '.[-1].data.summary.playlist_ordinals==[range(1;202)]'
 cmp "normal/playlist-$id.m3u8" "reverse/playlist-$id.m3u8"
 [[ $(wc -l < "normal/playlist-$id.m3u8") -eq 202 ]]
+# Exercise the actual Float32-to-ALAC path for a missing recording cover.
+mkdir capture
+media -f lavfi -i 'aevalsrc=0.25*sin(2*PI*440*t)|0.12*sin(2*PI*400*t):s=48000:d=0.25' -c:a pcm_f32le capture/test.caf
+echo '[{"kind":"playlist","name":"Fixture","id":"C1","tracks":[{"id":"X","title":"Fixture","file":"test.caf","seconds":0.25,"protected":true}]}]' > capture/catalog.json
+call take record 0 --self-test-catalog "$work/capture" --output audio --playlist Fixture
+assert take '.[0].run_id as $id | any(.[];.type=="warning" and .data.code=="artwork.unavailable" and .data.item_id==($id+":1") and .data.details.ordinal==1) and .[-1].data.counts.saved==1'
+[[ $(shasum -a 256 'audio/001 Fixture.m4a'|cut -d" " -f1) == $(jq -r 'select(.type=="artifact")|.data.sha256' "$out/take.jsonl") ]]
+ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels,bits_per_raw_sample -of json 'audio/001 Fixture.m4a' |
+    jq -e '.streams[0]|.codec_name=="alac" and .bits_per_raw_sample=="24" and .sample_rate=="48000" and .channels==2' >/dev/null
 echo 'PASS T01 T04 T07 T17 both 201 occurrence orders, interruption and session 3 resume'
 (cd empty; call empty convert 0 --dry-run)
 assert empty '.[-1].data.reason=="empty" and any(.[];.type=="progress" and .data.total==null) and any(.[];.data.total==0)'
@@ -143,17 +156,8 @@ echo 'PASS T05 T14 T15 empty/excluded/existing/broken, literal UTF-8, missing de
 for ((i=1;i<=201;i++)); do
     if ((i<=77)); then cp silence.m4a "many/$i.m4a"; else cp fixture/plain.m4a "many/$i.m4a"; fi
 done
-export REAL_PROBE=$(command -v ffprobe)
-cat > hooks/ffprobe <<'END'
-#!/bin/bash
-if mkdir "$TEST_GATE.started" 2>/dev/null; then
-    dd if=/dev/zero bs=1024 count=256 >&2 2>/dev/null
-    for ((j=0;j<1000;j++)); do [[ ! -f $TEST_GATE ]] || break; sleep 0.01; done
-    [[ -f $TEST_GATE ]] || exit 90
-fi
-exec "$REAL_PROBE" "$@"
-END
-chmod +x hooks/ffprobe
+source "$root/tests/event_probe.sh"
+install_probe "$work/hooks"
 (cd many
     TEST_GATE="$work/open" PATH="$work/hooks:$PATH" call mp3 convert 0 --dry-run
     [[ -s $work/open && -d $work/open.started && $(wc -c < "$out/mp3.stderr") -gt 262144 ]]

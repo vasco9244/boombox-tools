@@ -46,8 +46,12 @@ if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then usage; exit 0; fi
 profile="$(dirname "$0")/boombox-config"
 settings=$("$profile" resolve convert "$@") || exit $?
 notify settings "$settings"
-dry=0
-if /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then dry=1; fi
+# A failed settings read must never turn a preview into a real conversion.
+case $(/usr/bin/jq -r .dry_run <<< "$settings") in
+    true) dry=1 ;;
+    false) dry=0 ;;
+    *) notify reject config.invalid '保存の有無を確認できません'; exit 2 ;;
+esac
 printf 'INFO 旧 work/ はそのまま残ります。書き込み前に converted/ 内の既存音源も確認してください。\nINFO 設定 %s\n' "$settings" >&2
 # Only replay validated selection options. Never run the suggested command.
 show_next_step() {

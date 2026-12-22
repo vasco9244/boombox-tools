@@ -450,4 +450,9 @@ catch where Events.active != nil {
     Events.active?.finish(rc)
     exit(rc)
 }
-catch { fputs("ERROR \(error)\n",stderr); exit(CommandLine.arguments.dropFirst().first == "resolve" ? 2:1) }
+catch {
+    fputs("ERROR \(error)\n",stderr)
+    let action = CommandLine.arguments.dropFirst().first
+    if action == "medium", (error as? Problem)?.code == "media.capacity" { exit(3) }
+    exit(action == "resolve" ? 2:1)
+}
