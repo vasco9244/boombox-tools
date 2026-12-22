@@ -129,6 +129,9 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                     if let artwork { return artwork(plan.track, staged) }
                     return Cover.library(plan.track.mediaItem,id:plan.track.id)
                 }, log:report, warning:{ stream?.coverWarning($0) })
+                if let playlist {
+                    entry = try playlist.compilation.apply(staged,ext:destination.pathExtension,ordinal:Int(plan.number)!,expected:entry)
+                }
                 if source.pathExtension.lowercased() == "mp4" {
                     guard try readAssetProtection(staged) == .unflagged, try isSurroundALAC(staged) else {
                         throw Failure(message: "書き出したファイルを保護されていない5.1ch ALACとして確認できません")
@@ -448,8 +451,10 @@ func testTrimCopy() throws {
             _ = try command("ffmpeg", ["-v","error","-f","lavfi","-i","sine=frequency=440:duration=2","-c:a","aac",other.path])
             let jpeg = try command("ffmpeg",["-v","error","-f","lavfi","-i","color=blue:s=80x64","-frames:v","1","-c:v","mjpeg","-f","image2pipe","-"])
             let png = try command("ffmpeg",["-v","error","-f","lavfi","-i","color=red:s=80x64","-frames:v","1","-c:v","png","-f","image2pipe","-"])
-            func tags(_ url:URL) throws -> Data {
-                try command("ffprobe",["-v","error","-show_entries","format_tags","-of","json",url.path])
+            func tags(_ url:URL) throws -> [String:String] {
+                let bytes = try command("ffprobe",["-v","error","-show_entries","format_tags","-of","json",url.path])
+                let output = try JSONDecoder().decode([String:[String:[String:String]]].self,from:bytes)
+                return (output["format"]?["tags"] ?? [:]).filter { !["album","album_artist","disc","track","compilation"].contains($0.key) }
             }
             for trim in [false,true] {
                 let folder = root.appendingPathComponent(trim ? "range" : "whole")
@@ -476,9 +481,8 @@ func testTrimCopy() throws {
                     guard callbacks == 4, result == (2,0,2) else { throw Failure(message:"表紙取得中の音源変更を検出できません") }
                 }
                 let names = plans.map { $0.filename }
-                let lines = try String(contentsOf:folder.appendingPathComponent("playlist-AB.m3u8"),encoding:.utf8)
                 let state = try JSONSerialization.jsonObject(with:Data(contentsOf:folder.appendingPathComponent(".playlist-AB.json"))) as? [String:Any]
-                guard lines == "#EXTM3U\n./\(names[0])\n./\(names[2])\n",
+                guard !fm.fileExists(atPath:folder.appendingPathComponent("playlist-AB.m3u8").path),
                       let entries = state?["completed"] as? [String:Any], Set(entries.keys) == ["001","003"],
                       !fm.fileExists(atPath:folder.appendingPathComponent(names[1]).path),
                       !fm.fileExists(atPath:folder.appendingPathComponent(names[3]).path) else {
@@ -494,7 +498,7 @@ func testTrimCopy() throws {
                           try art == (i == 0 ? jpeg : Cover.jpeg(png).bytes) else { throw Failure(message:"表紙前後で音声・タグ・画像が不一致") }
                 }
             }
-            print("PASS full and trimmed AAC, JPEG, PNG, staged replacement and M3U8")
+            print("PASS full and trimmed AAC, JPEG, PNG, staged replacement and compilation")
         }
         let out = root.appendingPathComponent(codec)
         try fm.createDirectory(at: out, withIntermediateDirectories: true)
@@ -613,7 +617,7 @@ func run() throws {
             Track(title: entry.0, id: String(index + 1), protected: entry.1, song: true,
                   location: fixture.appendingPathComponent("\(entry.0).m4a"))
         }
-        try exportTracks(tracks, collection: "プレイリスト: Fixture", playlistID: "Fixture", to: output, dryRun: dryRun)
+        try exportTracks(tracks, collection: "プレイリスト: Fixture", playlistID: "Fixture", playlistName:"Fixture", to: output, dryRun: dryRun)
         return
     }
     Events.active?.progress("library")
@@ -626,9 +630,9 @@ func run() throws {
     let (selected, tracks) = try choice.resolved(in: collections)
     try Events.active?.selection(selected,tracks)
     let destination = grouped ? try collectionFolder(parent: output, selected: selected, candidates: collections, create: !dryRun) : output
-    try exportTracks(tracks, collection: "\(selected.kind.label): \(selected.name)", playlistID: selected.kind == .playlist ? selected.id : nil, to: destination, dryRun: dryRun)
+    try exportTracks(tracks, collection: "\(selected.kind.label): \(selected.name)", playlistID: selected.kind == .playlist ? selected.id : nil, playlistName:selected.name, to: destination, dryRun: dryRun)
 }
-func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to output: URL, dryRun: Bool) throws {
+func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, playlistName:String, to output: URL, dryRun: Bool) throws {
     let plans = try makePlans(tracks)
     if let e = Events.active {
         e.progress("inspect",plans.count,plans.count,"tracks")
@@ -639,9 +643,9 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
     }
     for plan in plans where plan.source != nil { try validateBounds(plan.track) }
     report("INFO \(collection) / 対象曲数: \(plans.count)")
-    let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: collection, tracks: tracks, output: output) }
+    let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: playlistName, tracks: tracks, output: output) }
     if dryRun {
-        playlist?.preview()
+        try playlist?.preview()
         report("INFO コピーは行いません。番号は選択した対象全体の通し番号です。")
         for plan in plans {
             if let e = Events.active {

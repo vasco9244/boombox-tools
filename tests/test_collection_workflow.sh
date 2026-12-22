@@ -1,6 +1,12 @@
 #!/bin/bash
 # Use the packaged CLI and real files. Only library input and captured PCM/ALAC are synthetic.
 set -euo pipefail
+same_audio() {
+    local a b
+    a=$(ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -c copy -f hash -hash sha256 -)
+    b=$(ffmpeg -nostdin -v error -i "$2" -map 0:a:0 -c copy -f hash -hash sha256 -)
+    [[ $a == SHA256=* && "$a" == "$b" ]]
+}
 pkg=${BOOMBOX_TEST_PACKAGE:?}
 bin=$(cd "$pkg/bin" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/collection-workflow.XXXXXXXX")
@@ -125,12 +131,12 @@ mkdir "$work/invalid-destination"
     call export --playlist 選曲 ./-h
     call record --output ./-h --playlist-id "$p"
     for pair in '001 First' '002 Second' '003 Third'; do
-        cmp "$fixture/${pair#* }.m4a" "./-h/$pair.m4a"
+        same_audio "$fixture/${pair#* }.m4a" "./-h/$pair.m4a"
     done
     for command in export record; do
         call "$command" --playlist 選曲-hits -holiday-mix
     done
-    cmp "./-h/playlist-$p.m3u8" "./-holiday-mix/playlist-00000000000000C4.m3u8"
+    diff <(jq -r '.completed[].filename' "./-h/.playlist-$p.json"|sort) <(jq -r '.completed[].filename' "./-holiday-mix/.playlist-00000000000000C4.json"|sort)
 )
 echo "PASS leading help, misplaced flags rejected before output, literal ./-h and hyphenated names"
 
@@ -283,7 +289,7 @@ pass "6/8 two distinct album folders with original numbered pre-conversion audio
 dest="$out/選曲"
 call record --collection-folder --playlist-id "$p" "$out"
 call export --collection-folder --playlist-id "$p" "$out"
-for pair in '001 First' '002 Second' '003 Third'; do cmp "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
+for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
 [[ $(find "$dest" -name '*.m4a' | wc -l) -eq 3 ]]
 pass "7/8 mixed-album playlist exports 001/003 and records 002 into one named folder"
 
@@ -296,7 +302,7 @@ done
 [[ -z $(ls -A "$work/outside") ]]
 call export --collection-folder --playlist-id "$edge" "$work/unsafe"
 [[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]]
-for pair in '001 First' '002 Second' '003 Third'; do cmp "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
+for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
 mkdir "$work/flat"
 (cd "$work/flat"; call export --playlist-id "$p"; call record --playlist-id "$p")
 for pair in '001 First' '002 Second' '003 Third'; do cmp "$dest/$pair.m4a" "$work/flat/$pair.m4a"; done
@@ -306,7 +312,7 @@ for directory in "$dest" "$work/flat"; do
     call record --dry-run --resume "${sessions[0]}" > "$proof/resume-dry.txt"
     grep -q '002 SKIP .*完成済み' "$proof/resume-dry.txt"
     call record --resume "${sessions[0]}"
-    cmp "$fixture/Second.m4a" "$directory/002 Second.m4a"
+    same_audio "$fixture/Second.m4a" "$directory/002 Second.m4a"
     rejected 2 call record --collection-folder --resume "${sessions[0]}"
 done
 # Model an interrupted session with one still-unrecorded track using only our temporary fixture.

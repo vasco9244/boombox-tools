@@ -81,6 +81,7 @@ for attempt in 1 2; do
     if [[ $attempt == 1 ]]; then shasum -a 256 exported/*.m4a > original; else shasum -a 256 -c original; fi
     front 'exported/001 First.m4a'
     art 'exported/001 First.m4a' | cmp - png-alac.m4a.jpg
-    cmp 'exported/003 Third.m4a' input/alac.m4a
+    [[ $(audio 'exported/003 Third.m4a') == "$(audio input/alac.m4a)" ]]
+    art 'exported/003 Third.m4a' | cmp - pic.jpg
 done
 echo 'PASS packaged export JPEG, unchanged copy and repeat'

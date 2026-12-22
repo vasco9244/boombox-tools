@@ -731,6 +731,7 @@
                 ],
                 "properties": {
                   "kind": {
+                    "$comment": "m3u8 describes historical 1.2 effects only. Compilation outputs have no playlist file.",
                     "enum": [
                       "log",
                       "order",
@@ -770,6 +771,7 @@
         "summary": {
           "type": "object",
           "properties": {
+            "playlist_layout": { "const": "compilation" },
             "inputs": {
               "type": "integer",
               "minimum": 0

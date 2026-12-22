@@ -164,7 +164,7 @@ enum Cover {
     private static func atom(_ name:String,_ body:Data) throws -> Data {
         try number(body.count+8) + Data(name.utf8) + body
     }
-    private static func movie(_ data:Data,_ prepare:Prepare) throws -> Data? {
+    static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil) throws -> Data? {
         let top = try atoms(data,0..<data.count)
         guard top.filter({$0.type=="moov"}).count == 1, let moov = top.first(where:{$0.type=="moov"}),
               top.contains(where:{$0.type=="mdat"}), !top.contains(where:{$0.type=="moof"}) else { throw Issue.unsupported }
@@ -175,7 +175,20 @@ enum Cover {
             guard found.count <= 1 else { throw Issue.unsupported }
             let old = found.first?.range ?? region.upperBound..<region.upperBound
             let body:Data
-            if name == "covr" {
+            if name == "ilst", let fields {
+                // FourCCs such as ©alb use single-byte Mac Roman, not UTF-8.
+                let start = old.isEmpty ? old.upperBound : old.lowerBound + 8
+                var items = Data()
+                for item in try atoms(data,start..<old.upperBound) {
+                    let key = data.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
+                    if fields[key] == nil { items += data[item.range] }
+                }
+                for key in fields.keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+                    let entry = try atom("data",fields[key]!)
+                    items += try number(entry.count+8) + key + entry
+                }
+                body = items
+            } else if name == "covr" {
                 let children = old.isEmpty ? [] : try atoms(data,old.lowerBound+8..<old.upperBound)
                 guard children.isEmpty || children.first?.type == "data" else { throw Issue.unsupported }
                 let first = children.first?.range

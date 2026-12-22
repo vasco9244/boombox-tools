@@ -173,6 +173,8 @@ function checkSelection(rows,rc,command,op) {
               remaining===recordable-completed,"record remaining")
         if (!rc && !preview && !sample) check(remaining===0,"unfinished recording")
     }
+    if (summary.playlist_layout==="compilation")
+        check(!effects.some(e=>e.kind==="m3u8") && !("playlist_path" in summary),"obsolete playlist publication")
     if ("playlist_ordinals" in summary)
         check(new Set(summary.playlist_ordinals).size===summary.playlist_count &&
               summary.playlist_ordinals.length===summary.playlist_count &&
@@ -631,7 +633,7 @@ function handoffChecks(schema,load) {
         final(rows).artifacts[index][key]=value
     }
     const first=final(exported).artifacts
-    check(songs(exported)[0].id===songs(exported)[1].id && first[0].sha256===first[1].sha256 &&
+    check(songs(exported)[0].id===songs(exported)[1].id && first[0].sha256!==first[1].sha256 &&
         first[0].path!==first[1].path,"distinct outputs for repeated track")
     const faults=[
         ["selection-zero",take,r=>selection(r).tracks=0],

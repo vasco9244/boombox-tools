@@ -82,13 +82,20 @@ func validated(_ input: Fields, draft: Bool = false) throws -> Fields {
 struct Profiles {
     var standard = ""
     var entries: [String:Fields] = [:]
-    var content: Fields { ["schema_version":1, "default_profile":standard, "profiles":entries] }
+    var preferences = Preferences()
+    var content: Fields {
+        var root: Fields = ["schema_version":1, "default_profile":standard, "profiles":entries]
+        root["language"] = preferences.language
+        root["playlist_album_artist"] = preferences.playlist_album_artist
+        return root
+    }
     init(_ data: Data?) throws {
         guard let data else { return }
         let root = try object(data)
-        guard root.count == 3, integer(root["schema_version"]) == 1,
+        guard Set(root.keys).isSubset(of:["schema_version","default_profile","profiles","language","playlist_album_artist"]), integer(root["schema_version"]) == 1,
               let name = root["default_profile"] as? String, let profiles = root["profiles"] as? [String:Fields],
               name.isEmpty || profiles[name] != nil else { throw Problem("schema_version / default_profile / profiles を確認してください") }
+        do { preferences = try Preferences.parse(root) } catch { throw Problem(error.localizedDescription) }
         standard = name
         for (k,v) in profiles {
             guard safeName(k), v["format"] != nil else { throw Problem("プロファイル名または format が不正です") }
@@ -101,24 +108,11 @@ struct Profiles {
     }
 }
 let environment = ProcessInfo.processInfo.environment
-let home = environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
-let base = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home + "/.config"
-let configDir = URL(fileURLWithPath: base).appendingPathComponent("boombox-tools")
-let configURL = configDir.appendingPathComponent("config.json")
-
+let configURL = personalURL
+let configDir = configURL.deletingLastPathComponent()
 func readConfig(_ file: URL) throws -> Data? {
-    var st = stat()
-    if lstat(file.deletingLastPathComponent().path, &st) == 0, st.st_mode & S_IFMT != S_IFDIR { throw Problem("設定ディレクトリがリンクです") }
-    let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    if fd == -1 && errno == ENOENT { return nil }
-    guard fd >= 0 else {
-        if errno == EACCES || errno == EPERM { throw Problem("設定の読み取り権限を確認してください","permission.denied") }
-        throw Problem("設定ファイルを開けません")
-    }
-    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    defer { try? handle.close() }
-    guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= 1048576 else { throw Problem("設定は1MiB以下の通常ファイルにしてください") }
-    return try handle.readToEnd() ?? Data()
+    do { return try readPersonalFile(file) }
+    catch { throw Problem(error.localizedDescription, (error as? PreferenceError)?.denied == true ? "permission.denied":"config.invalid") }
 }
 func save(_ db: Profiles, original: Data?) throws {
     let data = Data((try json(db.content, pretty:true) + "\n").utf8)
@@ -177,18 +171,43 @@ func configure(_ args:[String]) throws {
     if args == ["--path"] { print(configURL.path); return }
     let original = try readConfig(configURL)
     if args == ["--reset"] {
-        guard try ask("\(configURL.path) の全プロファイルと標準設定を初期化します。音源・媒体は変更しません。RESET と入力") == "RESET" else { return }
+        guard try ask("\(configURL.path) の全プロファイル・言語・アルバムアーティスト・標準設定を初期化します。音源・媒体は変更しません。RESET と入力") == "RESET" else { return }
         if original != nil { try save(Profiles(nil),original:original) }
         return
     }
     var db = try Profiles(original)
     var cmd = args
     if cmd.isEmpty {
-        let op = try ask("list 一覧 / show 表示 / new 作成 / edit 編集 / delete 削除 / use 標準 / register 媒体登録 / Enter 中止")
+        let op = try ask("list 一覧 / show 表示 / new 作成 / edit 編集 / delete 削除 / use 標準 / register 媒体登録 / preferences 個人設定 / artist 選曲者 / language 言語 / Enter 中止")
         if op.isEmpty { return }
-        guard ["list","show","new","edit","delete","use","register"].contains(op) else { throw Problem("操作が不明です") }
+        guard ["list","show","new","edit","delete","use","register","preferences","artist","language"].contains(op) else { throw Problem("操作が不明です") }
         cmd = ["--" + op]
-        if op != "list" { cmd.append(try ask("プロファイル名", op == "new" ? "" : db.standard)) }
+        if op == "artist" {
+            let current = db.preferences.playlist_album_artist
+            let suggestion = current ?? NSFullUserName()
+            let name = try ask("アルバムアーティスト（候補: \(suggestion) / 別名も可 / Enter 中止）")
+            guard !name.isEmpty, try ask("\(name) を音源のタグに保存しますか y/n") == "y" else { return }
+            cmd = ["--playlist-album-artist", name]
+        } else if op == "language" {
+            cmd = ["--set-language",try ask("language: auto / ja / en")]
+        } else if op != "list" && op != "preferences" { cmd.append(try ask("プロファイル名", op == "new" ? "" : db.standard)) }
+    }
+    if cmd == ["--preferences"] {
+        print(try json(["language": db.preferences.language ?? "auto", "playlist_album_artist":db.preferences.artist,
+                        "artist_configured":db.preferences.playlist_album_artist != nil],pretty:true))
+        return
+    }
+    if cmd == ["--clear-language"] || cmd == ["--clear-playlist-album-artist"] ||
+       (cmd.count == 2 && ["--set-language","--playlist-album-artist"].contains(cmd[0])) {
+        switch cmd[0] {
+        case "--clear-language": db.preferences.language = nil
+        case "--clear-playlist-album-artist": db.preferences.playlist_album_artist = nil
+        case "--set-language": db.preferences.language = cmd[1]
+        default: db.preferences.playlist_album_artist = cmd[1]
+        }
+        try save(db,original:original)
+        print("INFO 保存しました \(configURL.path)")
+        return
     }
     if cmd == ["--list"] {
         for key in db.entries.keys.sorted() { print(key == db.standard ? "*" : "-",key) }
@@ -238,6 +257,7 @@ func configure(_ args:[String]) throws {
             db.entries[key] = p
         }
         if db.standard.isEmpty { db.standard = incoming.standard }
+        // A shared device profile must not silently change the owner or language.
     default: throw Problem("操作が不明です。--help を確認してください")
     }
     try save(db,original:original)

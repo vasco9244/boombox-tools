@@ -1162,7 +1162,7 @@ struct FinishedRecording: Codable {
     var verifiedRange: PlaybackBounds? = nil
 
     func verifyRange(for song: Song, required: Bool) throws {
-        // Sessions without a playlist signature cannot update the M3U8 file.
+        // Sample recordings never count as completed tracks.
         if !required && verifiedRange == nil { return }
         guard song.planned.valid, verifiedRange == song.planned else {
             let actual = verifiedRange?.description ?? "照合記録なし"
@@ -1181,6 +1181,7 @@ struct RecordingSession: Codable {
     let playlistID: String
     var sourceKind: String? = nil
     var playlistSignature: String? = nil
+    var compilation: Compilation? = nil
     let tracks: [ResumeTrack]
     let ordinals: [Int]
     var destination: RecordingDestination?
@@ -2148,7 +2149,7 @@ func run() throws {
                   location: source.appendingPathComponent(title + ".m4a"))
         }
         let playlist = options.seconds == nil ? try PlaylistOutput(id: "Fixture", name: "Fixture", tracks: tracks, output: folder) : nil
-        if options.dryRun { playlist?.preview(); print("002 RECORD Second"); return }
+        if options.dryRun { try playlist?.preview(); print("002 RECORD Second"); return }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         try requireFreeRecordingName(folder.appendingPathComponent(filename))
         let layout = try RecordingLayout.create(in: folder)
@@ -2156,6 +2157,8 @@ func run() throws {
         defer { layout.cleanEmptyWorkspace() }
         let file = layout.workspace.appendingPathComponent(filename)
         try fm.copyItem(at: URL(fileURLWithPath: path), to: file)
+        try playlist?.begin()
+        _ = try playlist?.compilation.apply(file,ext:"m4a",ordinal:2)
         let pending = try pendingRecording(file, number: "002", layout: layout, verifiedRange: nil)
         var session = RecordingSession(playlistID: "Fixture", tracks: [], ordinals: [2],
                                        destination: layout.destination, sidecars: layout.sidecars, pending: pending)
@@ -2257,8 +2260,9 @@ func run() throws {
     } else { parent = requested }
     var playlist: PlaylistOutput?
     if selected.kind == .playlist {
-        if loadedSession != nil && loadedSession?.playlistSignature == nil {
-            report("INFO 再開情報にプレイリストの照合記録がなく、再生範囲を確認できないため、M3U8を更新しません。")
+        if let session = loadedSession, session.playlistSignature == nil ||
+            (session.compilation == nil && (session.pending != nil || session.finished.values.contains(where:{ !$0.sample }))) {
+            throw Failure(message:"旧形式の再開情報です。別の出力先を指定してください")
         } else {
             playlist = try PlaylistOutput(id: selected.id, name: selected.name, tracks: items, output: parent)
             if let saved = loadedSession?.playlistSignature, saved != playlist?.signature {
@@ -2284,7 +2288,7 @@ func run() throws {
         }
     }
     if options.dryRun {
-        if options.seconds == nil { playlist?.preview() }
+        if options.seconds == nil { try playlist?.preview() }
         var matched = 0
         for song in chosen {
             try cancellation.check()
@@ -2318,6 +2322,10 @@ func run() throws {
     }
     var summary = ""
     try withPlaylist(options.seconds == nil ? playlist : nil) {
+        if let frozen = loadedSession?.compilation, frozen != playlist?.compilation,
+           loadedSession?.pending != nil || loadedSession?.finished.values.contains(where:{ !$0.sample }) == true {
+            throw Failure(message:"再開時にアルバム情報が変わりました")
+        }
         summary = try recordSelection(ffmpeg: ffmpeg, options: options, catalog: catalog, selected: selected, items: items,
                                       songs: songs, chosen: chosen, parent: parent, resumeLayout: resumeLayout,
                                       loadedBytes: loadedBytes, loadedSession: loadedSession, playlist: playlist)
@@ -2391,7 +2399,8 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     report("INFO --resume の指定先: \(layout.journal.path)")
     if let target { report("INFO 入力: \(target.name) / \(target.sampleRate) Hz / ALAC .m4a") }
     else { report("INFO 入力: Musicのみ / ALAC .m4a") }
-    var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
+    var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, compilation: playlist?.compilation, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
+    if options.seconds == nil { session.compilation = playlist?.compilation }
     let stream = Events.active
     stream?.summary["session_version"] = session.version
     let targetCount = chosen.filter { $0.recordingSkipReason == nil }.count
@@ -2506,6 +2515,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                 }
                 try cancellation.check()
                 if options.seconds == nil {
+                    _ = try playlist?.compilation.apply(staged,ext:"m4a",ordinal:song.ordinal)
                     let pending = try pendingRecording(staged, number: number, layout: layout, verifiedRange: verified)
                     session.pending = pending
                     try saveLog()

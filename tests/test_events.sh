@@ -134,9 +134,10 @@ assert resume 'any(.[];.type=="progress" and .data.stage=="record" and .data.tot
 workflow record record reverse 0
 workflow secondExport export reverse 0
 assert record '.[-1].data | .counts.saved==124 and .summary.playlist_count==124'
-assert secondExport '.[-1].data.summary.playlist_ordinals==[range(1;202)]'
-cmp "normal/playlist-$id.m3u8" "reverse/playlist-$id.m3u8"
-[[ $(wc -l < "normal/playlist-$id.m3u8") -eq 202 ]]
+assert secondExport '.[-1].data.summary.playlist_layout=="compilation" and .[-1].data.summary.playlist_ordinals==[range(1;202)]'
+diff <(jq -S . "normal/.playlist-$id.json") <(jq -S . "reverse/.playlist-$id.json")
+jq -e '.completed|length==201' "normal/.playlist-$id.json"
+[[ -z $(find normal reverse -iname '*.m3u8') ]]
 # Exercise the actual Float32-to-ALAC path for a missing recording cover.
 mkdir capture
 media -f lavfi -i 'aevalsrc=0.25*sin(2*PI*440*t)|0.12*sin(2*PI*400*t):s=48000:d=0.25' -c:a pcm_f32le capture/test.caf
