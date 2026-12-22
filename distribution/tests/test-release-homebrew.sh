@@ -207,8 +207,15 @@ for candidate in "${cases[@]}"; do
         echo "PASS individual formula trust and reinstall $product $version"
     else
         mkdir -p "$work/config/boombox-tools"
-        printf '%s\n' '{"schema_version":1,"default_profile":"Before","profiles":{"Before":{"format":"mp3"}}}' > "$work/before.json"
-        cp -n "$work/before.json" "$work/config/boombox-tools/config.json"
+        # Preserve the settings actually imported by the earlier version.
+        if [[ $previous == 1.0.1 ]]; then
+            printf '%s\n' '{"schema_version":1,"default_profile":"Before","profiles":{"Before":{"format":"mp3"}}}' > "$work/before.json"
+            cp -n "$work/before.json" "$work/config/boombox-tools/config.json"
+        else
+            client "$prefix/bin/boombox-config" --show Before | jq -e '.format=="mp3"' >/dev/null
+            cmp "$work/expected-profile" "$work/config/boombox-tools/config.json"
+            cp "$work/expected-profile" "$work/before.json"
+        fi
         b upgrade "$ref"
         cmp "$work/before.json" "$work/config/boombox-tools/config.json"
         check
@@ -218,7 +225,9 @@ for candidate in "${cases[@]}"; do
         current=$(client "$cfg" --path)
         [[ $current == "$work/config/boombox-tools/config.json" ]]
         if [[ -z $previous ]]; then [[ ! -e $current ]]; else client "$cfg" --show Before | jq -e '.format=="mp3"' >/dev/null; fi
-        printf '%s\n' '{"schema_version":1,"default_profile":"Player","profiles":{"Player":{"format":"mp3"}}}' > "$work/fixture.json"
+        profile=Player
+        if [[ -z $previous && ${#cases[@]} == 2 ]]; then profile=Before; fi
+        jq -n --arg profile "$profile" '{schema_version:1,default_profile:$profile,profiles:{($profile):{format:"mp3"}}}' > "$work/fixture.json"
         client "$cfg" --import "$work/fixture.json"
         cp "$current" "$work/expected-profile"
         b reinstall "$ref"
@@ -242,7 +251,7 @@ if [[ $installed == true ]]; then
     /usr/bin/shasum -a 256 "$site/assets/$tag/$bottle" > "$work/final-bottle.sha256"
     printf '%s\t%s\t%s\n' "$product" "$version" "$commit" > "$work/final-commit.tsv"
     for suite in profiles cover mp3_peak mp3_peak_failures mp3_input aac conversion_integrity; do
-        client /usr/bin/env BOOMBOX_TEST_PACKAGE="$keg/libexec" /bin/bash "$work/source/tests/test_$suite.sh" \
+        client /usr/bin/env XDG_CONFIG_HOME="$work/test-$suite" BOOMBOX_TEST_PACKAGE="$keg/libexec" /bin/bash "$work/source/tests/test_$suite.sh" \
             2>&1 | tee "$work/$suite.log"
     done
     client /bin/bash "$work/source/tests/test_scrb2_image.sh" --collisions "$keg/bin/boombox-writesd" "$work/collisions" \
