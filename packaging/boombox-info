@@ -2,7 +2,8 @@
 
 if (( $# == 1 )) && [[ "$1" == --help || "$1" == -h ]]; then
     print -r -- "使い方: ${0:t}
-macOSの「ミュージック」で選択した1曲の情報を表示します。"; exit 0
+macOSの「ミュージック」で選択した1曲の情報を表示します。
+--capabilities  対応する操作と通信仕様をJSONで表示します。逐次出力は未対応です。"; exit 0
 fi
 if (( $# != 0 )); then print -u2 -- 'ERROR 引数は指定できません。'; exit 2; fi
 if ! result=$(/usr/bin/osascript <<'APPLESCRIPT'

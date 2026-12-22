@@ -30,7 +30,7 @@ for f in scripts/*.sh packaging/*.sh packaging/boombox-{convert,writesd,info} te
 done
 bash tests/check-cli.sh
 plutil -lint -- packaging/plists/*.plist
-jq -e 'type=="object"' CLI-v1.schema.json >/dev/null
+jq -e 'type=="object"' CLI-v1.schema.json CLI-v2.schema.json >/dev/null
 export MACOSX_DEPLOYMENT_TARGET=27.0
 bash scripts/build-package.sh "$stage/package" "$version" >"$stage/build.log" 2>&1
 bash packaging/create-public-archive.sh "$stage/$archive" "$stage/package" Helpers Resources bin libexec manifest.json
@@ -41,6 +41,8 @@ mkdir "$stage/expanded"
 bash packaging/unpack.sh "$stage/$archive" "$digest" "$stage/expanded"
 bash packaging/verify.sh "$stage/expanded" --build-audit
 export BOOMBOX_TEST_PACKAGE="$stage/expanded"
+export BOOMBOX_EVIDENCE="$stage/evidence"
+mkdir "$BOOMBOX_EVIDENCE"
 bash tests/run.sh >"$stage/tests.log" 2>&1
 [[ $(git -C "$root" rev-parse HEAD) == "$sha" && -z $(git -C "$root" status --porcelain) && -z $(git status --porcelain) ]] || exit 1
 jq -e --arg sha "$sha" --arg version "$version" '.commit==$sha and .version==$version and .dirty==false' "$stage/expanded/manifest.json" >/dev/null

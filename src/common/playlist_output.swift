@@ -343,6 +343,7 @@ final class PlaylistOutput {
                 let recovering = state.pending != nil
                 state.published = prior
                 state.pending = nil
+                var included = [Int]()
                 var lines = ["#EXTM3U"], reasons: [String: Int] = [:]
                 for stem in stems {
                     let number = String(stem.prefix(while: \.isNumber))
@@ -364,6 +365,7 @@ final class PlaylistOutput {
                     guard file.hash == entry.sha256 else {
                         throw Failure(message: "完成音源が変更されています: \(entry.filename)")
                     }
+                    if let n = Int(number) { included.append(n) }
                     lines.append("./" + entry.filename)
                 }
                 if let copyStamp {
@@ -383,6 +385,7 @@ final class PlaylistOutput {
                         state.pending = staged
                         try save(state, &identity)
                     }
+                    Events.active?.effects.append(["kind":"m3u8","path":playlistURL.path,"state":"changed"])
                     state.published = final
                     state.pending = nil
                     try save(state, &identity)
@@ -394,14 +397,18 @@ final class PlaylistOutput {
                     if recovering { try save(state, &identity) }
                 }
                 if count == 0 { report("WARN M3U8の参照先がすべて欠落または空のため参照行を除きました") }
+                Events.active?.summary["playlist_ordinals"] = included
                 summary(count, reasons: reasons, action: "照合済み")
             }
         } catch {
+            Events.active?.issue("playlist.failed",error.localizedDescription)
             throw Failure(message: "M3U8更新を完了できません: \(name) / \(playlistURL.path) / \(error.localizedDescription)。完成音源は保持します")
         }
     }
 
     private func summary(_ count: Int, reasons: [String: Int], action: String) {
+        Events.active?.summary["playlist_path"] = playlistURL.path
+        Events.active?.summary["playlist_count"] = count
         let details = reasons.keys.sorted().map { "\($0) \(reasons[$0]!)件" }.joined(separator: "、")
         report("INFO M3U8 \(action): \(name) / \(playlistURL.path) / 対象 \(stems.count)件・掲載 \(count)件・未掲載 \(stems.count - count)件 \(details)")
     }

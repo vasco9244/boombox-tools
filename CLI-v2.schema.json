@@ -1,0 +1,789 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Boombox Tools 2.0 JSON Lines event",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "command",
+    "run_id",
+    "seq",
+    "type",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "2.0"
+    },
+    "command": {
+      "enum": [
+        "boombox-tracks",
+        "boombox-record",
+        "boombox-export",
+        "boombox-config",
+        "boombox-convert",
+        "boombox-writesd"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "type": {
+      "enum": [
+        "started",
+        "progress",
+        "plan",
+        "settings",
+        "entry",
+        "item_finished",
+        "artifact",
+        "stop_requested",
+        "warning",
+        "error",
+        "result",
+        "verification"
+      ]
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "issue": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "retryable",
+        "details"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "details": {
+          "type": "object"
+        },
+        "item_id": {
+          "type": "string"
+        }
+      }
+    },
+    "started": {
+      "type": "object",
+      "required": [
+        "operation"
+      ],
+      "properties": {
+        "operation": {
+          "enum": [
+            "selection",
+            "plan",
+            "export",
+            "record",
+            "test",
+            "resume",
+            "convert",
+            "list",
+            "show",
+            "resolve",
+            "validate",
+            "check-medium",
+            "invalid"
+          ]
+        }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "required": [
+        "stage",
+        "completed",
+        "total",
+        "unit"
+      ],
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "unit": {
+          "enum": [
+            "items",
+            "tracks",
+            "seconds",
+            "bytes"
+          ]
+        }
+      }
+    },
+    "plan": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "settings"
+          ],
+          "properties": {
+            "settings": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "medium"
+          ],
+          "properties": {
+            "medium": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "selection",
+            "collection_id",
+            "kind",
+            "tracks"
+          ],
+          "properties": {
+            "selection": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "collection_id": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "playlist",
+                "album"
+              ]
+            },
+            "tracks": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "item_id",
+            "ordinal",
+            "occurrence",
+            "id",
+            "title",
+            "action",
+            "reason_code"
+          ],
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "occurrence": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            },
+            "reason_code": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "tracks",
+            "directories",
+            "bytes",
+            "formats",
+            "plan_id",
+            "approval"
+          ],
+          "properties": {
+            "tracks": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "directories": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "formats": {
+              "type": "object"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+            },
+            "approval": {
+              "const": "not_requested"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "erase_files",
+            "erase_directories",
+            "retained",
+            "other"
+          ],
+          "properties": {
+            "erase_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "erase_directories": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "retained": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "other": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "available_bytes",
+            "required_bytes"
+          ],
+          "properties": {
+            "available_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "required_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "profiles",
+        "default_profile",
+        "selection",
+        "overrides",
+        "resolved",
+        "registered",
+        "medium_status"
+      ],
+      "properties": {
+        "profiles": {
+          "type": "object"
+        },
+        "default_profile": {
+          "type": "string"
+        },
+        "selection": {
+          "enum": [
+            "builtin",
+            "default",
+            "explicit",
+            "draft"
+          ]
+        },
+        "overrides": {
+          "type": "object"
+        },
+        "resolved": {
+          "type": "object"
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "medium_status": {
+          "enum": [
+            "unchecked",
+            "unregistered",
+            "matched",
+            "mismatch"
+          ]
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "action",
+        "path",
+        "kind",
+        "identity",
+        "fingerprint"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "erase",
+            "retain"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "l",
+            "d",
+            "f"
+          ]
+        },
+        "identity": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        }
+      }
+    },
+    "item_finished": {
+      "type": "object",
+      "required": [
+        "item_id",
+        "ordinal",
+        "state",
+        "reason_code"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": [
+            "saved",
+            "matched",
+            "sample",
+            "excluded",
+            "planned",
+            "existing",
+            "skipped",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "reason_code": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action": {
+          "enum": [
+            "export",
+            "record",
+            "excluded",
+            "review",
+            "copy",
+            "encode",
+            "exclude",
+            "unknown"
+          ]
+        },
+        "occurrence": {
+          "type": "string"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "required": [
+        "item_id",
+        "path",
+        "kind",
+        "verified"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "audio",
+            "sample"
+          ]
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "occurrence": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "stop_requested": {
+      "type": "object",
+      "required": [
+        "signal"
+      ],
+      "properties": {
+        "signal": {
+          "enum": [
+            2,
+            15
+          ]
+        }
+      }
+    },
+    "warning": {
+      "$ref": "#/$defs/issue"
+    },
+    "error": {
+      "$ref": "#/$defs/issue"
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "status",
+        "reason",
+        "exit_code",
+        "counts",
+        "artifacts",
+        "effects",
+        "summary"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "success",
+            "failed",
+            "partial",
+            "cancelled"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "state",
+                  "deleted",
+                  "copied"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "sd_write"
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "unchanged",
+                      "changed",
+                      "unknown"
+                    ]
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "copied": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "log",
+                      "order",
+                      "session",
+                      "m3u8"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "state"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "settings_restore"
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "failed",
+                      "restored",
+                      "not_required"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "summary": {
+          "type": "object"
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "over": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "peak_dbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item_id",
+        "attempt",
+        "samples",
+        "over",
+        "peak_dbfs"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "started"
+        },
+        "data": {
+          "$ref": "#/$defs/started"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "progress"
+        },
+        "data": {
+          "$ref": "#/$defs/progress"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "plan"
+        },
+        "data": {
+          "$ref": "#/$defs/plan"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "settings"
+        },
+        "data": {
+          "$ref": "#/$defs/settings"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "entry"
+        },
+        "data": {
+          "$ref": "#/$defs/entry"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "item_finished"
+        },
+        "data": {
+          "$ref": "#/$defs/item_finished"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "artifact"
+        },
+        "data": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stop_requested"
+        },
+        "data": {
+          "$ref": "#/$defs/stop_requested"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "warning"
+        },
+        "data": {
+          "$ref": "#/$defs/warning"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "data": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "result"
+        },
+        "data": {
+          "$ref": "#/$defs/result"
+        }
+      }
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "verification"
+        },
+        "data": {
+          "$ref": "#/$defs/verification"
+        }
+      }
+    }
+  ]
+}

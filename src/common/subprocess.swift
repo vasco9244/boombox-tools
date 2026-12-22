@@ -21,7 +21,8 @@ enum ImportProcesses {
 }
 struct ImportProcessError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let timedOut: Bool
+    init(_ message: String, timedOut: Bool = false) { self.message = message; self.timedOut = timedOut }
     var errorDescription: String? { message }
 }
 
@@ -95,7 +96,7 @@ final class ImportStream {
 
     private func check() throws {
         if cancelled() || ImportProcesses.interrupted() { throw ImportProcessError("\(name) を中断しました") }
-        if ProcessInfo.processInfo.systemUptime >= deadline { throw ImportProcessError("\(name) がタイムアウトしました") }
+        if ProcessInfo.processInfo.systemUptime >= deadline { throw ImportProcessError("\(name) がタイムアウトしました",timedOut:true) }
     }
 
     private func feed() throws {

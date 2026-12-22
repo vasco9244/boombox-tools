@@ -119,9 +119,9 @@ func collectionChoice(_ labels: [String], interactive: Bool = isatty(STDIN_FILEN
 func filteredCollections(_ all: [MusicCollection], kind: CollectionKind?, id: String?, name: String?) -> [MusicCollection] {
     all.filter { (kind == nil || $0.kind == kind) && (id == nil || $0.id == id) && (name == nil || $0.name == name) }
 }
-func chooseCollection(_ all: [MusicCollection], kind: CollectionKind?, id: String?, name: String?) throws -> MusicCollection {
+func chooseCollection(_ all: [MusicCollection], kind: CollectionKind?, id: String?, name: String?, interactive: Bool = isatty(STDIN_FILENO) != 0) throws -> MusicCollection {
     let matches = filteredCollections(all, kind: kind, id: id, name: name)
-    return matches[try collectionChoice(matches.map { $0.description })]
+    return matches[try collectionChoice(matches.map { $0.description }, interactive: interactive)]
 }
 func selectCollectionKind(_ current: inout CollectionKind?, _ desired: CollectionKind) throws {
     guard current == nil || current == desired else { throw Failure(message: "--albumと--playlistは併用できません", exitCode: 2) }

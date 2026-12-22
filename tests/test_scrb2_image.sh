@@ -4,7 +4,7 @@ set -euo pipefail
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
     --playlist) [[ $# == 4 ]]; audio=$(cd "$3" && pwd -P); out=$4 ;;
-    --collisions) [[ $# == 3 ]]; out=$3 ;;
+    --collisions|--events) [[ $# == 3 ]]; out=$3 ;;
     *) fail 'usage: --collisions WRITE NEW_EVIDENCE | --playlist WRITE MP3_DIRECTORY NEW_EVIDENCE' ;;
 esac
 mode=$1
@@ -105,7 +105,8 @@ run_cli() (
         if grep -Fq 'と入力してください:' "$work/terminal"; then
             [[ $action != reject ]] || fail 'collision reached confirmation prompt'
             verify_card || fail 'image changed before answering prompt'
-            if [[ $action == change ]]; then
+            if [[ $action == empty ]]; then printf '\n' >&3
+            elif [[ $action == change ]]; then
                 # Change only a generated source, leaving the destination untouched.
                 cp "$work/old.mp3" "$dir/change.mp3"
                 printf '%s\n' "$volume" >&3
@@ -116,7 +117,7 @@ run_cli() (
                 hdiutil attach -quiet -nobrowse "$card_image"
                 (cd "$card";verify_card;cp "$work/sentinel.mp3" old-file.mp3)
                 printf '%s\n' "$volume" >&3
-            elif [[ $action == approve || $action == inject ]]; then printf '%s\n' "$volume" >&3; else printf 'CANCEL\n' >&3; fi
+            elif [[ $action == approve || $action == inject || $action == partial ]]; then printf '%s\n' "$volume" >&3; else printf 'CANCEL\n' >&3; fi
             break
         fi
         kill -0 "$pid" 2>/dev/null || break
@@ -127,7 +128,9 @@ run_cli() (
     trap - EXIT
     tr -d '\r' < "$work/terminal" > "$log"
     exec 3>&-
-    if [[ $action == change || $action == inject || $action == exchange ]]; then
+    if [[ $action == partial ]]; then
+        [[ $rc != 0 ]] || fail "interrupted write succeeded"
+    elif [[ $action == change || $action == inject || $action == exchange ]]; then
         [[ $rc != 0 ]] && grep -q 'と入力してください:' "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
     elif [[ $action == reject ]]; then
         [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
@@ -222,6 +225,12 @@ run_cli "$input/valid" nonmusic reject
 grep -Fq 'media.other' "$out/nonmusic.log"
 old_intact && [[ $(cat "$card/note.txt") == note ]] || fail 'nonmusic data changed'
 verify_card && unlink "$card/note.txt"
+if [[ $mode == --events ]]; then
+    run_cli "$input/valid" cancel-empty empty
+    old_intact || fail 'empty confirmation'
+    if (cd valid; "$cli" --volume "$volume" </dev/null) > "$out/non-tty" 2>&1; then fail 'non-TTY write'; fi
+    old_intact || fail 'non-tty'
+fi
 mkdir empty change
 cp "$work/sentinel.mp3" change/change.mp3
 run_cli "$input/change" changed-source change
@@ -402,6 +411,11 @@ run_cli "$input/library" unregistered reject --profile Mix
 grep -q media.changed "$out/unregistered.log"
 verify_card
 printf 'REGISTER\n' | "$cfg" --register Mix
+if [[ $mode == --events ]]; then
+    "$cfg" --events --check-medium --profile Mix > "$out/matched.jsonl"
+    echo 0 > "$out/matched.rc"
+    jq -se '.[1].data.medium_status=="matched"' "$out/matched.jsonl"
+fi
 plan() { verify_card && (cd "$input/library" && "$cli" --volume "$volume" --dry-run "$@") > "$out/$1.log" 2>&1; }
 mkdir capped
 ffmpeg -nostdin -v error -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 capped/f.flac
@@ -439,8 +453,17 @@ grep -q '"layout":"flat"' "$out/--profile.log"
 file=$("$cfg" --path)
 jq '.profiles.Mix.volume_uuid="00000000-0000-0000-0000-000000000001"' "$file" > "$work/stale"
 cp "$work/stale" "$file"
+if [[ $mode == --events ]]; then
+    "$cfg" --events --check-medium --profile Mix > "$out/mismatch.jsonl"
+    echo 0 > "$out/mismatch.rc"
+    jq -se '.[1].data.medium_status=="mismatch"' "$out/mismatch.jsonl"
+fi
 run_cli "$input/library" stale reject --profile Mix
 grep -q media.changed "$out/stale.log"
+if [[ $mode == --events ]]; then
+    source "$here/event_image_cases.sh"
+    check_small_plans
+fi
 mkdir -p many/A many/B
 for ((i=1;i<200;i++)); do cp "$work/old.mp3" "many/A/$i.mp3"; done
 verify_card
@@ -458,5 +481,6 @@ while IFS= read -r path; do
 done < <(sed -n 's/^COPY //p' "$out/two-hundred.log")
 [[ $i == 200 ]]
 echo 'PASS mixed card, explicit order, profile registration, stale UUID, empty input, changes and 199/200 tracks'
+if [[ $mode == --events ]]; then check_large_plans; fi
 cd "$out"
 echo 'PASS three pre-prompt collisions; cancellation; replacement; flat global shuffle with duplicate basenames; retained directory' | tee result.txt

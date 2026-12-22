@@ -4,7 +4,8 @@ import Darwin
 typealias Fields = [String: Any]
 struct Problem: Error, CustomStringConvertible {
     var description: String
-    init(_ detail: String, _ code: String = "config.invalid") { description = "[\(code)] \(detail)" }
+    let code: String
+    init(_ detail: String, _ code: String = "config.invalid") { self.code = code; description = "[\(code)] \(detail)" }
 }
 
 func json(_ object: Any, pretty: Bool = false) throws -> String {
@@ -28,7 +29,7 @@ func integer(_ x: Any?) -> Int? {
     guard let n = x as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let result = x as? Int else { return nil }
     return result
 }
-func validated(_ input: Fields) throws -> Fields {
+func validated(_ input: Fields, draft: Bool = false) throws -> Fields {
     let p = defaults.merging(input) { _, b in b }
     for (key,value) in p {
         let valid: Bool
@@ -52,7 +53,7 @@ func validated(_ input: Fields) throws -> Fields {
         case "copy_only": valid = (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true
         default: valid = false
         }
-        guard valid else { throw Problem("\(key) の値・型または他の項目との組み合わせが不正です") }
+        guard valid else { throw Problem("\(key) の値・型または他の項目との組み合わせが不正です", draft && key == "volume" ? "config.volume" : "config.invalid") }
     }
     if p["copy_only"] as? Bool == true, p["channels"] as? String == "stereo" || p["bitrate"] != nil || p["quality"] != nil {
         throw Problem("copy_only とステレオ化・新規エンコード設定は併用できません")
@@ -103,7 +104,10 @@ func readConfig(_ file: URL) throws -> Data? {
     if lstat(file.deletingLastPathComponent().path, &st) == 0, st.st_mode & S_IFMT != S_IFDIR { throw Problem("設定ディレクトリがリンクです") }
     let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     if fd == -1 && errno == ENOENT { return nil }
-    guard fd >= 0 else { throw Problem("設定ファイルを開けません") }
+    guard fd >= 0 else {
+        if errno == EACCES || errno == EPERM { throw Problem("設定の読み取り権限を確認してください","permission.denied") }
+        throw Problem("設定ファイルを開けません")
+    }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close() }
     guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= 1048576 else { throw Problem("設定は1MiB以下の通常ファイルにしてください") }
@@ -231,8 +235,8 @@ func configure(_ args:[String]) throws {
     print("INFO 保存しました \(configURL.path)")
 }
 
-func resolve(_ args:[String], card:Bool) throws -> Fields {
-    let db = try Profiles(readConfig(configURL))
+func resolve(_ args:[String], card:Bool, database:Profiles? = nil, report: ((Fields,Bool) -> Void)? = nil) throws -> Fields {
+    let db = try database ?? Profiles(readConfig(configURL))
     var name = db.standard, overrides = Fields(), dry = false, specified = false
     var it = args.makeIterator()
     while let option = it.next() {
@@ -257,7 +261,7 @@ func resolve(_ args:[String], card:Bool) throws -> Fields {
             try set(String(option.dropFirst(2)).replacingOccurrences(of:"-",with:"_"),n)
         case "--channels": try set("channels",value())
         case "--volume" where card: try set("volume",value())
-        case "--dry-run" where card: dry = true
+        case "--dry-run" where !dry: dry = true
         case "--ascending","--descending","--reverse","-r","--shuffle","-s":
             guard card else { throw Problem("書き込み専用の引数です") }
             try set("order",option == "--ascending" ? "ascending" : (["-s","--shuffle"].contains(option) ? "shuffle" : "descending"))
@@ -279,6 +283,7 @@ func resolve(_ args:[String], card:Bool) throws -> Fields {
         p["volume_uuid"] = nil; p["disk_uuid"] = nil
     }
     var result = try validated(p.merging(overrides) { _,v in v })
+    report?(overrides,specified)
     result["profile"] = name; result["dry_run"] = dry
     return result
 }
@@ -420,10 +425,29 @@ func run(_ args:[String]) throws {
             }
         }
         print(try json(m))
+    case "invalid" where args.count == 2:
+        Events.start(args[1],"invalid")
+        Events.active?.issue("usage.invalid","--events は先頭に1回だけ指定してください")
+        Events.active?.finish(2)
+        exit(2)
+    case "missing":
+        Events.start("record","record")
+        throw Problem("FFmpegの導入とPATHを確認してください","tool.missing")
+    case "bridge" where args.count >= 2:
+        exit(try eventBridge(args[1],Array(args.dropFirst(2))))
+    case "config" where args.dropFirst().first == "--events":
+        try configEvents(Array(args.dropFirst(2)))
     case "config": try configure(Array(args.dropFirst()))
     default: throw Problem("内部操作が不正です")
     }
 }
 do { try run(Array(CommandLine.arguments.dropFirst())) }
 catch is CancellationError { print("ABORT 取り消しました") }
+catch where Events.active != nil {
+    let code = (error as? Problem)?.code ?? "operation.failed"
+    let rc: Int32 = code.hasPrefix("config.") ? 2 : 1
+    Events.active?.issue(code,String(describing:error),retryable:code == "media.changed")
+    Events.active?.finish(rc)
+    exit(rc)
+}
 catch { fputs("ERROR \(error)\n",stderr); exit(CommandLine.arguments.dropFirst().first == "resolve" ? 2:1) }

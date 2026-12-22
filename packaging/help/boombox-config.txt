@@ -5,3 +5,9 @@
   --export ファイル / --import ファイル  全設定の書き出し / 追加（媒体は再登録）
   --reset             確認して全設定を初期化
 保存先は ~/.config/boombox-tools/config.json（絶対パスのXDG_CONFIG_HOME優先）。
+
+--capabilities  対応する操作と通信仕様をJSONで表示します。
+--events  先頭に指定すると逐次JSONを出力します。設定の照会・検証専用です。保存・登録は行いません。
+  --events --list / --show [名前] / --resolve [今回の条件]
+  --events --validate 名前 [--editing 元名 | --duplicate 元名] '設定JSON'
+  --events --check-medium [--profile 名前]  接続媒体を照合します。

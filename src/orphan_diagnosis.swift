@@ -333,6 +333,8 @@ struct OrphanIndex {
         }
     }
 
+    func isCurrent(_ item: OrphanEntry) -> Bool { current.contains(DiskKey(item)) }
+
     func status(_ item: OrphanEntry) -> String? {
         let disk = DiskKey(item)
         let key = item.path.precomposedStringWithCanonicalMapping.lowercased()
@@ -407,8 +409,9 @@ struct OrphanDiagnosis {
             if reason != nil || blocked.contains(path) || entry.kind == .protected {
                 blocked.insert(parent)
                 if reason != nil || entry.kind != .folder {
-                    let state = reference == "使用中" ? "使用中" : "判定保留"
-                    if state == "使用中" { busy += 1 } else { reasons[reason ?? "保護対象", default: 0] += 1 }
+                    let inUse = index.isCurrent(entry)
+                    let state = inUse ? "使用中" : "判定保留"
+                    if inUse { busy += 1 } else { reasons[reason ?? "保護対象", default: 0] += 1 }
                     let ids = index.ids(entry)
                     lines.append("KEEP [\(state)] \(orphanDisplay(path)) \(ids.isEmpty ? "" : "ID=" + orphanDisplay(ids)) \(orphanDisplay(reason ?? "保護対象"))")
                 }

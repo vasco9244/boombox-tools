@@ -54,7 +54,7 @@ mkdir "$scratch/raw"
 tar -xpf "$raw" --no-same-owner -C "$scratch/raw"
 bash "$project/packaging/verify.sh" "$scratch/raw"
 jq -e --arg p "$product" --arg v "$version" '
-    .product==$p and .version==$v and .dirty==false and .signature=="ad-hoc" and .schemas==["1.0"] and
+    .product==$p and .version==$v and .dirty==false and .signature=="ad-hoc" and .schemas==["1.0","2.0"] and
     .flags==["-swift-version","5","-O","-target","arm64-apple-macosx27.0"] and
     (.sdk|test("^[0-9]+(\\.[0-9]+)*$")) and (.os_build|test("^[0-9A-Za-z]+$")) and
     (.swift|test("^Apple Swift version [0-9.]+ [(]swiftlang-[0-9.]+ clang-[0-9.]+[)]\nTarget: arm64-apple-macosx[0-9.]+$")) and

@@ -1,8 +1,26 @@
-# Boombox Tools 1.1.1 の実機試験
+# Boombox Tools 1.2.0 の実機試験
 
 実機でのライブラリ変更、録音、実媒体の消去は試験対象と操作の承認を得て、専用のデータで実施する。最終候補のbottleでライブラリ操作、変換、カード書き込みを試し、今回の試験で合格した範囲だけを `library`、`convert`、`write-sd` として記録する。
 
 実機試験を追加せずに所有者がレビューで受け入れる場合は、[配布手順](../distribution/README.md#受入記録)のレビュー方式を使う。その場合も実機の判定は `manual: "unverified"` のままにする。過去の版や合成試験を今回の実機試験に含めない。
+
+## 連携試験
+
+[操作対応表](../EVENTS.md)と両版のSchemaを使う。CIでは検証対象の展開物を自動指定する。個別の再試験はリポジトリ直下で実施する。
+
+```bash
+export BOOMBOX_TEST_PACKAGE="$(cd build/dev-current && pwd -P)"
+export BOOMBOX_EVIDENCE="$(mktemp -d "$PWD/build/review.XXXXXXXX")"
+bash tests/check-cli.sh
+bash tests/test_native_apps.sh
+bash tests/test_events.sh
+bash tests/test_event_media.sh
+```
+
+- T01〜05、07、12〜15、17、19、20 は `test_events.sh`、`receive.swift` と `event_client.js`。合成201曲、隔離設定、改行や引用符のあるパスを使う。音声のない時間を進捗として加算しない。復元失敗は `test_native_apps.sh` の模擬応答でも確認する。events/ 内の jsonl、rc、stderr を突き合わせる。
+- T06、08〜12、20、22 は `test_event_media.sh` から `test_scrb2_image.sh --events` と `event_image_cases.sh`。新規イメージの実体・マウント元を検証し、既存の実媒体は使用しない。媒体名確認は疑似端末で行う。media/ 内の計画、端末ログ、disconnect.state、erase.state（削除項目・確認曲・全曲）、faults.json を比較する。接続断はコピー失敗の注入。実際の抜去はしない。
+- T06、13、16、18、21 は受信側で入替・破損、登録結果、開始位置、遅延・中断を合成して再生する。登録・消去の自動実行は提供しない。出力のない場合や結果不明を正常としない。JXAは両Schemaで使用する制約を検査する専用試験で、任意の外部Schemaの検証器ではない。
+- 画面・ログから操作や成功を推測しない。実機の許可、実際の録音・外部サービス・機器での再生、Homebrewの導入はこの試験に含めない。証跡はローカルに保ち、個人データを公開しない。
 
 ## 登録済みの音源と作業データの保護
 

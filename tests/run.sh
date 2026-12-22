@@ -12,7 +12,7 @@ failed=0
 run_suite() {
     local code=0 limit=300
     # Includes initial native app builds and codesigning.
-    if [[ "$1" == test_native_apps ]]; then limit=900; fi
+    if [[ "$1" == test_native_apps || "$1" == test_events || "$1" == test_event_media ]]; then limit=900; fi
     printf '\n=== %s (timeout %ss) ===\n' "$1" "$limit"
     "$supervisor_dir/native-io" run "$limit" /bin/bash "$root/tests/$1.sh" || code=$?
     case "$code" in
@@ -21,7 +21,7 @@ run_suite() {
         *) printf 'SUITE FAIL %s (exit %s)\n' "$1" "$code" >&2; failed=$((failed + 1)) ;;
     esac
 }
-for name in audio_conversion profiles cover audio_media import_foundation music_bridge file_import video_swift video_download video_lifecycle supervisor generation commands save sd_commands recursive_conversion mp3_peak mp3_peak_failures mp3_input aac conversion_integrity native_apps record_audio flat_output playlist_output orphan_references orphan_tree orphans album_reconciliation collection_workflow source_format package_audio package public_archive public_release; do
+for name in audio_conversion profiles cover audio_media import_foundation music_bridge file_import video_swift video_download video_lifecycle supervisor generation commands save sd_commands recursive_conversion mp3_peak mp3_peak_failures mp3_input aac conversion_integrity native_apps record_audio flat_output playlist_output orphan_references orphan_tree orphans album_reconciliation collection_workflow source_format package_audio package public_archive public_release events event_media; do
     run_suite "test_$name"
 done
 if [[ "$failed" != 0 ]]; then

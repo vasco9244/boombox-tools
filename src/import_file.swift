@@ -6,6 +6,7 @@ struct FileImporter {
     let shasum: URL
     let bridge: MusicRequest
     let log: (String) -> Void
+    var preview: ((String) -> Void)?
     var cancelled: () -> Bool = { false }
 
     static let extensions: Set<String> = ["m4a", "m4b", "m4p", "aac", "mp3", "wav", "aif", "aiff", "aifc", "flac", "ac3", "eac3", "ogg", "oga", "opus", "wma", "asf", "caf", "alac", "mka", "mkv", "mp4", "m4v", "mov", "webm", "avi", "mpeg", "mpg", "ts", "mts", "m2ts", "flv", "ape", "wv", "tta", "au", "amr"]
@@ -103,7 +104,7 @@ struct FileImporter {
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
                     let digest = try hash(source), marker = "boombox-tools:file:" + digest
                     let input = try AudioMediaTools.probe(ffprobe, source)
-                    if input.audio.isEmpty { skipped += 1; log("SKIP 音声なし: \(source.lastPathComponent)"); continue }
+                    if input.audio.isEmpty { skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP 音声なし: \(source.lastPathComponent)"); continue }
                     let plan = try AudioMediaTools.plan(input, extension: source.pathExtension)
                     var request: [String: Any] = ["marker": marker]
                     if let playlist = playlist { request["playlist"] = playlist }
@@ -118,9 +119,9 @@ struct FileImporter {
                             guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError("登録済みの曲IDがありません") }
                             _ = try bridge("playlist", ["id": id, "name": playlist, "marker": marker])
                         }
-                        skipped += 1; log("SKIP 登録済み: \(source.lastPathComponent)"); continue
+                        skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP 登録済み: \(source.lastPathComponent)"); continue
                     }
-                    if dryRun { log("IMPORT \(source.lastPathComponent): \(plan.operation.rawValue) -> \(registrationExtension(plan))"); continue }
+                    if dryRun { (preview ?? log)("IMPORT \(source.lastPathComponent): \(plan.operation.rawValue) -> \(registrationExtension(plan))"); continue }
                     log("START \(source.lastPathComponent) / \(plan.operation.rawValue)")
                     let sessions = try MusicImport.sessions(in: support, for: "import-file")
                     guard MusicImport.contains(support, sessions) else { throw MusicImportError("作業フォルダが管理領域外です") }

@@ -20,7 +20,7 @@ for kind in tracks export record orphans; do
     else
         cp src/album_snapshot.js "$app/Contents/Resources/"
         { cat "src/$kind.swift"; echo; cat src/common/logging.swift; echo; cat src/common/selection.swift; } > "$scratch/main.swift"
-        sources=("$scratch/main.swift" src/common/collection_io.swift src/common/media_protection.swift
+        sources=("$scratch/main.swift" src/common/{events,selection_events}.swift src/common/collection_io.swift src/common/media_protection.swift
                  src/common/album_reconciliation.swift src/common/subprocess.swift)
         if [[ $kind == tracks ]]; then
             sources+=(src/source_format.swift src/package_audio.swift src/track_table.swift)

@@ -2,6 +2,8 @@
 
 ## コマンドの契約
 
+全コマンドの `--capabilities` と、6コマンドの先頭オプション `--events` は[連携仕様・操作別対応表](EVENTS.md)と[イベントのSchema](CLI-v2.schema.json)で定義します。指定なしの表示と従来の単一JSONは維持します。
+
 10コマンドの使い方は[README](README.md)にまとめています。`--help` と `--version` はライブラリの操作やSDカードへの書き込みを行いません。版の表示は `コマンド名 版 (40桁のコミットSHA)` です。開発用の `bin/` から実行すると、最後に検証が完了したパッケージの同名のコマンドが起動します。
 
 | コマンド | 入力と動作 |
@@ -61,7 +63,7 @@
 | volume | `--volume` ラベル。既定 SCR-B2 |
 | order / layout | ascending・descending は preserve、shuffle は flat。既定は昇順・階層維持 |
 
-convert と writesd は組込値、標準または `--profile 名前`、今回の指定の順に適用し、個人設定へ書き戻しません。媒体と順序・`--dry-run` は writesd 専用です。無変換の上限を超えた曲は許された変換だけを試みます。設定不正・矛盾・未登録媒体のまま代替設定へ切り替えません。
+convert と writesd は組込値、標準または `--profile 名前`、今回の指定の順に適用し、個人設定へ書き戻しません。媒体と順序は writesd 専用です。`--dry-run` は convert の保存前判定にも使えます。無変換の上限を超えた曲は許された変換だけを試みます。設定不正・矛盾・未登録媒体のまま代替設定へ切り替えません。
 
 新規MP3のCBR目標が上限を超える場合や、AACを作る設定で上限が256 kbps未満の場合は保存・取り込み・実行時に config.invalid で停止します。目標だけを指定しても既存音源の上限にはなりません。既存AACでビットレートを確認できないか上限を超え、AACを指定した場合は audio.bitrate で除外します。変換結果は保存前に writesd と同じ条件で実ファイルを照合します。転送不可の場合は変換失敗です。
 
@@ -71,4 +73,4 @@ convert と writesd は組込値、標準または `--profile 名前`、今回�
 
 export の一時コピーと record のALAC確定前に表紙を確認します。JPEGを再圧縮せず、PNG・WebPは白背景のJPEGにし、欠落時は同じ曲のライブラリ画像、続いて永続IDでミュージックの画像を参照します。裏表紙を代用しません。画像取得や安全な格納ができない場合は曲を特定して警告し、元の音声と画像で続行します。作業音源の同一性を失った場合は audio.changed でその曲の確定を拒否します。既存出力は変更しないため、新しい保存先で再実行してください。
 
-内部の設定・判定は表示文から独立しています。設定違反は config.invalid、媒体の相違は media.changed で停止。音声の判定は copy / encode / exclude と入力形式、出力形式、Hz・チャンネル数・bit、理由（audio.compatible、audio.rate、audio.depth、audio.channels、audio.bitrate、convert.lossy_to_lossless、convert.mp3_to_aac など）を渡します。意図した除外は失敗に含めません。無音は数値欄で -inf と表し、表示語を解析しません。artwork.added / artwork.jpeg は補完・変換、artwork.unavailable 等は音声保存を妨げない警告です。これらは公開JSONモードを追加するものではありません。
+内部の設定・判定は表示文から独立しています。設定違反は config.invalid、媒体の相違は media.changed で停止。音声の判定は copy / encode / exclude と入力形式、出力形式、Hz・チャンネル数・bit、理由（audio.compatible、audio.rate、audio.depth、audio.channels、audio.bitrate、convert.lossy_to_lossless、convert.mp3_to_aac など）を渡します。意図した除外は失敗に含めません。無音は数値欄で -inf と表し、表示語を解析しません。artwork.added / artwork.jpeg は補完・変換、artwork.unavailable 等は音声保存を妨げない警告です。逐次出力では無音のピークを null とします。

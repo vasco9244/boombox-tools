@@ -105,8 +105,10 @@ struct ProcessingRow {
 }
 
 func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOutput, lookup: inout SourceFormatLookup) throws {
+    try Events.active?.selection(collection,tracks)
     let rows = try makePlans(tracks).enumerated().map { index, plan in
-        ProcessingRow(ordinal: index + 1, plan: plan, source: try lookup.read(plan.track))
+        Events.active?.progress("source_format",index,tracks.count,"tracks")
+        return ProcessingRow(ordinal: index + 1, plan: plan, source: try lookup.read(plan.track))
     }
     var counts = Dictionary(uniqueKeysWithValues: ProcessingAction.allCases.map { ($0.rawValue, 0) })
     var total: Double? = 0, recording: Double? = 0
@@ -120,6 +122,18 @@ func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOut
             let valid = (try? validateBounds(track)) != nil && duration > 0
             recording = recording.flatMap { valid ? $0 + duration : nil }
         }
+    }
+    if let e = Events.active {
+        e.progress("source_format",tracks.count,tracks.count,"tracks")
+        for row in rows {
+            var data = row.data
+            data["occurrence"] = e.occurrence(row.ordinal)
+            e.item(row.ordinal,"planned",row.plan.source != nil && row.action == .review ? "audio.bounds" : row.plan.reasonCode,data)
+        }
+        e.summary["actions"] = counts
+        e.summary["duration_seconds"] = json(total)
+        e.summary["recording_seconds"] = json(recording)
+        return
     }
     switch output {
     case .json:
@@ -149,13 +163,20 @@ func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOut
 
 func run(jsonMode: inout Bool) throws {
     var args = Array(CommandLine.arguments.dropFirst())
+    if args.first == "--events" {
+        args.removeFirst()
+        Events.start("tracks","selection")
+        guard !args.prefix(while: { $0 != "--" }).contains(where: { ["--format","--list","--self-test"].contains($0) }) else {
+            throw Failure(message:"選曲の逐次出力には一覧・形式指定を併用できません",exitCode:2)
+        }
+    }
     if args == ["--self-test"] { try testCollectionSelection(); return }
     let fixture = try takeFixtureDirectory(&args)
     // Recognize the requested response format even if another option is invalid.
     let flags = Array(args.prefix { $0 != "--" })
     jsonMode = zip(flags, flags.dropFirst()).contains { $0.0 == "--format" && $0.1 == "json" }
     var kind: CollectionKind?, id: String?, format: TrackOutput?
-    var list = false, nonInteractive = false
+    var list = false, nonInteractive = Events.active != nil
     while let flag = args.first, flag.hasPrefix("--") {
         args.removeFirst()
         if flag == "--" { break }
@@ -184,6 +205,7 @@ func run(jsonMode: inout Bool) throws {
     if jsonMode, let id, id.range(of: #"^[0-9A-F]{16}$"#, options: .regularExpression) == nil {
         throw Failure(message: "永続IDは16桁の16進文字列です", exitCode: 2)
     }
+    Events.active?.progress("library")
     let collections = try loadCollections(fixture: fixture)
     let matches = filteredCollections(collections, kind: kind, id: id, name: args.first)
     if list {
@@ -203,12 +225,15 @@ func run(jsonMode: inout Bool) throws {
 }
 
 var jsonMode = false
-do { try run(jsonMode: &jsonMode) }
+do { try run(jsonMode: &jsonMode); Events.active?.finish(0) }
 catch {
     let failure = error as? Failure
     let interrupted = cancellation.signalNumber
     let code = interrupted.map { 128 + $0 } ?? failure?.exitCode ?? 1
-    if jsonMode {
+    if let out = Events.active {
+        out.reason = failure?.code
+        out.fail(error,code)
+    } else if jsonMode {
         var issue: [String: Any] = ["code": code == 2 ? "usage.invalid" : failure?.code ?? "query.failed",
                                      "message": error.localizedDescription, "retryable": false]
         if let candidates = failure?.candidates, !candidates.isEmpty {

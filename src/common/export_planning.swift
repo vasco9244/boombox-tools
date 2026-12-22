@@ -9,6 +9,7 @@ struct Plan {
     let protection: MediaProtection
     let recordingProtection: MediaProtection
     var needsReview = false
+    var reasonCode = "audio.exportable"
 }
 // File import registers 5.1 ALAC with an MP4 suffix so Music will accept it.
 // Restrict this exception to a single audio stream plus optional cover art.
@@ -39,40 +40,41 @@ func makePlans(_ tracks: [Track], resolver: MediaProtectionResolver = MediaProte
     let width = max(3, String(tracks.count).count)
     // 元の配列をフィルタ・ソートせずに番号を割り当てる。
     return try tracks.enumerated().map { index, track in
+        Events.active?.progress("inspect",index,tracks.count,"tracks")
         let number = String(format: "%0*d", width, index + 1)
         var protection = try resolver.resolve(libraryProtected: track.protected, location: track.song ? track.location : nil)
         let recordingProtection = protection
-        func skip(_ reason: String, review: Bool = false) -> Plan {
+        func skip(_ code: String, _ reason: String, review: Bool = false) -> Plan {
             Plan(number: number, track: track, source: nil,
                  filename: "", reason: reason, protection: protection,
-                 recordingProtection: recordingProtection, needsReview: review)
+                 recordingProtection: recordingProtection, needsReview: review, reasonCode: code)
         }
-        if protection == .protected { return skip("DRM付き") }
-        if !track.song { return skip("音楽トラックではありません") }
+        if protection == .protected { return skip("audio.protected", "DRM付き") }
+        if !track.song { return skip("audio.not_music", "音楽トラックではありません") }
         guard let location = track.location, location.isFileURL else {
-            return skip("ローカルファイルなし")
+            return skip("audio.not_local", "ローカルファイルなし")
         }
         let source = location.resolvingSymlinksInPath()
         let ext = source.pathExtension.lowercased()
-        if protection == .protectedExtension { return skip("保護された拡張子 m4p") }
-        if protection == .unknown { return skip(MediaProtection.unknownReason, review: true) }
+        if protection == .protectedExtension { return skip("audio.protected_extension", "保護された拡張子 m4p") }
+        if protection == .unknown { return skip("audio.unknown_protection", MediaProtection.unknownReason, review: true) }
         let extensions: Set<String> = ["m4a", "mp3", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac", "alac"]
-        if !extensions.contains(ext) && ext != "mp4" { return skip("対象外の形式: \(ext)") }
+        if !extensions.contains(ext) && ext != "mp4" { return skip("audio.unsupported", "対象外の形式: \(ext)") }
         guard let attributes = try? fm.attributesOfItem(atPath: source.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               fm.isReadableFile(atPath: source.path) else {
-            return skip("元ファイルが存在しないか、読み取れません", review: true)
+            return skip("audio.missing", "元ファイルが存在しないか、読み取れません", review: true)
         }
         var outputExtension = ext
         if ext == "mp4" {
             protection = try readAssetProtection(source)
-            if protection == .protected { return skip("DRM付き") }
-            guard protection == .unflagged else { return skip("MP4の保護状態を確認できません", review: true) }
+            if protection == .protected { return skip("audio.protected", "DRM付き") }
+            guard protection == .unflagged else { return skip("audio.unknown_protection", "MP4の保護状態を確認できません", review: true) }
             do {
-                guard try isSurroundALAC(source) else { return skip("対象外のMP4（音声のみの5.1ch ALACが必要です）") }
+                guard try isSurroundALAC(source) else { return skip("audio.unsupported", "対象外のMP4（音声のみの5.1ch ALACが必要です）") }
             } catch {
                 try cancellation.check()
-                return skip("MP4の音声形式を確認できません: \(error.localizedDescription)", review: true)
+                return skip("audio.probe_failed", "MP4の音声形式を確認できません: \(error.localizedDescription)", review: true)
             }
             outputExtension = "m4a"
         }

@@ -7,9 +7,15 @@ export LC_ALL=C
 export COPYFILE_DISABLE=1
 shopt -s dotglob nullglob
 
+# Private NUL frames on descriptor 4, never a source of authority.
+stream=0
+notify() {
+    if (( stream )); then printf '%s\0' "$#" "$@" >&4 || exit 1; fi
+}
 usage() {
     cat <<'HELP'
 使い方: boombox-writesd [--profile 名前] [--volume 名前] [--dry-run]
+  先頭に --events を指定した場合は --dry-run 専用の逐次JSON出力です。
   --ascending / --descending（--reverse, -r） フォルダを保ち昇順 / 降順
   --shuffle（-s） 全曲をシャッフルし、媒体直下へ連番付きでコピー
   --format mp3|aac|flac|alac または --mp3 / --aac / --flac / --alac
@@ -20,10 +26,11 @@ usage() {
 対象が0曲なら媒体を識別した後、既存の内容を走査せず終了します（終了コード1）。
 --dry-run は予定だけを表示します。実行時は媒体名の入力後に管理フォルダ以外を消去します。
 音楽以外のファイルがある場合、未登録のプロファイルや媒体の不一致では中止します。
+--capabilities  対応する操作と通信仕様をJSONで表示します。
 HELP
 }
 
-planning=0 inspected=0 copied=0 erase_started=0
+deleted=0 planning=0 inspected=0 copied=0 erase_started=0
 source_dirs=() source_ids=() source_count=0
 mp3=0 aac=0 flac=0 alac=0 excluded=0
 plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
@@ -65,6 +72,7 @@ check_plan_capacity() {
         [[ $size =~ ^[0-9]+$ ]] && (( size <= 9223372036854775807 - required - unit )) || return 1
         required=$((required + (size + unit - 1) / unit * unit))
     done
+    notify capacity "$capacity" "$required"
     (( required <= capacity )) || {
         printf 'ERROR [media.capacity] 容量不足: 必要見積 %s bytes / 利用可能 %s bytes / 割当単位 %s bytes\n' "$required" "$capacity" "$unit" >&2; return 1
     }
@@ -225,6 +233,7 @@ clear_card_contents() {
             printf 'ERROR [media.changed] 削除できません: %q（削除済み %d/%d項目、コピー未開始）\n' "${erase_paths[i]}" "$i" "$erase_count" >&2
             return 1
         fi
+        deleted=$((i+1))
         printf 'REMOVED %q\n' "${erase_paths[i]}"
     done
     [[ ! -L $root && -r $root && -x $root && $(/usr/bin/stat -f '%d:%i' "$root") == "$erase_identity" ]] || return 1
@@ -358,8 +367,9 @@ copy_tree() {
                     if [[ $filesystem == MS-DOS* ]] && (( size >= 4294967296 )); then
                         printf 'ERROR [media.file_size] FAT上限以上 %s\n' "$entry" >&2; return 1
                     fi
-                    data=$(probe_song "$entry") || { printf 'ERROR [audio.invalid] %s\n' "$entry" >&2; return 1; }
+                    data=$(probe_song "$entry") || { notify reject audio.invalid "入力形式を確認してください"; printf 'ERROR [audio.invalid] %s\n' "$entry" >&2; return 1; }
                     read -r action reason kind _ <<< "$data"
+                    notify inspect "$entry" "$action" "$reason" "$kind"
                     if [[ $action == exclude ]]; then
                         printf 'EXCLUDE [%s] %s %s\n' "$reason" "$kind" "$entry"
                         excluded=$((excluded+1)); continue
@@ -456,14 +466,18 @@ card_entries() {
     [[ -r $dir && -x $dir && ! -L $dir ]] || return 1
     parent=$(/usr/bin/stat -f '%d:%i' "$dir") || return 1
     for entry in "$dir"/*; do
-        if [[ $dir == "$erase_root" ]] && keep_card_directory "$entry"; then continue; fi
+        if [[ $dir == "$erase_root" ]] && keep_card_directory "$entry"; then
+            retained=$((retained+1))
+            notify entry retain "$entry" d '' ''
+            continue
+        fi
         stamp=$(source_snapshot "$entry") || return 1
         [[ ${stamp%%:*} == "$original_device" ]] || return 1
         token=
         if [[ -L $entry ]]; then
             kind=l; other=$((other+1))
         elif [[ -d $entry ]]; then
-            kind=d; card_entries "$entry" || return 1
+            folders=$((folders+1)); kind=d; card_entries "$entry" || return 1
         elif [[ -f $entry ]]; then
             kind=f
             token=$("$io" fingerprint "$entry") || return 1
@@ -485,6 +499,8 @@ card_entries() {
         [[ $(source_snapshot "$entry") == "$stamp" ]] || return 1
         if [[ $phase == plan ]]; then
             id=$(/usr/bin/stat -f '%d:%i' "$entry") || return 1
+            notify entry erase "$entry" "$kind" "$stamp" "$token"
+            notify progress media_scan "$((cursor+1))" '' items
             erase_paths[cursor]=$entry erase_stats[cursor]=$stamp erase_parents[cursor]=$parent
             erase_ids[cursor]=$id erase_hashes[cursor]=$token erase_kinds[cursor]=$kind
         else
@@ -496,7 +512,7 @@ card_entries() {
     done
 }
 card_state() {
-    local phase=$1 cursor=0 other=0 identity
+    local phase=$1 cursor=0 other=0 retained=0 folders=0 identity
     identity=$(/usr/bin/stat -f '%d:%i' "$destination_dir") || return 1
     [[ ${identity%%:*} == "$original_device" ]] || return 1
     if [[ $phase == plan ]]; then
@@ -509,6 +525,8 @@ card_state() {
     if [[ $phase == plan ]]; then
         printf 'INFO 音楽以外の利用者ファイル: %d件\n' "$other" >&2
         erase_count=$cursor
+        notify progress media_scan "$cursor" "$cursor" items
+        notify erase "$((cursor-folders))" "$folders" "$retained" "$other"
     fi
     (( other == 0 && cursor == erase_count ))
 }
@@ -528,16 +546,20 @@ main() {
     if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage >&3; return 0; fi
     profile="${io%/*}/boombox-config"
     settings=$("$profile" resolve writesd "$@") || return $?
+    notify settings "$settings"
+    if (( stream )); then /usr/bin/jq -e '.dry_run == true' <<< "$settings" >/dev/null || exit 2; fi
+    notify progress identify 0 '' items
     printf 'INFO 設定 %s\n' "$settings"
     order=$(/usr/bin/jq -er .order <<< "$settings")
     volume=$(/usr/bin/jq -er .volume <<< "$settings")
-    medium=$("$profile" medium "$settings") || return 1
+    medium=$("$profile" medium "$settings") || { notify reject media.changed '媒体の接続と登録を確認してください'; return 1; }
+    notify medium "$medium"
     printf 'INFO 媒体 %s\n' "$medium"
     filesystem=$(/usr/bin/jq -er .format <<< "$medium")
     original_device=$(/usr/bin/jq -er .dev <<< "$medium")
     allocation=$(/usr/bin/jq -er .allocation <<< "$medium")
     inspected=1
-    command -v ffprobe >/dev/null || return 1
+    command -v ffprobe >/dev/null || { notify reject tool.missing 'ffprobeを確認してください'; return 1; }
     # Command substitution strips trailing newlines and could select a sibling.
     cd -P . || return 1
     source_dir=$PWD
@@ -566,8 +588,12 @@ main() {
     fi
 
     local capacity
+    printf 'INFO コピー元を探索し、形式を検査しています。\n'
+    notify progress inspect 0 '' items
     planning=1
     copy_tree "$source_dir" "$destination_dir" "$order"
+    notify progress inspect "$((plan_count+excluded))" "$((plan_count+excluded))" items
+    notify card "$((plan_dir_count-1))" "$plan_bytes" "$mp3" "$aac" "$flac" "$alac" "$plan_count"
     planning=0
     printf 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / 除外 %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
     if (( plan_count == 0 )); then
@@ -588,23 +614,33 @@ main() {
         else
             printf 'INFO 変換が必要な場合は、元音源のあるフォルダで先に boombox-convert を実行してください。\n'
         fi
+        if (( excluded )); then notify reject all_excluded '全曲が条件外です'; else notify reject empty '音源がありません'; fi
         exit 1
     fi
-    for ((i=0;i<plan_count;i++)); do printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
+    notify progress source_check 0 "$plan_count" tracks
+    for ((i=0;i<plan_count;i++)); do
+        notify target "$((i+1))" "${plan_sources[i]}" "${plan_targets[i]}" "${plan_stats[i]}"
+        notify progress source_check "$((i+1))" "$plan_count" tracks
+        printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
     printf 'INFO 書き込み先の既存ファイルを検査します。曲数や媒体によっては数分かかります。\n'
     printf 'INFO 消去範囲 %s 内の直下のmacOS管理フォルダを除く全項目\n' "$destination_dir"
-    card_state plan || { echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
-    check_cleanup_capacity "$destination_dir"
-    check_retained_targets "$destination_dir" "$source_dir"
-    check_volume_names "$destination_dir" "$source_dir"
-    validate_plan
+    notify progress media_scan 0 '' items
+    card_state plan || { notify reject media.unsafe '音楽以外の項目または状態変化を確認してください'; echo 'ERROR [media.unsafe] 消去できません' >&2; return 1; }
+    check_cleanup_capacity "$destination_dir" || { notify reject media.capacity '容量を確認してください'; return 1; }
+    notify progress names 0 "$plan_count" tracks
+    check_retained_targets "$destination_dir" "$source_dir" || { notify reject media.names '保持対象と競合しています'; return 1; }
+    check_volume_names "$destination_dir" "$source_dir" || { notify reject media.names '保存名を確認してください'; return 1; }
+    notify progress names "$plan_count" "$plan_count" tracks
+    notify progress source_verify 0 "$plan_count" tracks
+    validate_plan || { notify reject source.changed 'コピー元を確認してください'; return 1; }
+    notify progress source_verify "$plan_count" "$plan_count" tracks
     [[ ! -L $destination_dir && $(/usr/bin/stat -f '%d' "$destination_dir") == "$original_device" ]] || {
         printf 'ERROR 事前検査中にSDカードが変更されました。\n' >&2
         return 1
     }
     printf 'INFO 削除後のコピー対象: %s曲 / 合計 %s bytes\n' "$plan_count" "$plan_bytes"
 
-    if /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then return 0; fi
+    if (( stream )) || /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then notify end; return 0; fi
     if [[ ! -t 0 ]]; then
         printf 'ERROR 削除確認にはターミナルからの実行が必要です。\n' >&2
         return 1
@@ -640,5 +676,6 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     trap 'if (( erase_started )); then printf "ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n" "$LINENO" >&2; else printf "ERROR 消去前に処理を中止しました。\n" >&2; fi' ERR
     trap 'printf "ABORT 中断しました。\n" >&2; exit 130' INT
     trap 'printf "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
+    if [[ ${1:-} == --stream-worker ]]; then stream=1; shift; exec 4>&1 1>&2; fi
     main "$@" 3>&1 >&2
 fi

@@ -10,6 +10,8 @@ import Darwin
 struct Failure: LocalizedError {
     let message: String
     var exitCode: Int32 = 1
+    var eventCode = "record.failed"
+    var systemCode: Int32?
     var musicCode: Int32? = nil
     var errorDescription: String? { message }
 }
@@ -33,7 +35,7 @@ func logHandle(_ url: URL) throws -> FileHandle {
     } while descriptor < 0 && errno == EINTR
     guard descriptor >= 0 else {
         let code = errno
-        throw Failure(message: "ログを開けません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]")
+        throw Failure(message: "ログを開けません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]",systemCode:code)
     }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
 }
@@ -46,7 +48,7 @@ func checkRecordingDirectories(_ output: URL) throws {
         }
         if result != 0 {
             let code = errno
-            throw Failure(message: "録音の保存先を参照できません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]")
+            throw Failure(message: "録音の保存先を参照できません: \(url.path) [errno=\(code): \(String(cString: strerror(code)))]",systemCode:code)
         }
         guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
             throw Failure(message: "録音の保存先がディレクトリではありません: \(url.path)")
@@ -135,7 +137,7 @@ final class PCMRecording {
         guard let file else { throw Failure(message: "録音ファイルは閉じられています") }
         if let sampleTime {
             if let expectedTime, abs(sampleTime - expectedTime) > 2 {
-                throw Failure(message: "音声データが不連続です（差: \(sampleTime - expectedTime)サンプル）。録音を中止しました")
+                throw Failure(message: "音声データが不連続です（差: \(sampleTime - expectedTime)サンプル）。録音を中止しました",eventCode:"capture.gap")
             }
             expectedTime = sampleTime + AVAudioFramePosition(buffer.frameLength)
         }
@@ -530,7 +532,7 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
         let gain = try AudioConversion.peakGain(ffmpeg: tool, source: raw, timeout: timeout) { peak = $0 }
         try note("peak=\(peak) peak_dBFS=\(20 * log10(peak)) gain=\(gain) attenuation_dB=\(-20 * log10(gain))")
         guard peak > 0 else {
-            throw Failure(message: "録音結果が無音です。音声録音の許可・Musicの再生状態・入力設定を確認してください。直接録音では保護された音源などを取得できない場合もあります")
+            throw Failure(message: "録音結果が無音です。音声録音の許可・Musicの再生状態・入力設定を確認してください。直接録音では保護された音源などを取得できない場合もあります",eventCode:"capture.silent")
         }
         if gain < 1 {
             report(String(format: "INFO %03d クリッピング防止のため全チャンネルを %.6f dB 減衰します", number, -20 * log10(gain)))
@@ -541,7 +543,7 @@ func encode(_ ffmpeg: String, raw: URL, destination: URL, title: String,
                       album: album, track: originalTrack ?? number, discNumber: discNumber,
                       gain: gain, log: log, timeout: timeout)
         if let artwork {
-            try Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report)
+            try Cover.update(destination, ext:"m4a", id:String(number), load:{ artwork }, log:report, warning:{ Events.active?.coverWarning($0) })
         }
         stage = "ALAC検証"
         try cancellation.check()
@@ -770,7 +772,7 @@ final class MusicControl {
     }
     private func set(_ code: String, to value: NSAppleEventDescriptor) throws {
         do { _ = try event("core", "setd", parameters: [("----", property(code)), ("data", value)]) }
-        catch { throw Failure(message: "設定の変更 \(code): \(error.localizedDescription)") }
+        catch { throw Failure(message: "設定の変更 \(code): \(error.localizedDescription)",eventCode:"music.set." + code) }
     }
     private func library() throws -> NSAppleEventDescriptor {
         try Self.object("cLiP", form: "indx", selector: NSAppleEventDescriptor(int32: 1))
@@ -967,11 +969,16 @@ func withRecordingSettings(music: MusicControl?, route: AudioRoute?,
     }
     let musicErrors = music?.restore() ?? []
     let errors = musicErrors + (route?.restore() ?? [])
+    if let e = Events.active {
+        let state = errors.isEmpty ? (music == nil && route == nil ? "not_required":"restored") : "failed"
+        e.effects.append(["kind":"settings_restore","state":state])
+        for message in errors { e.issue("restore.failed",message) }
+    }
     for message in errors { reportIssue("ERROR \(clean(message))") }
     try result.get()
     try cancellation.check()
     guard errors.isEmpty else {
-        throw Failure(message: "録音後の復元に失敗しました。保存済みの録音は保持しています。設定を確認してください")
+        throw Failure(message: "録音後の復元に失敗しました。保存済みの録音は保持しています。設定を確認してください",eventCode:"restore.failed")
     }
 }
 struct Song {
@@ -1059,7 +1066,7 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
     let deadline = now() + bounds.duration + 120
     let startDeadline = now() + 45
     var activeAt: Double?, lastAdvance = now(), maximumPosition = bounds.start
-    var nextDirectoryCheck = now()
+    var nextDirectoryCheck = now(), lastSecond = 0
     while true {
         try cancellation.check()
         try capture.check()
@@ -1071,6 +1078,10 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
         if state.id == song.id && state.state == "playing" {
             if state.position > bounds.start + 0.05 && activeAt == nil { activeAt = now() }
             if state.position > maximumPosition + 0.02 { maximumPosition = state.position; lastAdvance = now() }
+            if let testSeconds, let actual = Int(exactly:min(testSeconds,maximumPosition - bounds.start).rounded(.down)), actual > lastSecond {
+                lastSecond = actual
+                Events.active?.progress("sample",actual,Int(exactly:testSeconds.rounded(.up)),"seconds")
+            }
             if let activeAt, let testSeconds, now() - activeAt >= testSeconds { break }
             if activeAt != nil && now() - lastAdvance > 45 { throw Failure(message: "再生位置が45秒以上進みません。録音を停止しました") }
         } else if let activeAt {
@@ -1098,7 +1109,7 @@ func finishCapture(_ song: Song, prefix: String, ffmpeg: String, output: URL, ra
     let destination = output.appendingPathComponent("\(prefix) \(safeTitle(song.title)).m4a")
     try requireFreeRecordingName(destination)
     let artwork = Cover.library(song.mediaItem,id:song.id)
-    if artwork == nil { report("WARN [artwork.unavailable] \(song.ordinal) 表紙を取得できませんでした") }
+    if artwork == nil { Events.active?.coverWarning("artwork.unavailable"); report("WARN [artwork.unavailable] \(song.ordinal) 表紙を取得できませんでした") }
     try encode(ffmpeg, raw: raw, destination: destination, title: song.title, artist: song.artist,
                album: song.album, number: song.ordinal, discNumber: song.originalDisc > 0 ? song.originalDisc : nil,
                originalTrack: song.originalTrack > 0 ? song.originalTrack : nil, artwork: artwork,
@@ -1730,11 +1741,20 @@ func selfTest(_ ffmpeg: String) throws {
                 }
                 devices[key] = value
             })
-        var code: Int32 = 0, reason = ""
+        let replies = Pipe()
+        if scenario == "restore" {
+            Events.active = Events("record","record",output:replies.fileHandleForWriting)
+        }
+        defer { Events.active = nil }
+        var code: Int32 = 0, reason = "", failureCode = ""
         do {
             try withRecordingSettings(music: control, route: route, reportIssue: { errors.append($0) }) {
                 recorded = true
                 restoring = true
+                if let stream = Events.active {
+                    stream.saved(1,"fixture.m4a")
+                    stream.item(1,"saved","record.saved")
+                }
                 if scenario == "cancel" { throw Failure(message: "中断", exitCode: 130) }
                 if scenario == "record" { throw Failure(message: "録音失敗", exitCode: 7) }
             }
@@ -1742,6 +1762,20 @@ func selfTest(_ ffmpeg: String) throws {
         } catch let failure as Failure {
             code = failure.exitCode
             reason = failure.message
+            failureCode = failure.eventCode
+        }
+        if let stream = Events.active {
+            stream.finish(code)
+            try replies.fileHandleForWriting.close()
+            let bytes = replies.fileHandleForReading.readDataToEndOfFile()
+            let rows = try bytes.split(separator:10).map { try JSONSerialization.jsonObject(with:Data($0)) as? EventFields }
+            guard let last = rows.last ?? nil, let result = last["data"] as? EventFields,
+                  result["status"] as? String == "partial", result["reason"] as? String == "restore.failed",
+                  (result["effects"] as? [EventFields])?.first?["state"] as? String == "failed",
+                  (result["counts"] as? [String:Int])?["saved"] == 1 else {
+                throw Failure(message:"復元失敗時の保存結果が不正です")
+            }
+            print("PASS T12 restore.failed retains saved audio")
         }
         let expected: [String: (Int32, String)] = [
             "success": (0, ""), "restore": (1, "復元"), "prepare": (1, "準備失敗"),
@@ -1752,9 +1786,14 @@ func selfTest(_ ffmpeg: String) throws {
         if scenario != "success" && scenario != "prepare" { labels.append("リピート") }
         if scenario == "restore" { labels.append("停止拒否") }
         guard completed == (scenario == "success"), recorded == (scenario != "prepare"),
-              code == expectedCode, expectedReason.isEmpty || reason.contains(expectedReason),
+              code == expectedCode, scenario != "restore" || failureCode == "restore.failed",
+              scenario != "prepare" || failureCode == "music.set.pMut",
               restoredKeys == (scenario == "prepare" ? ["pVol"] : ["pFix", "pRpt", "pShE", "pEQ ", "pMut", "pVol"]),
-              restoredDevices == [output, system, input], errors.count == labels.count,
+              restoredDevices == [output, system, input], errors.count == labels.count else {
+            throw Failure(message:"録音の設定復元結果を確認できません")
+        }
+        // Localized message coverage is separate from the state assertions.
+        guard expectedReason.isEmpty || reason.contains(expectedReason),
               labels.allSatisfy({ label in errors.contains(where: { $0.contains(label) }) }) else {
             throw Failure(message: "録音後の復元失敗・元の終了理由の検証に失敗しました: \(scenario)")
         }
@@ -1785,7 +1824,7 @@ func selfTest(_ ffmpeg: String) throws {
         })
         var failed = false
         do { try control.prepare() }
-        catch { failed = true; guard error.localizedDescription.contains(rejected) else { throw error } }
+        catch { failed = true; guard (error as? Failure)?.eventCode == "music.set." + rejected, attempts.last == rejected else { throw error } }
         guard control.restore().isEmpty, failed == (rejected == "pMut"),
               attempts.filter({ $0 == rejected }).count == 1,
               values["pVol"]?.int32Value == 80,
@@ -1909,10 +1948,10 @@ func selfTest(_ ffmpeg: String) throws {
     guard try Data(contentsOf: testLog).isEmpty else { throw Failure(message: "既存ログの再利用に失敗しました") }
     try fm.removeItem(at: logTest.appendingPathComponent("logs"))
     var missingDetected = false
-    do { try checkRecordingDirectories(logTest) } catch { missingDetected = error.localizedDescription.contains("errno=2") }
+    do { try checkRecordingDirectories(logTest) } catch { missingDetected = (error as? Failure)?.systemCode == ENOENT }
     var detailDetected = false
     do { let unexpected = try logHandle(testLog); try unexpected.close() }
-    catch { detailDetected = error.localizedDescription.contains("errno=2") }
+    catch { detailDetected = (error as? Failure)?.systemCode == ENOENT }
     guard missingDetected, detailDetected else { throw Failure(message: "保存先消失・ログ作成失敗の診断検証に失敗しました") }
     print("ログ事前作成・保存先の消失検出・OSエラー詳細: OK")
     // Queued audio must remain intact after the callback's source is reused.
@@ -1961,7 +2000,7 @@ func selfTest(_ ffmpeg: String) throws {
         try encode(ffmpeg, raw: pcmURL, destination: nativeALAC, title: "Timeout", artist: "", album: "", number: 1,
                    log: root.appendingPathComponent("timeout.log"), checkLog: root.appendingPathComponent("timeout-check.log"), timeout: 0)
         throw Failure(message: "期限切れの録音を受け入れました")
-    } catch let error as ImportProcessError where error.localizedDescription.contains("タイムアウト") {
+    } catch let error as ImportProcessError where error.timedOut {
         guard fm.fileExists(atPath: pcmURL.path), !fm.fileExists(atPath: nativeALAC.path) else {
             throw Failure(message: "期限切れの録音の保存状態が不正です")
         }
@@ -2009,7 +2048,7 @@ func selfTest(_ ffmpeg: String) throws {
     try broken.append(buffer, sampleTime: 0)
     var gapDetected = false
     do { try broken.append(buffer, sampleTime: 1920) }
-    catch { gapDetected = error.localizedDescription.contains("不連続") }
+    catch { gapDetected = (error as? Failure)?.eventCode == "capture.gap" }
     broken.close()
     guard gapDetected else { throw Failure(message: "音声の欠落検出に失敗しました") }
     print("PCM保存→ALAC変換: 2秒・左右別波形の一致、サンプル欠落検出 OK")
@@ -2025,13 +2064,17 @@ func selfTest(_ ffmpeg: String) throws {
         do {
             try encode(ffmpeg, raw: raw, destination: encoded, title: "日本語", artist: "Test", album: "Test", number: 1,
                        log: root.appendingPathComponent("encode.log"), checkLog: root.appendingPathComponent("\(index)-check.log"))
-        } catch let error as Failure where index == 1 && error.message.contains("録音結果が無音") {
+        } catch let error as Failure where index == 1 && error.eventCode == "capture.silent" {
             continue
         }
         guard index == 0 else { throw Failure(message: "無音検出の検証に失敗しました") }
         try runFFmpeg(ffmpeg, ["-i", encoded.path, "-f", "null", "-"], log: root.appendingPathComponent("decode.log"))
-        let text = try String(contentsOf: root.appendingPathComponent("decode.log"), encoding: .utf8)
-        guard text.contains("alac"), text.contains("日本語") else { throw Failure(message: "ALAC・タイトルの検証に失敗しました") }
+        let probe = URL(fileURLWithPath:ffmpeg).deletingLastPathComponent().appendingPathComponent("ffprobe")
+        let data = try ImportProcesses.output(probe,["-v","error","-select_streams","a:0","-show_entries",
+            "stream=codec_name:format_tags=title","-of","json",encoded.path],timeout:10)
+        let info = try JSONSerialization.jsonObject(with:data) as? EventFields
+        guard (info?["streams"] as? [EventFields])?.first?["codec_name"] as? String == "alac",
+              ((info?["format"] as? EventFields)?["tags"] as? EventFields)?["title"] as? String == "日本語" else { throw Failure(message: "ALAC・タイトルの検証に失敗しました") }
         try testRecordingPublication(encoded, root: root)
     }
     guard safeTitle("A/曲:名前") == "A_曲_名前", safeTitle(String(repeating: "日", count: 200)).utf8.count <= 180 else {
@@ -2080,6 +2123,16 @@ func run() throws {
     guard CommandLine.arguments.count >= 2 else { throw Failure(message: "FFmpegのパスがありません") }
     let ffmpeg = CommandLine.arguments[1]
     var args = Array(CommandLine.arguments.dropFirst(2))
+    if args.first == "--events" {
+        args.removeFirst()
+        let op = args.contains("--dry-run") ? "plan" : args.contains("--resume") ? "resume" :
+            (args.contains("--test") || args.contains("--seconds")) ? "test":"record"
+        Events.start("record",op)
+        guard !args.contains(where: { ["--list","--self-test","--devices","--self-test-flat-output"].contains($0) }) else {
+            throw Failure(message:"録音対象を指定してください",exitCode:2)
+        }
+    }
+    let stream = Events.active
     guard !args.contains("-h") else {
         throw Failure(message: "-h は先頭に指定してください。保存先の名前が -h なら ./-h を指定してください", exitCode: 2)
     }
@@ -2150,15 +2203,18 @@ func run() throws {
         if all.isEmpty { throw Failure(message: "機器一覧が空です。通常のターミナルから実行してください") }
         return
     }
+    stream?.progress("library")
     let collections = try loadCollections(fixture: catalog)
     if options.list {
         for collection in filteredCollections(collections, kind: options.kind, id: options.id, name: nil) { print(collection.description) }
         return
     }
-    let choice = try chooseCollection(collections, kind: options.kind, id: options.id, name: options.name)
+    let choice = try chooseCollection(collections, kind: options.kind, id: options.id, name: options.name, interactive: stream == nil && isatty(STDIN_FILENO) != 0)
     let (selected, items) = try choice.resolved(in: collections)
+    try stream?.selection(selected,items)
     let resolver = MediaProtectionResolver()
     let songs = try items.enumerated().map { index, track in
+        stream?.progress("inspect",index,items.count,"tracks")
         let protection = try resolver.resolve(libraryProtected: track.protected, location: track.song ? track.location : nil)
         return Song(ordinal: index + 1, title: track.title, id: track.id,
                     artist: track.mediaItem?.artist?.name ?? "", album: track.mediaItem?.album.title ?? "",
@@ -2166,7 +2222,12 @@ func run() throws {
                     originalDisc: selected.kind == .album ? track.originalDisc : 0,
                     originalTrack: selected.kind == .album ? track.originalTrack : 0)
     }
-    if let loadedSession { try validateSession(loadedSession, songs: songs) }
+    stream?.progress("inspect",items.count,items.count,"tracks")
+    if let loadedSession {
+        stream?.progress("resume_check",0,nil,"tracks")
+        do { try validateSession(loadedSession, songs: songs) }
+        catch { stream?.reason = "resume.mismatch"; throw error }
+    }
     let chosen = loadedSession.map { state in state.ordinals.map { songs[$0 - 1] } }
         ?? plannedSongs(songs, from: options.from, limit: options.limit)
     guard !chosen.isEmpty else { throw Failure(message: "指定した範囲に曲がありません") }
@@ -2174,6 +2235,18 @@ func run() throws {
     func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
     let recordableCount = chosen.filter { $0.recordingSkipReason == nil }.count
     report("INFO \(selected.kind.label): \(selected.name) / 確認: \(chosen.count)曲 / DRM録音対象: \(recordableCount)曲")
+    if let stream {
+        stream.summary["recordable"] = recordableCount
+        stream.summary["remaining"] = recordableCount
+        stream.summary["sample_seconds"] = options.seconds
+        stream.summary["resume"] = loadedSession != nil
+        for song in chosen {
+            let eligible = song.recordingSkipReason == nil
+            let action = !eligible ? "skip" : options.seconds == nil ? "record":"sample"
+            stream.trackPlan(song.ordinal,song.id,song.title,action,eligible ? "audio.protected":"record.ineligible")
+            if !eligible && !options.dryRun { stream.item(song.ordinal,"skipped","record.ineligible") }
+        }
+    }
     let requested = URL(fileURLWithPath: (options.output as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
     let parent: URL
     if let resumeLayout { parent = resumeLayout.audio }
@@ -2188,6 +2261,7 @@ func run() throws {
         } else {
             playlist = try PlaylistOutput(id: selected.id, name: selected.name, tracks: items, output: parent)
             if let saved = loadedSession?.playlistSignature, saved != playlist?.signature {
+                stream?.reason = "resume.mismatch"
                 throw Failure(message: "再開情報と現在のプレイリストの出力条件が異なります。曲順・再生範囲・音源を確認してください。照合できない場合は、別の出力先で新規録音を開始してください。")
             }
             for song in chosen {
@@ -2210,16 +2284,27 @@ func run() throws {
     }
     if options.dryRun {
         if options.seconds == nil { playlist?.preview() }
+        var matched = 0
         for song in chosen {
             var reason = song.recordingSkipReason
+            var code = reason == nil ? "audio.protected":"record.ineligible"
             if let done = loadedSession?.finished[prefix(song)], !done.sample, let resumeLayout {
                 try verifyFinished(done, expectedName: "\(prefix(song)) \(safeTitle(song.title)).m4a", output: resumeLayout.audio)
+                matched += 1
+                code = "resume.matched"
                 reason = "完成済み録音（本実行時に音声も検証）"
             } else if loadedSession?.pending?.number == prefix(song) {
+                code = "resume.pending"
                 reason = "録音済み（本実行時に保存を再開）"
+            }
+            if let stream {
+                stream.item(song.ordinal,reason == nil ? "planned":"skipped",code,["occurrence":stream.occurrence(song.ordinal)])
+                continue
             }
             print("\(prefix(song)) \(reason == nil ? "RECORD" : "SKIP") \(clean(song.title))" + (reason.map { " (" + clean($0) + ")" } ?? ""))
         }
+        stream?.summary["remaining"] = recordableCount - matched
+        stream?.summary["matched"] = matched
         return
     }
     if recordableCount == 0 {
@@ -2303,10 +2388,34 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     if let target { report("INFO 入力: \(target.name) / \(target.sampleRate) Hz / ALAC .m4a") }
     else { report("INFO 入力: Musicのみ / ALAC .m4a") }
     var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
+    let stream = Events.active
+    stream?.summary["session_version"] = session.version
+    let targetCount = chosen.filter { $0.recordingSkipReason == nil }.count
+    var completed = 0, matched = 0
+    func confirmed(_ song: Song, _ file: FinishedRecording, resumed: Bool) {
+        guard let stream else { return }
+        let n = song.ordinal
+        let key = stream.occurrence(n)
+        stream.saved(n,layout.audio.appendingPathComponent(file.filename).path,occurrence:key,digest:file.sha256)
+        stream.item(n,resumed ? "matched":"saved",resumed ? "resume.matched":"record.saved",["occurrence":key])
+        completed += 1
+        stream.summary["remaining"] = targetCount - completed
+        if resumed {
+            matched += 1
+            stream.summary["matched"] = matched
+            stream.progress("resume_check",matched,nil,"tracks")
+        } else {
+            stream.progress("record",completed-matched,targetCount-matched,"tracks")
+        }
+    }
     var rows = session.rows
     func saveLog() throws {
         session.rows = rows
         try layout.save(session, previous: &loadedBytes)
+        if let stream, stream.summary["session"] == nil {
+            stream.summary["session"] = layout.journal.path
+            stream.effects.append(["kind":"session","path":layout.journal.path,"version":session.version])
+        }
         try layout.collectDetails()
     }
     func finishPending(_ pending: PendingRecording, song: Song) throws {
@@ -2334,10 +2443,13 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
             try runFFmpeg(ffmpeg, ["-v", "error", "-xerror", "-i", layout.audio.appendingPathComponent(filename).path,
                 "-map", "0:a:0", "-f", "null", "-"], log: output.appendingPathComponent("logs/\(number)-resume-check.log"))
             playlist?.completed(number, filename: filename, sha256: done.sha256)
+            confirmed(song,done,resumed:true)
         } else if resumeLayout != nil && options.seconds == nil {
             try requireFreeRecordingName(layout.audio.appendingPathComponent(filename))
         }
     }
+    if loadedSession != nil { stream?.progress("resume_check",matched,matched,"tracks") }
+    if options.seconds == nil { stream?.progress("record",0,targetCount-matched,"tracks") }
     try saveLog()
     if loadedSession != nil && chosen.allSatisfy({ $0.recordingSkipReason != nil || session.finished[prefix($0)]?.sample == false }) {
         return "SUMMARY 全対象が完成済みです。録音は行いません。"
@@ -2363,11 +2475,14 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                     report("\(number) SKIP \(clean(song.title)) (完成済み録音を検証済み)")
                     skipped += 1; continue
                 }
+                stream?.current = song.ordinal
+                defer { stream?.current = nil }
                 if loadedSession != nil { try recoverRecordingFiles(output: output, number: number, title: song.title) }
                 report("\(number) START \(clean(song.title))"); fflush(stdout)
                 let filename = "\(number) \(safeTitle(song.title)).m4a"
                 let staged = output.appendingPathComponent(filename)
                 let verified: PlaybackBounds
+                if let seconds = options.seconds { stream?.progress("sample",0,Int(exactly:seconds.rounded(.up)),"seconds") }
                 if let catalog {
                     verified = try fixtureStart(song, number: number, catalog: catalog)
                     guard let sample = items[song.ordinal - 1].location else { throw Failure(message: "合成音源がありません") }
@@ -2388,15 +2503,20 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                     session.pending = pending
                     try saveLog()
                     try finishPending(pending, song: song)
+                    confirmed(song,pending.file,resumed:false)
                 } else {
                     rows.append([number, options.seconds == nil ? "RECORD" : "SAMPLE", song.title, filename, "", song.id, String(song.originalDisc), String(song.originalTrack)])
                     session.finished[number] = FinishedRecording(filename: filename, sha256: try recordingDigest(staged),
                         sample: options.seconds != nil, verifiedRange: options.seconds == nil ? verified : nil)
                     try saveLog()
+                    stream?.saved(song.ordinal,staged.path,verified:false,kind:"sample")
+                    stream?.item(song.ordinal,"sample","record.sample")
                 }
                 recorded += 1
                 report("\(number) SAVED \(filename)")
             } catch {
+                stream?.item(song.ordinal,cancellation.requested ? "cancelled":"failed","record.failed")
+                stream?.issue("record.failed",error.localizedDescription,song.ordinal)
                 let status = cancellation.requested ? "ABORT" : "ERROR"
                 playlist?.omit(number, reason: status)
                 report(trackMessage(number, status, song.title, error.localizedDescription)); fflush(stdout)
@@ -2409,8 +2529,15 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     }
     return "SUMMARY 完了: 録音 \(recorded)曲 / スキップ \(skipped)曲\nINFO 保存先: \(savedAudio.path)"
 }
-do { try run() }
-catch { report("\(cancellation.requested ? "ABORT" : "ERROR") (\(clean(error.localizedDescription)))"); exit(cancellation.requested ? 130 : ((error as? Failure)?.exitCode ?? 1)) }
+do { try run(); Events.active?.finish(0) }
+catch {
+    if let e = Events.active {
+        let rc = cancellation.signalNumber.map { 128 + $0 } ?? (error as? Failure)?.exitCode ?? 1
+        if e.reason == nil { e.reason = (error as? Failure)?.eventCode }
+        e.fail(error,rc)
+        exit(rc)
+    }
+    report("\(cancellation.requested ? "ABORT" : "ERROR") (\(clean(error.localizedDescription)))"); exit(cancellation.requested ? 130 : ((error as? Failure)?.exitCode ?? 1)) }
 
 
 func testReliability() throws {

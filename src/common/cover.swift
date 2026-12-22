@@ -75,7 +75,7 @@ enum Cover {
     // Hold the original inode across callbacks. A failed artwork lookup is
     // recoverable only while this exact audio file is still in place.
     @discardableResult
-    static func update(_ file:URL, ext:String, id:String, load:() -> Data?, log:(String)->Void) throws -> stat {
+    static func update(_ file:URL, ext:String, id:String, load:() -> Data?, log:(String)->Void, warning: (String)->Void = { _ in }) throws -> stat {
         let fd = open(file.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw Changed() }
         defer { close(fd) }
@@ -128,6 +128,7 @@ enum Cover {
         } catch {
             try require(expected,bytes:original)
             let issue = error as? Issue ?? .write
+            warning(issue.rawValue)
             log("WARN [\(issue.rawValue)] \(id) 表紙の取得・変換または安全な格納ができないため元の音声と画像を保持します")
         }
         return expected

@@ -93,9 +93,17 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
         throw Failure(message: "曲順表を保存できません: \(order.path): \(String(cString: strerror(errno)))")
     }
     report("INFO 曲順表: \(order.path)")
+    let stream = Events.active
+    stream?.effects.append(["kind":"log","path":log.path])
+    stream?.effects.append(["kind":"order","path":order.path])
+    let total = plans.filter { $0.source != nil }.count
+    stream?.progress("export",0,total,"tracks")
     var copied = 0, skipped = 0, errors = 0
     try writeLogRow(["number", "status", "title", "filename", "reason", "persistent_id", "disc_number", "track_number", "start_seconds", "stop_seconds"], to: logHandle)
     for plan in plans {
+        let n = Int(plan.number)!
+        stream?.current = n
+        defer { stream?.current = nil }
         var status = "SKIP", reason = plan.reason
         if let source = plan.source {
             let destination = output.appendingPathComponent(plan.filename, isDirectory: false)
@@ -120,7 +128,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 entry = try Cover.update(staged, ext:destination.pathExtension, id:plan.track.id, load:{
                     if let artwork { return artwork(plan.track, staged) }
                     return Cover.library(plan.track.mediaItem,id:plan.track.id)
-                }, log:report)
+                }, log:report, warning:{ stream?.coverWarning($0) })
                 if source.pathExtension.lowercased() == "mp4" {
                     guard try readAssetProtection(staged) == .unflagged, try isSurroundALAC(staged) else {
                         throw Failure(message: "書き出したファイルを保護されていない5.1ch ALACとして確認できません")
@@ -142,13 +150,20 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                     }
                 }
+                let expected = stream == nil ? nil : try Events.hash(staged.path)
                 if let playlist {
                     try playlist.publishCopy(plan.number, filename: plan.filename, staged: staged,
                                              inode: entry.st_ino, publishAudio: publishAudio)
                 } else {
                     try publishAudio()
                 }
+                if let stream {
+                    let digest = try? Events.hash(destination.path)
+                    stream.saved(n,destination.path,source:source.path,verified:digest != nil && digest == expected,occurrence:stream.occurrence(n),digest:digest)
+                    guard digest != nil && digest == expected else { throw Failure(message:"保存した音源を確認できません") }
+                }
                 copied += 1
+                stream?.progress("export",copied,total,"tracks")
                 status = "COPY"
             } catch {
                 errors += 1
@@ -158,6 +173,11 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
         } else if shouldCancel() {
             status = "ABORT"; reason = "コピーを中止しました"
         } else { skipped += 1 }
+        if let stream {
+            if status == "ERROR" { stream.issue("export.failed",reason,n) }
+            stream.item(n,status == "COPY" ? "saved" : status == "SKIP" ? "skipped" : status == "ABORT" ? "cancelled":"failed",
+                        status == "ERROR" ? "export.failed":plan.reasonCode,["occurrence":stream.occurrence(n)])
+        }
         if status != "COPY" { playlist?.omit(plan.number, reason: status + " " + reason) }
         try writeLogRow([plan.number, status, plan.track.title, plan.filename,
                          reason, plan.track.id, String(plan.track.originalDisc), String(plan.track.originalTrack),
@@ -530,6 +550,13 @@ extension Array where Element: Equatable {
 
 func run() throws {
     var args = Array(CommandLine.arguments.dropFirst())
+    if args.first == "--events" {
+        args.removeFirst()
+        Events.start("export",args.contains("--dry-run") ? "plan":"export")
+        guard !args.contains(where: { ["--list","--self-test","--self-test-flat-output"].contains($0) }) else {
+            throw Failure(message:"選曲を指定してください",exitCode:2)
+        }
+    }
     guard !args.contains("-h") else {
         throw Failure(message: "-h は先頭に指定してください。保存先の名前が -h なら ./-h を指定してください", exitCode: 2)
     }
@@ -589,18 +616,26 @@ func run() throws {
         try exportTracks(tracks, collection: "プレイリスト: Fixture", playlistID: "Fixture", to: output, dryRun: dryRun)
         return
     }
+    Events.active?.progress("library")
     let collections = try loadCollections(fixture: catalog)
     if listOnly {
         for collection in filteredCollections(collections, kind: kind, id: requestedID, name: nil) { print(collection.description) }
         return
     }
-    let choice = try chooseCollection(collections, kind: kind, id: requestedID, name: requestedID == nil ? args.first : nil)
+    let choice = try chooseCollection(collections, kind: kind, id: requestedID, name: requestedID == nil ? args.first : nil, interactive: Events.active == nil && isatty(STDIN_FILENO) != 0)
     let (selected, tracks) = try choice.resolved(in: collections)
+    try Events.active?.selection(selected,tracks)
     let destination = grouped ? try collectionFolder(parent: output, selected: selected, candidates: collections, create: !dryRun) : output
     try exportTracks(tracks, collection: "\(selected.kind.label): \(selected.name)", playlistID: selected.kind == .playlist ? selected.id : nil, to: destination, dryRun: dryRun)
 }
 func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to output: URL, dryRun: Bool) throws {
     let plans = try makePlans(tracks)
+    if let e = Events.active {
+        e.progress("inspect",plans.count,plans.count,"tracks")
+        for (i,p) in plans.enumerated() {
+            e.trackPlan(i+1,p.track.id,p.track.title,p.source == nil ? "skip":"export",p.reasonCode)
+        }
+    }
     for plan in plans where plan.source != nil { try validateBounds(plan.track) }
     report("INFO \(collection) / 対象曲数: \(plans.count)")
     let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: collection, tracks: tracks, output: output) }
@@ -608,6 +643,11 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
         playlist?.preview()
         report("INFO コピーは行いません。番号は選択した対象全体の通し番号です。")
         for plan in plans {
+            if let e = Events.active {
+                let n = Int(plan.number)!
+                e.item(n,plan.source == nil ? "skipped":"planned",plan.reasonCode,["occurrence":e.occurrence(n),"filename":plan.filename])
+                continue
+            }
             print("\(plan.number) \(plan.source == nil ? "SKIP" : "COPY") \(clean(plan.track.title))" +
                   (plan.reason.isEmpty ? (plan.track.trimDescription.isEmpty ? "" : " (\(plan.track.trimDescription))") : " (\(plan.reason))"))
         }
@@ -619,8 +659,12 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
         if counts.2 > 0 { throw Failure(message: "コピー失敗の詳細は上記のログを確認してください") }
     }
 }
-do { try run() }
+do { try run(); Events.active?.finish(0) }
 catch {
+    if let e = Events.active {
+        let rc = cancellation.signalNumber.map { 128 + $0 } ?? (error as? Failure)?.exitCode ?? 1
+        e.fail(error,rc); exit(rc)
+    }
     FileHandle.standardError.write(Data(("\(cancellation.requested ? "ABORT" : "ERROR") (\(clean(error.localizedDescription)))\n").utf8))
     exit(cancellation.requested ? 130 : ((error as? Failure)?.exitCode ?? 1))
 }

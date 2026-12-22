@@ -1,9 +1,16 @@
 #!/bin/bash
 # カレントディレクトリ以下を converted/ へ再帰変換。元ファイル・既存出力は保持。
 set -uo pipefail
+# Private NUL frames on descriptor 4, never a source of authority.
+stream=0
+notify() {
+    if (( stream )); then printf '%s\0' "$#" "$@" >&4 || exit 1; fi
+}
+if [[ ${1:-} == --stream-worker ]]; then stream=1; shift; exec 4>&1 1>&2; fi
 usage() {
     cat <<'HELP'
 使い方: boombox-convert [--profile 名前] [--mp3|--aac|--flac|--alac|--format 形式]
+  --dry-run  保存せず形式・既存・競合を確認。先頭に --events で逐次JSON出力。
   --bitrate kbps  新規MP3のCBR（既定はVBR V0）。新規AACはAAC-LC、目標256 kbps。
   --passthrough aac,mp3  無変換を追加許可する形式（none で解除）
   --copy-only  対応4形式を無変換のみで選曲
@@ -14,6 +21,7 @@ usage() {
 変換結果だけを書き込む場合は converted/ 内で boombox-writesd --dry-run を実行してください。
 既定はMP3。許可した形式で条件に合うものは表紙も含めファイルごとコピーします。
 AAC・MP3からロスレスへの変換とMP3からAACへの変換はしません。
+--capabilities  対応する操作と通信仕様をJSONで表示します。
 HELP
 }
 ensure_output_directory() {
@@ -27,6 +35,7 @@ ensure_output_directory() {
             printf 'ERROR %s (出力先フォルダが実ディレクトリではありません)\n' "$current" >&2
             return 1
         fi
+        if (( dry )); then continue; fi
         if [[ ! -d "$current" ]] && ! mkdir "$current"; then
             printf 'ERROR %s (出力先フォルダを作成できません)\n' "$current" >&2
             return 1
@@ -36,6 +45,9 @@ ensure_output_directory() {
 if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then usage; exit 0; fi
 profile="$(dirname "$0")/boombox-config"
 settings=$("$profile" resolve convert "$@") || exit $?
+notify settings "$settings"
+dry=0
+if /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then dry=1; fi
 printf 'INFO 旧 work/ はそのまま残ります。書き込み前に converted/ 内の既存音源も確認してください。\nINFO 設定 %s\n' "$settings" >&2
 # Only replay validated selection options. Never run the suggested command.
 show_next_step() {
@@ -70,8 +82,14 @@ audio_plan() {
     ffprobe -v error -protocol_whitelist file -format_whitelist mov,mp3,flac -show_streams -show_format -of json -i "$1" |
         "$profile" decide "$settings" "${1##*.}" "${2:-convert}"
 }
-if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then printf 'ERROR FFmpegが必要です。\n' >&2; exit 1; fi
-temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') || exit 1
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then notify reject tool.missing 'FFmpegとffprobeを確認してください'; printf 'ERROR FFmpegが必要です。\n' >&2; exit 1; fi
+notify progress discover 0 '' items
+printf 'INFO 対象音源を探しています。\n' >&2
+if (( dry )); then
+    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/.boombox-convert.XXXXXXXX") || exit 1
+else
+    temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') || exit 1
+fi
 probe= probe_key=
 # Bash 3.2's %q can mangle UTF-8. Escape line boundaries for the log only.
 describe() {
@@ -96,7 +114,11 @@ if ! find -P . \( -ipath './converted' -o -ipath './work' -o \( -name '.*' ! -na
     printf 'ERROR 対象ファイルを列挙できません。変換は行いません。\n' >&2
     exit 1
 fi
+total=$(LC_ALL=C tr -cd '\000' < "$temp_dir/inputs" | wc -c) || exit 1
+total=$((total+0))
+notify progress discover "$total" "$total" items
 if [[ ! -s "$temp_dir/inputs" ]]; then
+    notify end
     printf 'INFO 対象ファイルなし\nINFO 元音源（M4A・FLAC・MP3）のあるフォルダで実行してください。直下の converted/ と work/ は対象外です。\n' >&2
     exit 0
 fi
@@ -104,29 +126,45 @@ fi
 # filesystem: case folding and Unicode equivalence can differ across mounts.
 inputs=() outputs=() parents=() blocked=() skip_only=()
 count=0 excluded=0 failed=0 copied=0
-plans=() stamps=()
+plans=() stamps=() ordinals=() ord=0
+printf 'INFO %d件の形式を検査しています。\n' "$total" >&2
+directory_key() {
+    local dir=$1
+    ensure_output_directory "$dir" || return 1
+    if (( dry )); then
+        dir="$temp_dir/names/${dir#./}"
+        mkdir -p "$dir" || return 1
+    fi
+    /usr/bin/stat -f '%d-%i' "$dir"
+}
 stamp_input() { /usr/bin/stat -f '%d:%i:%z:%.9Fm' "$1"; }
 while IFS= read -r -d '' input; do
+    notify progress inspect "$ord" "$total" items
+    ord=$((ord+1))
     if ! stamp=$(stamp_input "$input") || ! plan=$(audio_plan "$input"); then
         printf 'ERROR %s (入力の音声形式を確認できません)\n' "$(describe "$input")" >&2
+        notify conversion "$ord" "$input" '' '' failed audio.invalid
         failed=$((failed + 1)); continue
     fi
     read -r action reason kind _ _ _ planned_frames format suffix _ <<< "$plan"
     if [[ $action == exclude ]]; then
         # Damaged media must not be reported as a policy decision.
-        if [[ $kind != FLAC ]] && ! check_packets "$input" ||
+        if (( ! dry )) && { [[ $kind != FLAC ]] && ! check_packets "$input" ||
             ! decoded=$(ffmpeg -nostdin -v error -xerror -i "$input" -map 0:a:0 -c:a pcm_s16le -stats_enc_pre pipe:1 \
                 -stats_enc_pre_fmt '{samp}' -f null - | awk '!/^[0-9]+$/ {exit 1} {n+=$1} END {printf "%.0f", n}') ||
-            [[ $decoded == 0 || ( $kind == FLAC && $planned_frames != 0 && $decoded != "$planned_frames" ) ]]; then
+            [[ $decoded == 0 || ( $kind == FLAC && $planned_frames != 0 && $decoded != "$planned_frames" ) ]]; }; then
             printf 'ERROR [audio.invalid] 復号または全長確認に失敗 %s\n' "$(describe "$input")" >&2
+            notify conversion "$ord" "$input" '' "$plan" failed audio.invalid
             failed=$((failed+1)); continue
         fi
         printf 'EXCLUDE %s [%s] %s → %s\n' "$(describe "$input")" "$reason" "$kind" "$format" >&2
         if [[ $reason == audio.bitrate ]]; then
             printf 'INFO ビットレートが上限を超えるか取得できません。上限または出力形式を確認してください。\n' >&2
         fi
+        notify conversion "$ord" "$input" '' "$plan" excluded "$reason"
         excluded=$((excluded + 1)); continue
     fi
+    ordinals[count]=$ord
     plans[count]=$plan
     stamps[count]=$stamp
     relative_input=${input#./}
@@ -136,7 +174,7 @@ while IFS= read -r -d '' input; do
     outputs[count]=$output
     blocked[count]=0
     skip_only[count]=0
-    if ensure_output_directory "$parent" && key=$(/usr/bin/stat -f '%d-%i' "$parent"); then
+    if key=$(directory_key "$parent"); then
         parents[count]=$key
         printf '%d\n' "$count" >> "$temp_dir/group-$key" || exit 1
     else
@@ -145,6 +183,8 @@ while IFS= read -r -d '' input; do
     count=$((count + 1))
 done < "$temp_dir/inputs"
 
+notify progress inspect "$total" "$total" items
+notify progress names 0 "$count" items
 # Use only private markers, never the intended output names themselves.
 # The first claim and every subsequent claim fail together, regardless of order.
 temp_device=$(/usr/bin/stat -f '%d' "$temp_dir") || exit 1
@@ -152,7 +192,8 @@ for group in "$temp_dir"/group-*; do
     [[ -f "$group" ]] || continue
     IFS= read -r first < "$group" || exit 1
     parent=${outputs[first]%/*}
-    if ! ensure_output_directory "$parent" || [[ $(/usr/bin/stat -f "%d-%i" "$parent") != "${parents[first]}" ]]; then exit 1; fi
+    if [[ $(directory_key "$parent") != "${parents[first]}" ]]; then exit 1; fi
+    if (( dry )); then parent="$temp_dir/names/${parent#./}"; fi
     # A non-writable folder can still contain valid, skippable outputs.
     # When no probe can be created, only existing regular files can qualify.
     if [[ -w $parent ]] && probe=$(mktemp -d "$parent/.boombox-names.XXXXXXXX"); then
@@ -305,6 +346,7 @@ convert_audio() {
         fi
         read -r samples over peak attenuation next <<< "$stats"
         [[ -n $next ]] || return 1
+        notify peak "$ord" "$attempt" "$samples" "$over" "$peak"
         if [[ $peak == -inf ]]; then peak='-inf（無音）'; fi
         if [[ $format == FLAC || $format == ALAC ]]; then
             if [[ $save == save-copy ]]; then
@@ -332,6 +374,7 @@ convert_audio() {
             printf 'INFO %s (%s 無変換コピー / 復号ピーク %s dBFS / 超過 %s/%s)\n' \
                 "$label" "$format" "$peak" "$over" "$samples" >&2
             if [[ $over != 0 ]]; then
+                notify warning "$ord" audio.peak '0 dBFS超過、無変換のまま保存します'
                 printf 'WARN %s (0 dBFS超過。元の%sを減衰・再圧縮せずコピーします)\n' "$label" "$format" >&2
             fi
             return 0
@@ -375,49 +418,85 @@ transferable() {
         return 1
     fi
 }
+verify_transfer() {
+    notify progress verify "$converted" "$count" tracks
+    transferable || return 1
+    if (( stream )); then
+        local token
+        token=$("$native" fingerprint "$ready") || return 1
+        notify expected "${token##*:}"
+    fi
+}
+notify progress names "$count" "$count" items
 converted=0 skipped=0
 for ((i=0; i<count; i++)); do
     input=${inputs[i]}
     output=${outputs[i]}
+    ord=${ordinals[i]}
+    report() { notify conversion "$ord" "$input" "$output" "${plans[i]}" "$1" "$2"; }
+    if (( dry )); then notify progress plan "$i" "$count" tracks; fi
     if (( blocked[i] )); then
-        failed=$((failed + 1)); continue
+        report failed output.conflict; failed=$((failed + 1)); continue
     fi
     suffix=${output##*.}
+    if (( dry )); then
+        if [[ -L $output || ( -e $output && ! -f $output ) ]]; then
+            report failed output.invalid; failed=$((failed+1))
+        elif [[ -f $output ]]; then
+            report existing output.exists; skipped=$((skipped+1))
+            printf 'SKIP %s (出力先が存在)\n' "$output" >&2
+        else
+            read -r action reason _ <<< "${plans[i]}"
+            report planned "$reason"
+            printf 'PLAN %s %s → %s\n' "$action" "$input" "$output" >&2
+        fi
+        continue
+    fi
     if [[ -L "$input" || ! -f "$input" || $(stamp_input "$input") != "${stamps[i]}" ]] || ! same_parent; then
         printf 'ERROR 入力または保存先が変更されました: %s → %s\n' "$input" "$output" >&2
-        failed=$((failed + 1)); continue
+        report failed source.changed; failed=$((failed + 1)); continue
     fi
     if [[ -L "$output" || ( -e "$output" && ! -f "$output" ) ]]; then
         printf 'ERROR 出力先が通常ファイルではありません: %s → %s\n' "$input" "$output" >&2
-        failed=$((failed + 1)); continue
+        report failed output.invalid; failed=$((failed + 1)); continue
     fi
     if [[ -f "$output" ]]; then
         printf 'SKIP %s (出力先が存在)\n' "$output" >&2
-        skipped=$((skipped + 1)); continue
+        report existing output.exists; skipped=$((skipped + 1)); continue
     fi
     if (( skip_only[i] )); then
         printf 'ERROR 既存の保存先がなくなりました: %s\n' "$(describe "$output")" >&2
-        failed=$((failed + 1)); continue
+        report failed output.changed; failed=$((failed + 1)); continue
     fi
+    notify progress convert "$converted" "$count" tracks
     printf 'START %s\n' "$input" >&2
     copy="$temp_dir/source/${input##*/}"
     if token=$("$native" copy-input "$input" "$copy") && [[ -n $token ]] &&
-        convert_audio "$input" "$copy" "$token" && transferable; then
+        convert_audio "$input" "$copy" "$token" && verify_transfer; then
         if same_parent && "$native" "$save" "$ready" "$output" "$input" "$token"
         then
+            report saved audio.verified
             printf 'SAVED %s\n' "$output" >&2
             if [[ $save == save-copy ]]; then copied=$((copied + 1)); fi
             converted=$((converted + 1))
         else
             printf 'ERROR %s (保存失敗)\n' "$output" >&2
-            failed=$((failed + 1))
+            report failed output.save; failed=$((failed + 1))
         fi
     else
         printf 'ERROR %s (変換失敗)\n' "$input" >&2
-        failed=$((failed + 1))
+        report failed audio.conversion; failed=$((failed + 1))
     fi
     rm -f -- "$temp_dir/output.$suffix" "$temp_dir/decoded.frames" "$temp_dir/aac.frames" "$copy" || exit 1
 done
+if (( dry )); then notify progress plan "$count" "$count" tracks
+else notify progress convert "$converted" "$count" tracks; fi
+notify end
+if (( dry )); then
+    printf 'SUMMARY 計画対象 %d件 / 既存 %d件 / 除外 %d件 / 失敗 %d件\n' "$count" "$skipped" "$excluded" "$failed" >&2
+    (( failed == 0 )) || exit 1
+    exit 0
+fi
 printf 'INFO 変換 %d件 / 無変換 %d件 / 除外 %d件\n' "$((converted-copied))" "$copied" "$excluded" >&2
 printf 'SUMMARY 成功 %d件 / スキップ %d件 / 失敗 %d件\n' "$converted" "$skipped" "$failed" >&2
 if (( failed )); then

@@ -16,7 +16,8 @@ mkdir -p "$out"/{bin,Resources/help}
 bash scripts/build-native.sh "$out" "$scratch"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 flags=(-swift-version 5 -O -target arm64-apple-macosx27.0 -sdk "$sdk" -module-cache-path "$scratch/modules")
-xcrun swiftc "${flags[@]}" src/profile.swift -o "$out/libexec/boombox-config"
+cp src/profile.swift "$scratch/main.swift"
+xcrun swiftc "${flags[@]}" "$scratch/main.swift" src/common/events.swift src/event_bridge.swift -o "$out/libexec/boombox-config"
 codesign --force --sign - "$out/libexec/boombox-config"
 xcrun swiftc "${flags[@]}" src/native_io.swift -o "$out/libexec/native-io"
 codesign --force --sign - "$out/libexec/native-io"
@@ -45,5 +46,5 @@ dirty=false
 /usr/bin/jq -n --slurpfile files "$scratch/files.json" --arg version "$version" --arg commit "$(git rev-parse HEAD)" \
     --arg sdk "$(xcrun --sdk macosx --show-sdk-version)" --arg swift "$(xcrun swiftc --version)" \
     --arg os "$(sw_vers -buildVersion)" --argjson dirty "$dirty" \
-    '{product:"boombox-tools",version:$version,commit:$commit,dirty:$dirty,architecture:"arm64",minos:"27.0",sdk:$sdk,swift:$swift,os_build:$os,flags:["-swift-version","5","-O","-target","arm64-apple-macosx27.0"],signature:"ad-hoc",schemas:["1.0"],files:$files[0]}' > "$out/manifest.json"
+    '{product:"boombox-tools",version:$version,commit:$commit,dirty:$dirty,architecture:"arm64",minos:"27.0",sdk:$sdk,swift:$swift,os_build:$os,flags:["-swift-version","5","-O","-target","arm64-apple-macosx27.0"],signature:"ad-hoc",schemas:["1.0","2.0"],files:$files[0]}' > "$out/manifest.json"
 mv "$out" "$dest"

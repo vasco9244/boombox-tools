@@ -27,7 +27,7 @@ cp -RP bin/. "$work/dev/bin/"
 cp packaging/help/*.txt "$package/Resources/help/"
 cp packaging/boombox-{convert,writesd,info} "$package/libexec/"
 commit=0123456789abcdef0123456789abcdef01234567
-printf '{"product":"boombox-tools","version":"%s-dev","commit":"%s"}\n' "$target" "$commit" > "$package/manifest.json"
+printf '{"product":"boombox-tools","version":"%s-dev","commit":"%s","schemas":["1.0","2.0"]}\n' "$target" "$commit" > "$package/manifest.json"
 printf '%s\n' boombox-{tracks,export,record,info,import-file,import-ytdlp,orphans,convert,writesd,config} | sort > "$work/expected"
 ( cd bin && printf '%s\n' * ) | sort > "$work/entries"
 sed -n 's|^bin/||p' packaging/public-files.txt | sort > "$work/inventory"
@@ -43,5 +43,9 @@ while IFS= read -r cmd; do
     [[ $("$work/dev/bin/$cmd" --version) == "$cmd $target-dev ($commit)" ]]
     "$work/dev/bin/$cmd" --help > "$work/help"
     grep -Fq "$cmd" "$work/help"
+    grep -Fq -- --capabilities "$work/help"
+    "$work/dev/bin/$cmd" --capabilities | jq -er 'select(.events|length>0)|.command' >> "$work/streams" || [[ $? == 4 ]]
 done < "$work/expected"
+jq -er '.properties.command.enum[]' CLI-v2.schema.json | sort > "$work/v2"
+diff -u "$work/streams" "$work/v2"
 echo 'PASS 10 CLI names, dev links, launchers, help, version, schema, inventory and Formula'

@@ -54,9 +54,7 @@ import Glibc
                     throw MusicImportError("Music操作 \(action): \(error.localizedDescription)")
                 }
             }
-            var importer = FileImporter(ffmpeg: try executable("ffmpeg"), ffprobe: try executable("ffprobe"), shasum: URL(fileURLWithPath: "/usr/bin/shasum"), bridge: bridge, log: { message in
-                if dryRun && (message.hasPrefix("IMPORT ") || message.hasPrefix("SKIP ")) { print(message) } else { log(message) }
-            })
+            var importer = FileImporter(ffmpeg: try executable("ffmpeg"), ffprobe: try executable("ffprobe"), shasum: URL(fileURLWithPath: "/usr/bin/shasum"), bridge: bridge, log: log, preview: { print($0) })
             importer.cancelled = { cancellation.requested() }
             let support = MusicImport.support(in: FileManager.default.homeDirectoryForCurrentUser)
             let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
