@@ -18,9 +18,16 @@ extension Events {
         send("plan",["item_id":itemID(n),"ordinal":n,"occurrence":occurrence(n),
                      "id":id,"title":title,"action":action,"reason_code":reason])
     }
+    func complete() throws {
+        try cancellation.check()
+        finish(0)
+    }
     func fail(_ error: Error, _ code: Int32) {
-        if let signal = cancellation.signalNumber { send("stop_requested",["signal":Int(signal)]) }
-        issue(reason ?? (code == 2 ? "usage.invalid":"operation.failed"),error.localizedDescription)
+        if code == 130 || code == 143 {
+            send("stop_requested",["signal":Int(code - 128)])
+        } else if !reportedError {
+            issue(reason ?? (code == 2 ? "usage.invalid":"operation.failed"),error.localizedDescription)
+        }
         finish(code)
     }
     func coverWarning(_ code: String) {

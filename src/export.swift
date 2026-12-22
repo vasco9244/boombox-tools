@@ -633,6 +633,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
     if let e = Events.active {
         e.progress("inspect",plans.count,plans.count,"tracks")
         for (i,p) in plans.enumerated() {
+            try cancellation.check()
             e.trackPlan(i+1,p.track.id,p.track.title,p.source == nil ? "skip":"export",p.reasonCode)
         }
     }
@@ -644,6 +645,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
         report("INFO コピーは行いません。番号は選択した対象全体の通し番号です。")
         for plan in plans {
             if let e = Events.active {
+                try cancellation.check()
                 let n = Int(plan.number)!
                 e.item(n,plan.source == nil ? "skipped":"planned",plan.reasonCode,["occurrence":e.occurrence(n),"filename":plan.filename])
                 continue
@@ -659,7 +661,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, to
         if counts.2 > 0 { throw Failure(message: "コピー失敗の詳細は上記のログを確認してください") }
     }
 }
-do { try run(); Events.active?.finish(0) }
+do { try run(); try Events.active?.complete() }
 catch {
     if let e = Events.active {
         let rc = cancellation.signalNumber.map { 128 + $0 } ?? (error as? Failure)?.exitCode ?? 1

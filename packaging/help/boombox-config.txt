@@ -8,6 +8,8 @@
 
 --capabilities  対応する操作と通信仕様をJSONで表示します。
 --events  先頭に指定すると逐次JSONを出力します。設定の照会・検証専用です。保存・登録は行いません。
-  --events --list / --show [名前] / --resolve [今回の条件]
+  --events --list / --show [名前] / --resolve [--for convert|writesd] [今回の条件]
+  --resolve は既定で変換用です。媒体名・順序指定時は書き込み用です。
+  新規の設定名に -- で始まる名前は使えません。
   --events --validate 名前 [--editing 元名 | --duplicate 元名] '設定JSON'
   --events --check-medium [--profile 名前]  接続媒体を照合します。

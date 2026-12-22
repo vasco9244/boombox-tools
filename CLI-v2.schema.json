@@ -173,7 +173,7 @@
       }
     },
     "plan": {
-      "anyOf": [
+      "oneOf": [
         {
           "type": "object",
           "required": [
@@ -182,7 +182,18 @@
           "properties": {
             "settings": {
               "type": "object"
-            }
+            },
+            "medium": false,
+            "selection": false,
+            "item_id": false,
+            "plan_id": false,
+            "erase_files": false,
+            "available_bytes": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false,
+            "tracks": false
           }
         },
         {
@@ -193,7 +204,18 @@
           "properties": {
             "medium": {
               "type": "object"
-            }
+            },
+            "settings": false,
+            "selection": false,
+            "item_id": false,
+            "plan_id": false,
+            "erase_files": false,
+            "available_bytes": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false,
+            "tracks": false
           }
         },
         {
@@ -221,7 +243,17 @@
             "tracks": {
               "type": "integer",
               "minimum": 0
-            }
+            },
+            "settings": false,
+            "medium": false,
+            "item_id": false,
+            "plan_id": false,
+            "erase_files": false,
+            "available_bytes": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false
           }
         },
         {
@@ -257,7 +289,18 @@
             },
             "reason_code": {
               "type": "string"
-            }
+            },
+            "settings": false,
+            "medium": false,
+            "selection": false,
+            "plan_id": false,
+            "erase_files": false,
+            "available_bytes": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false,
+            "tracks": false
           }
         },
         {
@@ -268,7 +311,9 @@
             "bytes",
             "formats",
             "plan_id",
-            "approval"
+            "approval",
+            "medium",
+            "settings"
           ],
           "properties": {
             "tracks": {
@@ -284,7 +329,32 @@
               "minimum": 0
             },
             "formats": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "mp3",
+                "aac",
+                "flac",
+                "alac"
+              ],
+              "properties": {
+                "mp3": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "aac": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "flac": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "alac": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
             },
             "plan_id": {
               "type": "string",
@@ -293,7 +363,17 @@
             },
             "approval": {
               "const": "not_requested"
-            }
+            },
+            "settings": {
+              "type": "object"
+            },
+            "medium": {
+              "type": "object"
+            },
+            "selection": false,
+            "item_id": false,
+            "erase_files": false,
+            "available_bytes": false
           }
         },
         {
@@ -320,7 +400,18 @@
             "other": {
               "type": "integer",
               "minimum": 0
-            }
+            },
+            "settings": false,
+            "medium": false,
+            "selection": false,
+            "item_id": false,
+            "plan_id": false,
+            "available_bytes": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false,
+            "tracks": false
           }
         },
         {
@@ -337,7 +428,18 @@
             "required_bytes": {
               "type": "integer",
               "minimum": 0
-            }
+            },
+            "settings": false,
+            "medium": false,
+            "selection": false,
+            "item_id": false,
+            "plan_id": false,
+            "erase_files": false,
+            "approval": false,
+            "formats": false,
+            "directories": false,
+            "bytes": false,
+            "tracks": false
           }
         }
       ]
@@ -383,6 +485,12 @@
             "unregistered",
             "matched",
             "mismatch"
+          ]
+        },
+        "resolution_target": {
+          "enum": [
+            "convert",
+            "writesd"
           ]
         }
       }
@@ -660,7 +768,33 @@
           }
         },
         "summary": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "inputs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "excluded": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "existing": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "saved": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "remaining": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "matched": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },
@@ -816,6 +950,49 @@
         },
         "data": {
           "$ref": "#/$defs/verification"
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "boombox-convert"
+          },
+          "type": {
+            "const": "item_finished"
+          },
+          "data": {
+            "properties": {
+              "state": {
+                "const": "saved"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "required": [
+              "action",
+              "target",
+              "source"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "copy",
+                  "encode"
+                ]
+              },
+              "reason_code": {
+                "const": "audio.verified"
+              }
+            }
+          }
         }
       }
     }

@@ -49,6 +49,10 @@
 {"schema_version":1,"default_profile":"HiRes","profiles":{"HiRes":{"format":"flac","passthrough":["aac","mp3"],"max_sample_rate":96000,"max_bit_depth":24,"volume":"MUSIC","order":"ascending","layout":"preserve"}}}
 ```
 
+新規作成・取り込み・新しい名前の検証では `--` で始まる名前を拒否します。以前の該当名は一覧や表示で確認でき、自動変更しません。`--profile` に指定できる名前を使ってください。
+
+`boombox-config --events --resolve --for convert` または `--for writesd` の後に今回の条件を付けると、それぞれの実行時と同じ規則で検査します。対象の省略時や進捗・停止・保存先の判定範囲は[連携仕様](EVENTS.md)を参照してください。
+
 保存先は絶対パスの XDG_CONFIG_HOME（既定 ~/.config）の下の boombox-tools/config.json です。UTF-8、1 MiB以下。default_profile は未選択なら空文字。プロファイルの項目は次のとおりです。
 
 | キー | 値・対応する指定 |

@@ -1,6 +1,10 @@
 import Foundation
 import Darwin
 
+private func includeEncoderTarget(_ fields: inout Fields) {
+    if fields["format"] as? String == "aac", fields["copy_only"] as? Bool == false { fields["bitrate"] = 256 }
+}
+
 func configEvents(_ args: [String]) throws {
     let op = args.first ?? "--list"
     let operations = ["--list","--show","--resolve","--validate","--check-medium"]
@@ -22,6 +26,7 @@ func configEvents(_ args: [String]) throws {
             if mode == "--editing" { editing = rest[1] }
             rest.removeFirst(2)
         }
+        if name != editing { try requireNewName(name) }
         guard name == editing || db.entries[name] == nil else { throw Problem("同名の設定があります","config.duplicate") }
         guard rest.count == 1 else { throw Problem("設定のJSONを指定してください") }
         var draft = try object(Data(rest[0].utf8))
@@ -31,17 +36,32 @@ func configEvents(_ args: [String]) throws {
             p["volume_uuid"] = original["volume_uuid"]; p["disk_uuid"] = original["disk_uuid"]
         }
         info["selection"] = "draft"; info["name"] = name
+    } else if op == "--show", rest.count == 1 {
+        p = try db.get(rest[0])
+        p["profile"] = rest[0]; p["dry_run"] = false
+        info["selection"] = "explicit"
     } else {
-        if op == "--show" && rest.count == 1 { rest = ["--profile",rest[0]] }
-        else if op == "--list" || op == "--show" {
+        var card: Bool? = true
+        if op == "--resolve" {
+            if rest.first == "--for" {
+                guard rest.count >= 2, ["convert","writesd"].contains(rest[1]) else {
+                    throw Problem("--for convert または --for writesd を指定してください")
+                }
+                card = rest[1] == "writesd"
+                rest.removeFirst(2)
+            } else {
+                card = nil
+            }
+        } else if op == "--list" || op == "--show" {
             guard rest.isEmpty else { throw Problem("引数を確認してください") }
         }
-        p = try resolve(rest,card:true,database:db) { overrides,explicit in
+        p = try resolve(rest,card:card,database:db) { overrides,explicit,writing in
+            if op == "--resolve" { info["resolution_target"] = writing ? "writesd":"convert" }
             info["selection"] = explicit ? "explicit" : db.standard.isEmpty ? "builtin" : "default"
             info["overrides"] = overrides
         }
     }
-    if p["format"] as? String == "aac", p["copy_only"] as? Bool == false { p["bitrate"] = 256 }
+    includeEncoderTarget(&p)
     info["resolved"] = p
     let registered = p["volume_uuid"] != nil
     info["registered"] = registered
@@ -84,7 +104,8 @@ private struct Bridge {
         }
         switch (v[0],v.count) {
         case ("settings",2),("medium",2):
-            let fields = try object(Data(v[1].utf8))
+            var fields = try object(Data(v[1].utf8))
+            if v[0] == "settings" { includeEncoderTarget(&fields) }
             plan[v[0]] = fields
             out.send("plan",[v[0]:fields])
         case ("progress",5):

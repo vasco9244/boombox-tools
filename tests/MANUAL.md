@@ -14,10 +14,13 @@ export BOOMBOX_EVIDENCE="$(mktemp -d "$PWD/build/review.XXXXXXXX")"
 bash tests/check-cli.sh
 bash tests/test_native_apps.sh
 bash tests/test_events.sh
+bash tests/test_event_review.sh
 bash tests/test_event_media.sh
 ```
 
 - T01〜05、07、12〜15、17、19、20 は `test_events.sh`、`receive.swift` と `event_client.js`。合成201曲、隔離設定、改行や引用符のあるパスを使う。音声のない時間を進捗として加算しない。復元失敗は `test_native_apps.sh` の模擬応答でも確認する。events/ 内の jsonl、rc、stderr を突き合わせる。
+- `test_event_review.sh` は review/ に証跡を保存する。子プロセスのSKIP・STARTと5,001曲中の1,000曲目の明細で同期してSIGINT・SIGTERMを送り、曲別確定の一意性、残数、復元状態、終了理由を確認する。通常完了とも比較する。無音・再生範囲違い、設定の対象別解決、名前、BOMと文字列内の U+FEFF、変換進捗と読み取り専用の保存先を非特権で試す。
+- 受信側の再検査は `osascript -l JavaScript tests/event_client.js "$PWD" "$BOOMBOX_EVIDENCE/review" --review`。末尾2引数を `--mutations copy`（events/）または `--mutations card`（media/）にして各保存先を指定すると、メモリ上で単独・複合の矛盾とキー順を検査できる。実際の仮想媒体計画も同条件の設定照会と照合する。
 - T06、08〜12、20、22 は `test_event_media.sh` から `test_scrb2_image.sh --events` と `event_image_cases.sh`。新規イメージの実体・マウント元を検証し、既存の実媒体は使用しない。媒体名確認は疑似端末で行う。media/ 内の計画、端末ログ、disconnect.state、erase.state（削除項目・確認曲・全曲）、faults.json を比較する。接続断はコピー失敗の注入。実際の抜去はしない。
 - T06、13、16、18、21 は受信側で入替・破損、登録結果、開始位置、遅延・中断を合成して再生する。登録・消去の自動実行は提供しない。出力のない場合や結果不明を正常としない。JXAは両Schemaで使用する制約を検査する専用試験で、任意の外部Schemaの検証器ではない。
 - 画面・ログから操作や成功を推測しない。実機の許可、実際の録音・外部サービス・機器での再生、Homebrewの導入はこの試験に含めない。証跡はローカルに保ち、個人データを公開しない。

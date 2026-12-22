@@ -15,6 +15,7 @@ final class Events {
     private var sequence = 0
     private let output: FileHandle
     private var ended = false
+    private(set) var reportedError = false
     private var counts = [String:Int]()
     private var artifacts = [EventFields]()
     var effects = [EventFields]()
@@ -69,7 +70,10 @@ final class Events {
             row["details"] = arguments
         }
         send(warning ? "warning":"error",row)
-        if !warning && reason == nil { reason = code }
+        if !warning {
+            reportedError = true
+            if reason == nil { reason = code }
+        }
     }
     func saved(_ n: Int, _ path: String, source: String? = nil, verified: Bool = true,
                kind: String = "audio", occurrence: String? = nil, digest: String? = nil) {

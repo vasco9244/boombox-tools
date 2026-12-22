@@ -38,6 +38,9 @@ jq -se 'any(.[];.data.other>=1) and .[-1].data.reason=="media.unsafe"' "$out/oth
 plan_event files names 1
 jq -se '.[-1].data.reason=="media.names"' "$out/names.jsonl"
 plan_event library redraw 0 --profile Capped --shuffle
+"${real_cli%/*}/boombox-config" --events --resolve --for writesd --dry-run --volume "$volume" --profile Capped --shuffle \
+    > "$out/write-settings.jsonl" 2>"$out/write-settings.stderr"
+echo 0 > "$out/write-settings.rc"
 plan_event library again 0 --profile Capped --shuffle
 # Compare actual output SHA and source path against real plans, including an extra file.
 (

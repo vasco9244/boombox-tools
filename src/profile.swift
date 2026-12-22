@@ -21,6 +21,13 @@ func safeName(_ value: String) -> Bool {
     !value.isEmpty && value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
         value.rangeOfCharacter(from: .controlCharacters) == nil && value.utf8.count <= 255
 }
+// Existing settings remain readable, including names saved by older builds.
+// New names must be usable as an unambiguous value after --profile.
+func requireNewName(_ name:String) throws {
+    guard safeName(name), !name.hasPrefix("--") else {
+        throw Problem("名前を確認してください。-- で始まる名前は使用できません","config.name")
+    }
+}
 let formats = ["mp3","aac","alac","flac"]
 let bitrates = [32,40,48,56,64,80,96,112,128,160,192,224,256,320]
 let defaults: Fields = ["format":"mp3", "volume":"SCR-B2", "order":"ascending", "layout":"preserve",
@@ -198,6 +205,7 @@ func configure(_ args:[String]) throws {
     case "--show": print(try json(db.get(name), pretty:true)); return
     case "--use": _ = try db.get(name); db.standard = name
     case "--new","--edit":
+        if cmd[0] == "--new" { try requireNewName(name) }
         if cmd[0] == "--new", db.entries[name] != nil { throw Problem("同名の設定があります") }
         let p = try edit(cmd[0] == "--new" ? defaults : db.get(name))
         print(try json(p,pretty:true))
@@ -224,6 +232,7 @@ func configure(_ args:[String]) throws {
         guard let raw = try readConfig(URL(fileURLWithPath:name)) else { throw Problem("読み込めません") }
         let incoming = try Profiles(raw)
         for (key,var p) in incoming.entries {
+            try requireNewName(key)
             guard db.entries[key] == nil else { throw Problem("同名の設定があります: \(key)") }
             p["volume_uuid"] = nil; p["disk_uuid"] = nil
             db.entries[key] = p
@@ -235,7 +244,9 @@ func configure(_ args:[String]) throws {
     print("INFO 保存しました \(configURL.path)")
 }
 
-func resolve(_ args:[String], card:Bool, database:Profiles? = nil, report: ((Fields,Bool) -> Void)? = nil) throws -> Fields {
+func resolve(_ args:[String], card requested:Bool?, database:Profiles? = nil, report: ((Fields,Bool,Bool) -> Void)? = nil) throws -> Fields {
+    // Unqualified queries follow convert unless a write-only option is parsed.
+    var card = requested ?? false
     let db = try database ?? Profiles(readConfig(configURL))
     var name = db.standard, overrides = Fields(), dry = false, specified = false
     var it = args.makeIterator()
@@ -260,10 +271,11 @@ func resolve(_ args:[String], card:Bool, database:Profiles? = nil, report: ((Fie
             guard let n = try Int(value()) else { throw Problem("\(option) は整数です") }
             try set(String(option.dropFirst(2)).replacingOccurrences(of:"-",with:"_"),n)
         case "--channels": try set("channels",value())
-        case "--volume" where card: try set("volume",value())
+        case "--volume" where requested != false: card = true; try set("volume",value())
         case "--dry-run" where !dry: dry = true
         case "--ascending","--descending","--reverse","-r","--shuffle","-s":
-            guard card else { throw Problem("書き込み専用の引数です") }
+            guard requested != false else { throw Problem("書き込み専用の引数です") }
+            card = true
             try set("order",option == "--ascending" ? "ascending" : (["-s","--shuffle"].contains(option) ? "shuffle" : "descending"))
         default: throw Problem("引数を確認してください: \(option)")
         }
@@ -283,7 +295,7 @@ func resolve(_ args:[String], card:Bool, database:Profiles? = nil, report: ((Fie
         p["volume_uuid"] = nil; p["disk_uuid"] = nil
     }
     var result = try validated(p.merging(overrides) { _,v in v })
-    report?(overrides,specified)
+    report?(overrides,specified,card)
     result["profile"] = name; result["dry_run"] = dry
     return result
 }

@@ -107,6 +107,7 @@ struct ProcessingRow {
 func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOutput, lookup: inout SourceFormatLookup) throws {
     try Events.active?.selection(collection,tracks)
     let rows = try makePlans(tracks).enumerated().map { index, plan in
+        try cancellation.check()
         Events.active?.progress("source_format",index,tracks.count,"tracks")
         return ProcessingRow(ordinal: index + 1, plan: plan, source: try lookup.read(plan.track))
     }
@@ -126,6 +127,7 @@ func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOut
     if let e = Events.active {
         e.progress("source_format",tracks.count,tracks.count,"tracks")
         for row in rows {
+            try cancellation.check()
             var data = row.data
             data["occurrence"] = e.occurrence(row.ordinal)
             e.item(row.ordinal,"planned",row.plan.source != nil && row.action == .review ? "audio.bounds" : row.plan.reasonCode,data)
@@ -225,7 +227,7 @@ func run(jsonMode: inout Bool) throws {
 }
 
 var jsonMode = false
-do { try run(jsonMode: &jsonMode); Events.active?.finish(0) }
+do { try run(jsonMode: &jsonMode); try Events.active?.complete() }
 catch {
     let failure = error as? Failure
     let interrupted = cancellation.signalNumber

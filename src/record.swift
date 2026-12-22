@@ -893,11 +893,11 @@ final class MusicControl {
                 readings[code].map { String(format: "%.3f秒", $0) } ?? "未取得"
             }
             let partial = "開始 \(value("pStr"))・終了 \(value("pStp"))・全長 \(value("pDur"))"
-            throw Failure(message: "再生範囲を取得できないため停止します（予定 \(planned) / 実際 \(partial)）: \(error.localizedDescription)")
+            throw Failure(message: "再生範囲を取得できないため停止します（予定 \(planned) / 実際 \(partial)）: \(error.localizedDescription)", eventCode:"playback.range_unavailable")
         }
         guard actual.valid, planned.valid, actual == planned else {
             let reason = actual.valid && planned.valid ? "一致しない" : "不正な"
-            throw Failure(message: "再生範囲が\(reason)ため停止します（予定 \(planned) / 実際 \(actual)）。Musicの開始・終了位置を確認してください")
+            throw Failure(message: "再生範囲が\(reason)ため停止します（予定 \(planned) / 実際 \(actual)）。Musicの開始・終了位置を確認してください", eventCode:"playback.range_mismatch")
         }
         // A failed response can still mean Music received the Play command.
         playbackStopped = false
@@ -2241,10 +2241,11 @@ func run() throws {
         stream.summary["sample_seconds"] = options.seconds
         stream.summary["resume"] = loadedSession != nil
         for song in chosen {
+            try cancellation.check()
             let eligible = song.recordingSkipReason == nil
             let action = !eligible ? "skip" : options.seconds == nil ? "record":"sample"
             stream.trackPlan(song.ordinal,song.id,song.title,action,eligible ? "audio.protected":"record.ineligible")
-            if !eligible && !options.dryRun { stream.item(song.ordinal,"skipped","record.ineligible") }
+            if !eligible && !options.dryRun { stream.item(song.ordinal,"skipped","record.ineligible",["occurrence":stream.occurrence(song.ordinal)]) }
         }
     }
     let requested = URL(fileURLWithPath: (options.output as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
@@ -2286,11 +2287,14 @@ func run() throws {
         if options.seconds == nil { playlist?.preview() }
         var matched = 0
         for song in chosen {
+            try cancellation.check()
             var reason = song.recordingSkipReason
             var code = reason == nil ? "audio.protected":"record.ineligible"
             if let done = loadedSession?.finished[prefix(song)], !done.sample, let resumeLayout {
                 try verifyFinished(done, expectedName: "\(prefix(song)) \(safeTitle(song.title)).m4a", output: resumeLayout.audio)
                 matched += 1
+                stream?.summary["matched"] = matched
+                stream?.summary["remaining"] = recordableCount - matched
                 code = "resume.matched"
                 reason = "完成済み録音（本実行時に音声も検証）"
             } else if loadedSession?.pending?.number == prefix(song) {
@@ -2437,6 +2441,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     }
     // Verify completed files and reject colliding output names before touching playback.
     for song in chosen where song.recordingSkipReason == nil {
+        try cancellation.check()
         let number = prefix(song), filename = "\(number) \(safeTitle(song.title)).m4a"
         if let done = session.finished[number], !done.sample {
             try verifyFinished(done, expectedName: filename, output: layout.audio)
@@ -2464,17 +2469,19 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
         defer { if awake.isRunning { awake.terminate() } }
         for song in chosen {
             let number = prefix(song)
+            // Planning and resume verification already finalized these items.
+            // A stop between items belongs to the run, never to the next song.
+            try cancellation.check()
+            if let reason = song.recordingSkipReason {
+                report("\(number) SKIP \(clean(song.title)) (\(clean(reason)))")
+                rows.append([number, "SKIP", song.title, "", reason, song.id, String(song.originalDisc), String(song.originalTrack)])
+                skipped += 1; try saveLog(); continue
+            }
+            if let done = session.finished[number], !done.sample {
+                report("\(number) SKIP \(clean(song.title)) (完成済み録音を検証済み)")
+                skipped += 1; continue
+            }
             do {
-                try cancellation.check()
-                if let reason = song.recordingSkipReason {
-                    report("\(number) SKIP \(clean(song.title)) (\(clean(reason)))")
-                    rows.append([number, "SKIP", song.title, "", reason, song.id, String(song.originalDisc), String(song.originalTrack)])
-                    skipped += 1; try saveLog(); continue
-                }
-                if let done = session.finished[number], !done.sample {
-                    report("\(number) SKIP \(clean(song.title)) (完成済み録音を検証済み)")
-                    skipped += 1; continue
-                }
                 stream?.current = song.ordinal
                 defer { stream?.current = nil }
                 if loadedSession != nil { try recoverRecordingFiles(output: output, number: number, title: song.title) }
@@ -2515,9 +2522,16 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                 recorded += 1
                 report("\(number) SAVED \(filename)")
             } catch {
-                stream?.item(song.ordinal,cancellation.requested ? "cancelled":"failed","record.failed")
-                stream?.issue("record.failed",error.localizedDescription,song.ordinal)
-                let status = cancellation.requested ? "ABORT" : "ERROR"
+                let stopped = cancellation.requested
+                let cause = stopped ? "record.interrupted" : (error as? Failure)?.eventCode ?? "record.failed"
+                if let stream {
+                    stream.item(song.ordinal,stopped ? "cancelled":"failed",cause,["occurrence":stream.occurrence(song.ordinal)])
+                    if !stopped {
+                        stream.reason = "record.failed"
+                        stream.issue(cause,error.localizedDescription,song.ordinal)
+                    }
+                }
+                let status = stopped ? "ABORT" : "ERROR"
                 playlist?.omit(number, reason: status)
                 report(trackMessage(number, status, song.title, error.localizedDescription)); fflush(stdout)
                 rows.append([number, status, song.title, "", error.localizedDescription, song.id, String(song.originalDisc), String(song.originalTrack)])
@@ -2529,7 +2543,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     }
     return "SUMMARY 完了: 録音 \(recorded)曲 / スキップ \(skipped)曲\nINFO 保存先: \(savedAudio.path)"
 }
-do { try run(); Events.active?.finish(0) }
+do { try run(); try Events.active?.complete() }
 catch {
     if let e = Events.active {
         let rc = cancellation.signalNumber.map { 128 + $0 } ?? (error as? Failure)?.exitCode ?? 1
