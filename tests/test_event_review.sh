@@ -29,6 +29,62 @@ invoke() {
     "$bin/boombox-$cmd" --events "$@" > "$out/$name.jsonl" 2>"$out/$name.stderr" || rc=$?
     echo "$rc" > "$out/$name.rc"
 }
+# A writable converted/ does not make the parent usable for staging.
+mkdir -p workspace/converted fail-temp
+ffmpeg -nostdin -v error -f lavfi -i 'sine=d=0.25:r=48000' -c:a aac workspace/input.m4a
+(
+    cd workspace
+    saved_mode=$(/usr/bin/stat -f %Lp .)
+    trap 'chmod "$saved_mode" .' EXIT
+    shasum -a 256 input.m4a > "$out/workspace.sha256"
+    chmod 555 .
+    [[ ! -w . && -x . && -w converted ]] || exit 1
+    invoke rootPreview convert --dry-run --aac
+    invoke rootRun convert --aac
+    shasum -a 256 -c "$out/workspace.sha256"
+    [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
+)
+# Simulate a failed creation after the permission check, without filling a disk.
+printf '#!/bin/bash\nexit 1\n' > fail-temp/mktemp
+chmod +x fail-temp/mktemp
+(
+    cd workspace
+    [[ -w . ]] || exit 1
+    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke tempFailed convert --aac
+    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke previewTempFailed convert --dry-run --aac
+    shasum -a 256 -c "$out/workspace.sha256"
+    [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
+)
+for entry in rootPreview rootRun tempFailed previewTempFailed; do
+    case $entry in root*) why=workspace.permission ;; *) why=workspace.create ;; esac
+    [[ $(cat "$out/$entry.rc") == 1 ]] || exit 1
+    jq -es --arg why "$why" '
+        [.[]|select(.type=="error")|.data.code]==[$why] and
+        (.[-1].data|.status=="failed" and .reason==$why and .exit_code==1 and
+          .counts=={} and .artifacts==[] and .summary.inputs==0)' "$out/$entry.jsonl" >/dev/null
+done
+# Even an inherited TMPDIR that points into converted/ must not cause a
+# preview to make a probe there. Observe the actual staging path at creation.
+mkdir watch-temp
+cat > watch-temp/mktemp <<'END'
+#!/bin/bash
+set -eu
+case "$2" in
+    */.boombox-convert.*)
+        parent=$(cd -P -- "${2%/*}" && pwd -P)
+        case "$parent/" in "$PWD/"*) exit 91 ;; esac
+        echo external > "$OBSERVED" ;;
+esac
+exec /usr/bin/mktemp "$@"
+END
+chmod +x watch-temp/mktemp
+(
+    cd workspace
+    OBSERVED="$work/observed" BOOMBOX_TOOLS_PATH="$work/watch-temp:$PATH" TMPDIR="$PWD/converted" invoke nestedTemp convert --dry-run --aac
+    [[ $(cat "$out/nestedTemp.rc") == 0 && -s "$work/observed" ]] || exit 1
+    [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
+)
+echo 'PASS workspace permissions and failed creation, input hash, no outputs or residue'
 select_list() { selection=(--self-test-catalog "$work/$1" --playlist-id 00000000000000AA); }
 # Create genuine v3 sessions with two verified files and a pending third song.
 echo '{"start":0.2,"stop":0.25,"seconds":0.25}' > resume/playback-041.json

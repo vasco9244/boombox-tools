@@ -66,7 +66,7 @@ function checkOperation(rows,rc) {
     const allowed={config:["list","show","resolve","validate","check-medium"],convert:["plan","convert"],
         writesd:["plan"],tracks:["selection"],record:["plan","test","resume","record"],export:["plan","export"]}
     const end=final(rows), counts=end.counts, summary=end.summary, audio=end.artifacts
-    const details=items(rows), plans=events(rows,"plan"), stops=events(rows,"stop_requested")
+    const details=items(rows), stops=events(rows,"stop_requested")
     const stopped=rc===130 || rc===143
     check(allowed[command] && (allowed[command].includes(op) || (op==="invalid" && rc===2)),"operation")
     check(stopped===["sigint","sigterm","user_cancel"].includes(end.reason),"cancel reason")
@@ -94,39 +94,90 @@ function checkOperation(rows,rc) {
         if (command==="convert") checkConversion(rows,rc)
     } else if (command==="config") {
         check(!details.length && !end.effects.length && !audio.length && events(rows,"settings").length===(rc?0:1),"settings operation")
-    } else {
-        const selected=plans.find(x=>x.selection)
-        if (rc===0 || details.length) check(selected && summary.selection===selected.selection,"selection")
-        if (op==="plan" || op==="selection") check(!audio.length && !end.effects.length,"preview changed audio")
-        const byNumber=new Map(plans.filter(x=>x.ordinal).map(x=>[x.ordinal,x]))
-        for (const item of details) {
-            if (item.occurrence) check(item.occurrence===summary.selection+":"+item.ordinal,"occurrence")
-            if (command==="tracks") check(item.state==="planned","query item")
+    } else checkSelection(rows,rc,command,op)
+}
+// Selection.tracks describes the whole collection. A recording can legitimately
+// plan a slice (--from/--limit), or stop before the last plan or detail arrives.
+function checkSelection(rows,rc,command,op) {
+    const {summary,counts,artifacts,effects}=final(rows)
+    const plans=events(rows,"plan"), selected=plans[0], details=items(rows)
+    if (op==="plan" || op==="selection") check(!artifacts.length && !effects.length,"preview changed audio")
+    if (!selected) {
+        check(rc!==0 && !details.length && !artifacts.length && !("recordable" in summary),"missing selection")
+        return
+    }
+    check(selected.selection && selected.selection===summary.selection,"selection")
+    const total=selected.tracks, targets=new Map()
+    const recording=command==="record", preview=op==="plan"
+    const sample=op==="test" || (preview && summary.sample_seconds!=null)
+    let eligible=0
+    for (const plan of plans.slice(1)) {
+        const n=plan.ordinal
+        check(command!=="tracks" && n<=total && plan.item_id===rows[0].run_id+":"+n &&
+              plan.occurrence===selected.selection+":"+n && !targets.has(n),"invalid track plan")
+        targets.set(n,plan)
+        if (recording) {
+            if (plan.action==="skip") check(plan.reason_code==="record.ineligible","record skip")
             else {
-                const p=byNumber.get(item.ordinal)
-                check(p && p.item_id===item.item_id && (!item.occurrence || item.occurrence===p.occurrence),"unplanned")
-                if (op==="plan") check(["skipped","planned"].includes(item.state),"preview item")
-                if (item.state==="saved") check(p.action===command,"save action")
-                if (item.state==="matched") check(op==="resume" && p.action==="record","resume action")
-                if (item.state==="sample") check(p.action==="sample","sample action")
+                check(plan.action===(sample?"sample":"record") && plan.reason_code==="audio.protected","record plan")
+                eligible++
             }
+        } else check(plan.action==="skip" || (plan.action==="export" && plan.reason_code==="audio.exportable"),"export plan")
+    }
+    const errors=new Map(events(rows,"error").map(e=>[e.item_id,e.code]))
+    for (const item of details) {
+        const {ordinal:n,state,reason_code:reason}=item
+        check(n<=total && (state==="sample" && !("occurrence" in item) ||
+              item.occurrence===selected.selection+":"+n),"occurrence")
+        if (command==="tracks") {
+            check(state==="planned","query item")
+            continue
         }
-        if (!rc && command==="tracks") {
-            check(details.length===selected.tracks,"query count")
+        const plan=targets.get(n)
+        check(plan && plan.item_id===item.item_id,"unplanned")
+        if (state==="cancelled" || state==="failed") {
+            check(rc!==0 && !preview,"unexpected failure")
+            if (state==="failed") check(reason===errors.get(item.item_id),"failure reason")
+            if (recording && state==="cancelled") check(reason==="record.interrupted","record cancellation")
+        } else if (plan.action==="skip") {
+            check(state==="skipped" && reason===plan.reason_code,"skip reason")
+        } else if (preview) {
+            if (recording && summary.resume && reason==="resume.matched") check(state==="skipped","resume preview")
+            else check(state==="planned" && (reason===plan.reason_code ||
+                (recording && summary.resume && reason==="resume.pending")),"preview reason")
+        } else if (op==="resume" && state==="matched") {
+            check(reason==="resume.matched","resume reason")
+        } else if (sample) {
+            check(state==="sample" && reason==="record.sample","sample reason")
+        } else {
+            check(state==="saved" && reason===(recording?"record.saved":plan.reason_code),"save reason")
+        }
+    }
+    if (!rc) {
+        check(details.length===(recording?targets.size:total),"incomplete result")
+        if (command==="tracks") {
             const tally={record:0,export:0,review:0,excluded:0}
             for (const item of details) tally[item.action]++
             check(equal(tally,summary.actions),"query actions")
         }
-        if (!rc && command==="export") check(details.length===selected.tracks,"export count")
-        if (command==="record" && "recordable" in summary) {
-            const matched=op==="plan" ? details.filter(i=>i.reason_code==="resume.matched").length : counts.matched||0
-            check(summary.remaining===summary.recordable-(counts.saved||0)-matched,"record remaining")
-            if ("matched" in summary) check(matched===summary.matched,"resume count")
-        }
-        if ("playlist_ordinals" in summary)
-            check(new Set(summary.playlist_ordinals).size===summary.playlist_count && summary.playlist_ordinals.length===summary.playlist_count,"playlist")
-        if (end.effects.some(x=>x.kind==="settings_restore" && x.state==="failed")) check(rc!==0,"restore failure")
     }
+    if (recording && (!rc || targets.size || "recordable" in summary)) {
+        const {recordable,remaining,resume}=summary
+        check(typeof resume==="boolean" && (preview || resume===(op==="resume")),"resume mode")
+        check(preview || (summary.sample_seconds!=null)===sample,"sample mode")
+        check(Number.isInteger(recordable) && eligible<=recordable && recordable<=total &&
+              (rc!==0 || (targets.size>0 && eligible===recordable)),"record targets")
+        const matched=preview ? details.filter(i=>i.reason_code==="resume.matched").length : counts.matched||0
+        const completed=matched+(counts.saved||0)
+        check((summary.matched===undefined ? 0 : summary.matched)===matched && completed<=eligible &&
+              remaining===recordable-completed,"record remaining")
+        if (!rc && !preview && !sample) check(remaining===0,"unfinished recording")
+    }
+    if ("playlist_ordinals" in summary)
+        check(new Set(summary.playlist_ordinals).size===summary.playlist_count &&
+              summary.playlist_ordinals.length===summary.playlist_count &&
+              summary.playlist_ordinals.every(n=>Number.isInteger(n) && n>0 && n<=total),"playlist")
+    if (effects.some(x=>x.kind==="settings_restore" && x.state==="failed")) check(rc!==0,"restore failure")
 }
 function checkConversion(rows,rc) {
     const end=final(rows), preview=rows[0].data.operation==="plan", details=items(rows)
@@ -138,7 +189,8 @@ function checkConversion(rows,rc) {
         const reason=!s.inputs?"empty":s.excluded===s.inputs?"all_excluded":s.existing===s.inputs?"all_existing":preview?"planned":"completed"
         check(reason===end.reason,"conversion result")
     }
-    const names=new Set()
+    const settings=plans.length ? plans[0].settings : null
+    const formats=["MP3","FLAC","AAC","ALAC"]
     for (const item of details) {
         const a=artifacts.get(item.item_id)
         if (item.state==="failed") { check(rc!==0 && (!a || !a.verified),"failed output"); continue }
@@ -149,16 +201,23 @@ function checkConversion(rows,rc) {
         }
         check(["copy","encode"].includes(item.action) && typeof item.target==="string" && item.target.length>0 &&
               (item.action==="copy")===(item.decision==="audio.compatible"),"conversion action")
+        const input=item.input_format, output=item.output_format
+        check(settings && formats.includes(input) && formats.includes(output),"audio format")
+        if (item.action==="copy") {
+            check(input===output && (settings.copy_only===true || settings.format===input.toLowerCase() ||
+                (Array.isArray(settings.passthrough) && settings.passthrough.includes(input.toLowerCase()))),"passthrough")
+        } else {
+            check(settings.copy_only===false && settings.format===output.toLowerCase(),"encoding target")
+        }
         if (item.state==="saved") {
             check(!preview && item.reason_code==="audio.verified" && a && a.verified && a.sha256 && a.kind==="audio" &&
-                  a.path===item.target && a.source===item.source && !names.has(a.path),"saved target")
-            names.add(a.path)
+                  a.path===item.target && a.source===item.source,"saved target")
         } else {
             check(!a && ((item.state==="existing" && item.reason_code==="output.exists") ||
                   (preview && item.state==="planned" && item.reason_code===item.decision)),"unexpected conversion state")
         }
     }
-    if (!rc) check(names.size===artifacts.size,"unexpected output")
+    if (!rc) check((end.counts.saved||0)===artifacts.size,"unexpected output")
 }
 function checkCard(rows,rc) {
     const plans=events(rows,"plan"), end=final(rows)
@@ -220,16 +279,28 @@ function receive(rows,rc) {
     if(rc===130) check(["user_cancel","sigint"].includes(end.reason),"interrupt reason")
     if(rc===143) check(end.reason==="sigterm","terminate reason")
     if(end.status==="partial") check(end.artifacts.length>0 || end.effects.some(e=>e.state==="changed"),"partial")
-    const artifacts=new Set()
+    const details=new Map(items(rows).map(item=>[item.item_id,item]))
+    const artifacts=new Set(), paths=new Set()
     for (const a of end.artifacts) {
-        check(!artifacts.has(a.item_id),"duplicate artifact")
+        const item=details.get(a.item_id)
+        check(item && !artifacts.has(a.item_id),"duplicate or unplanned artifact")
         artifacts.add(a.item_id)
+        // Files may no longer exist when replaying evidence. Compare absolute
+        // destinations, never track IDs or hashes (repeated songs are valid).
+        const parts=a.path.split("/").filter(p=>p && p!==".")
+        const path=parts.join("/")
+        check(a.path.startsWith("/") && path && !parts.includes("..") && !paths.has(path),"artifact path")
+        paths.add(path)
+        if (item.state==="sample") check(a.kind==="sample" && !a.verified,"sample artifact")
+        else if (item.state==="failed" || item.state==="cancelled")
+            check(rc!==0 && !a.verified,"failed artifact")
+        else check(["saved","matched"].includes(item.state) && a.kind==="audio" && a.verified &&
+              a.sha256 && a.occurrence===item.occurrence,"unverified or unrelated audio")
     }
     const done=items(rows).filter(i=>["matched","saved"].includes(i.state))
-    check(done.every(i=>artifacts.has(i.item_id)),"missing audio")
+    check(items(rows).every(i=>!["matched","saved","sample"].includes(i.state) || artifacts.has(i.item_id)),"missing audio")
     const unknown = events(rows,"warning").some(w=>!["audio.peak","artwork.unavailable","artwork.invalid","artwork.write","artwork.unsupported"].includes(w.code))
-    return {notices, ready:!unknown && rc===0 && done.length>0 && done.length===end.artifacts.length &&
-        end.artifacts.every(a=>a.verified && a.kind==="audio" && a.sha256 && done.some(i=>i.item_id===a.item_id && i.occurrence===a.occurrence))}
+    return {notices, ready:!unknown && rc===0 && done.length>0 && done.length===end.artifacts.length}
 }
 function compare(files, plan) {
     const expected = new Map(files.map(x=>[x.path,x.sha256]))
@@ -250,6 +321,7 @@ function run(argv) {
         receive(rows,Number(read(base+"/"+name+".rc")))
         return rows
     }
+    if(argv[2]==="--handoff") return handoffChecks(schema,load)
     if(argv[2]==="--review") return reviewChecks(load,base)
     if(argv[2]==="--mutations") {
         mutationChecks(schema,load(argv[3]),argv[3]==="card")
@@ -295,6 +367,8 @@ function run(argv) {
     unfamiliar.forEach((r,i)=>r.seq=i+1)
     const hold=receive(unfamiliar,0)
     check(!hold.ready && hold.notices.includes("future.unknown Review"),"unknown warning")
+    const handoffs=handoffChecks(schema,load)
+    for (const name of ["limited","onlyMatched","passthrough"]) check(receive(load(name),0).ready,name+" handoff")
     mutationChecks(schema,good,false)
     const files=final(good).artifacts
     const mapped=files.map(a=>({source:a.path,sha256:a.sha256}))
@@ -381,7 +455,7 @@ function run(argv) {
     check(!receive(stopped,1).ready && !receive(load("partial"),1).ready)
     const labels={"warning.artwork.unavailable":["表紙なし","No cover"]}
     check(labels[warnings[0].display_key].length===2)
-    return "PASS client T01 T04 T06 T07 T13 T16 T17 T18 T21"
+    return "PASS client T01 T04 T06 T07 T13 T16 T17 T18 T21\n"+handoffs
 }
 
 // The UI stores phase-local counters separately from verified full recordings.
@@ -525,8 +599,65 @@ function reviewChecks(load,base) {
         check(items(test("locked"+suffix,1))[0].reason_code==="output.unavailable","read only")
         check(items(test("keep"+suffix,0))[0].state==="existing","read only skip")
     }
+    for (const name of ["rootPreview","rootRun","tempFailed","previewTempFailed"]) {
+        const rows=test(name,1), code=name.startsWith("root")?"workspace.permission":"workspace.create"
+        check(final(rows).reason===code && !items(rows).length && !final(rows).artifacts.length &&
+            equal(events(rows,"error").map(e=>e.code),[code]),"workspace "+name)
+    }
+    check(final(test("nestedTemp",0)).counts.planned===1,"external staging")
     check(items(test("conflict",1)).filter(x=>x.reason_code==="output.conflict").length===2,"real collision")
-    return "PASS A B D E F G H: synchronized stops, settings, progress, error identity, names and permissions"
+    return "PASS A B D E F G H: synchronized stops, settings, progress, error identity, names and permissions including workspace"
+}
+
+
+// These are single-field or coordinated changes to independent deep copies.
+// Every mutated line must remain schema-valid: only the run can expose the fault.
+function handoffChecks(schema,load) {
+    const take=load("take"), copy=load("copy"), exported=load("export")
+    const resume=load("resume"), plan=load("checkResume")
+    for(const run of [take,copy,exported,resume]) check(receive(run,0).ready,"valid handoff")
+    for(const run of [plan,load("preview"),load("sample"),load("mix")])
+        check(!receive(run,0).ready,"preview or sample advanced")
+    const songs=r=>events(r,"plan").filter(p=>p.item_id)
+    const selection=r=>events(r,"plan").find(p=>p.selection)
+    const alterFile=(rows,index,key,value)=>{
+        events(rows,"artifact")[index][key]=value
+        final(rows).artifacts[index][key]=value
+    }
+    const first=final(exported).artifacts
+    check(songs(exported)[0].id===songs(exported)[1].id && first[0].sha256===first[1].sha256 &&
+        first[0].path!==first[1].path,"distinct outputs for repeated track")
+    const faults=[
+        ["selection-zero",take,r=>selection(r).tracks=0],
+        ["recordable",take,r=>Object.assign(final(r).summary,{recordable:2,remaining:1})],
+        ["saved-reason",take,r=>items(r)[0].reason_code="record.failed"],
+        ["copy-format",copy,r=>items(r)[0].output_format="MP3"],
+        ["shared-file",exported,r=>alterFile(r,1,"path",final(r).artifacts[0].path)],
+        ["plan-out-of-range",resume,r=>selection(r).tracks--],
+        ["duplicate-plan",exported,r=>Object.assign(songs(r)[1],songs(r)[0])],
+        ["missing-occurrence",take,r=>{delete items(r)[0].occurrence; delete events(r,"artifact")[0].occurrence; delete final(r).artifacts[0].occurrence}],
+        ["wrong-occurrence",exported,r=>alterFile(r,1,"occurrence",first[0].occurrence)],
+        ["export-reason",exported,r=>items(r)[0].reason_code="export.failed"],
+        ["resume-reason",resume,r=>items(r).find(i=>i.state==="matched").reason_code="record.saved"],
+        ["missing-total",take,r=>delete final(r).summary.recordable],
+        ["pretend-preview",take,r=>r[0].data.operation="test"],
+        ["not-allowed",copy,r=>events(r,"plan")[0].settings.format="mp3"],
+        ["encode-target",load("mix"),r=>items(r).find(i=>i.action==="encode").output_format="MP3"]
+    ]
+    const missed=[]
+    for(const [label,original,change] of faults) {
+        const rows=JSON.parse(JSON.stringify(original))
+        change(rows)
+        check(rows.every(row=>validate(schema,row)),label+" schema")
+        let result
+        try { result=receive(rows,0) } catch (e) {
+            if (!(e instanceof Error) || e.name!=="Error") throw e
+            continue
+        }
+        missed.push(label+" ready="+result.ready)
+    }
+    check(!missed.length,"inconsistencies accepted: "+missed.join(", "))
+    return "PASS "+faults.length+" handoff contradictions rejected; valid take, copy, export, resume and previews"
 }
 
 // Mutate copies only. An invalid result must not get as far as a hand-off.

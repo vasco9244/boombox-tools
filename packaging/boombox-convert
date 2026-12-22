@@ -16,6 +16,7 @@ usage() {
   --copy-only  対応4形式を無変換のみで選曲
   --max-bitrate kbps（既存および変換後のMP3・AAC） --max-sample-rate Hz --max-bit-depth bit
   --channels preserve|stereo|exclude   多チャンネルを維持・ステレオ化・除外
+事前確認と実行には、一時作業場所を作る現在のフォルダの書き込み・検索権限が必要です。
 現在のフォルダ以下のMP3・FLAC・M4A（AAC/ALAC）を converted/ に階層を保って保存します。
 直下の converted/ と旧 work/ は大小文字を問わず入力から除外し、既存の出力は保持します。
 変換結果だけを書き込む場合は converted/ 内で boombox-writesd --dry-run を実行してください。
@@ -89,10 +90,38 @@ audio_plan() {
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then notify reject tool.missing 'FFmpegとffprobeを確認してください'; printf 'ERROR FFmpegが必要です。\n' >&2; exit 1; fi
 notify progress discover 0 '' items
 printf 'INFO 対象音源を探しています。\n' >&2
+# Actual conversion stages a private copy in the input root, even when
+# converted/ already exists. Preview checks access without probing that root.
+workspace_failure() {
+    notify reject "$1" "$2"
+    printf 'ERROR [%s] %s\n' "$1" "$2" >&2
+    exit 1
+}
+if [[ ! -w . || ! -x . ]]; then
+    workspace_failure workspace.permission '入力フォルダに一時作業場所を作成できません。書き込み・検索権限を確認してください。'
+fi
+# TMPDIR can be redirected into the source tree, even through a symlink.
+outside_input() (
+    local input=$PWD
+    CDPATH= cd -P -- "$1" || exit 1
+    while :; do
+        if [[ . -ef "$input" ]]; then exit 1; fi
+        if [[ $PWD == / ]]; then exit 0; fi
+        cd -P .. || exit 1
+    done
+)
 if (( dry )); then
-    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/.boombox-convert.XXXXXXXX") || exit 1
+    temp_root=${TMPDIR:-/tmp}
+    if [[ $temp_root != /* ]] || ! outside_input "$temp_root"; then
+        temp_root=/tmp
+        outside_input "$temp_root" ||
+            workspace_failure workspace.create '入力フォルダ外の一時作業場所を確認できません。'
+    fi
+    temp_dir=$(mktemp -d "${temp_root%/}/.boombox-convert.XXXXXXXX") ||
+        workspace_failure workspace.create '計画の一時フォルダを作成できません。システムの一時領域を確認してください。'
 else
-    temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') || exit 1
+    temp_dir=$(mktemp -d './.boombox-convert.XXXXXXXX') ||
+        workspace_failure workspace.create '入力フォルダに一時作業場所を作成できません。権限と空き容量を確認してください。'
 fi
 probe= probe_key=
 # Bash 3.2's %q can mangle UTF-8. Escape line boundaries for the log only.

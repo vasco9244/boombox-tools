@@ -95,6 +95,10 @@ printf preserve > "partial/001 曲.m4a"
 workflow partial export partial 1
 assert partial '.[-1].data | .status=="partial" and .counts.saved==76 and .counts.failed==1 and .summary.playlist_count==76'
 [[ $(cat "partial/001 曲.m4a") == preserve ]]
+workflow limited record limited-out 0 --from 79 --limit 2
+assert limited '.[-1].data.counts.saved==2 and [.[]|select(.type=="item_finished")|.data.ordinal]==[79,80]'
+call onlyMatched record 0 "${select_args[@]}" --resume limited-out/record-session-*.json
+assert onlyMatched '.[-1].data | .counts=={matched:2} and .summary.remaining==0'
 workflow sample record sample-out 0 --test
 assert sample '.[-1].data | .counts.sample==1 and .artifacts[0].kind=="sample" and .summary.sample_seconds==10'
 workflow export export normal 0
@@ -133,6 +137,17 @@ ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate
 echo 'PASS T01 T04 T07 T17 both 201 occurrence orders, interruption and session 3 resume'
 (cd empty; call empty convert 0 --dry-run)
 assert empty '.[-1].data.reason=="empty" and any(.[];.type=="progress" and .data.total==null) and any(.[];.data.total==0)'
+mkdir mixedFormats
+cp silence.m4a mixedFormats/copy.m4a
+cp fixture/plain.m4a mixedFormats/encode.m4a
+(cd mixedFormats
+    call passthrough convert 0 --flac --passthrough aac
+    cmp copy.m4a converted/copy.m4a
+    [[ -s converted/encode.flac ]]
+)
+assert passthrough '.[-1].data.counts=={saved:2} and
+    any(.[];.data.action=="encode" and .data.input_format=="ALAC" and .data.output_format=="FLAC") and
+    any(.[];.data.action=="copy" and .data.input_format=="AAC" and .data.output_format=="AAC")'
 long=$(printf '音%.0s' {1..55})
 name="-${long}"$'\n"$(touch BAD)".m4a'
 cp silence.m4a "single/$name"
