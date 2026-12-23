@@ -1,4 +1,5 @@
 {
+  "ERROR MP3のタグまたは表紙を確認できません": "ERROR Cannot verify MP3 tags or artwork",
   "Musicのアルバム照合用スクリプトが見つかりません": "Music album lookup script missing",
   "アルバム": "album",
   "アルバムアーティスト": "album artist",

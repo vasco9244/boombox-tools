@@ -194,21 +194,69 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
     return completeMP3(fd, first: first, last: last, end: end, count: count)
 }
 
-// Read only the leading ID3 tag of the frozen input. FFmpeg can collapse
-// TCMP and TXXX:compilation into one key before the encoder sees them.
-// The same scanner also removes aliases from the new, private ID3v2.3 tag.
-private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool? {
+// FFmpeg can truncate an unsynchronised APIC before it reads the next
+// frame. Compare the picture bytes and decoded text independently of its
+// demuxer. Keep only a digest across encoder attempts.
+private struct MP3Metadata {
+    private var title: String?
+    private var artist: String?
+    private var picture: String?
+
+    mutating func inspect(_ id: String, _ payload: Data) throws {
+        let invalid = CocoaError(.fileReadCorruptFile)
+        guard let code = payload.first, code < 4 else { throw invalid }
+        let bytes = payload.dropFirst()
+        if id == "APIC" {
+            guard let mimeEnd = bytes.firstIndex(of: 0), mimeEnd + 2 < bytes.endIndex else { throw invalid }
+            let type = bytes[mimeEnd+1]
+            guard type == 3 || type == 0 else { return }
+            let width = code == 1 || code == 2 ? 2 : 1
+            var i = mimeEnd + 2
+            while i + width <= bytes.endIndex {
+                if bytes[i] == 0 && (width == 1 || bytes[i+1] == 0) {
+                    guard i + width < bytes.endIndex else { throw invalid }
+                    if picture == nil {
+                        picture = Data(SHA256.hash(data: bytes[(i+width)...])).base64EncodedString()
+                    }
+                    return
+                }
+                i += width
+            }
+            throw invalid
+        }
+        let codecs: [String.Encoding] = [.isoLatin1, .utf16, .utf16BigEndian, .utf8]
+        guard var text = String(data: bytes, encoding: codecs[Int(code)]) else { throw invalid }
+        while text.last == "\0" { text.removeLast() }
+        if id == "TIT2" {
+            guard title == nil else { throw invalid }
+            title = text
+        } else {
+            guard artist == nil else { throw invalid }
+            artist = text
+        }
+    }
+
+    func digest() throws -> String {
+        let fields = try JSONEncoder().encode([title, artist, picture])
+        return Data(SHA256.hash(data: fields)).base64EncodedString()
+    }
+}
+
+// The input handle belongs exclusively to the converter's scratch copy.
+// Reduce all compilation values before FFmpeg merges them. For newly
+// encoded files, normalize the flag and verify the input metadata if needed.
+private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) throws -> (Bool?, String) {
     let invalid = CocoaError(.fileReadCorruptFile)
     var info = stat()
     guard fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
           info.st_nlink == 1, let head = try file.read(upToCount: 10), head.count == 10 else { throw invalid }
-    if !rewrite && (!head.starts(with: "ID3".utf8) || head[3] == 2) { return nil }
+    if !output && (!head.starts(with: "ID3".utf8) || head[3] == 2) { return (nil, "") }
     let version = head[3], flags = head[5]
     guard head.starts(with: "ID3".utf8), [3,4].contains(version),
-          !rewrite || (version == 3 && flags == 0), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
+          !output || (version == 3 && flags == 0), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
     let length = head[6...].reduce(0) { ($0 << 7) | Int($1) }
     guard length + 10 < info.st_size else { throw invalid }
-    if length == 0 && !rewrite { return nil }
+    if length == 0 && !output { return (nil, "") }
     guard var data = try file.read(upToCount: length), data.count == length else { throw invalid }
 
     func decoded(_ bytes: Data) -> Data {
@@ -223,7 +271,10 @@ private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool?
     }
     // Unsynchronisation is applied to the entire tag in v2.3 and to
     // individual frames in v2.4. Extended header lengths also differ.
-    if version == 3 && flags & 128 != 0 { data = decoded(data) }
+    let unsync = version == 3 && flags & 128 != 0
+    let inspect = unsync || !expected.isEmpty
+    var metadata = MP3Metadata()
+    if unsync { data = decoded(data) }
     func size(at index: Int) throws -> Int {
         guard index + 4 <= data.count else { throw invalid }
         var n = 0
@@ -244,7 +295,8 @@ private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool?
         guard n > 0, end <= data.count else { throw invalid }
         let id = String(decoding: data[offset..<offset+4], as: UTF8.self)
         var value: Bool?
-        if id == "TCMP" || id == "TXXX" {
+        let field = inspect && (id == "APIC" || id == "TIT2" || id == "TPE1")
+        if field || id == "TCMP" || id == "TXXX" {
             let format = data[offset+9]
             var payload = data[offset+10..<end]
             if version == 4 && (format & 2 != 0 || flags & 128 != 0) { payload = decoded(payload) }
@@ -252,16 +304,40 @@ private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool?
             guard format & (version == 3 ? 0xc0 : 0x0c) == 0 else { throw invalid }
             if format & (version == 3 ? 0x20 : 0x40) != 0 { payload = payload.dropFirst() }
             if version == 4 && format & 1 != 0 { payload = payload.dropFirst(4) }
-            value = try CompilationFlag.id3Value(id, payload)
+            if field { try metadata.inspect(id, payload) }
+            else { value = try CompilationFlag.id3Value(id, payload) }
         }
         if let value {
             enabled = (enabled ?? true) && value
-        } else if rewrite {
+        } else if output {
             body.append(data[offset..<end])
         }
         offset = end
     }
-    guard rewrite, let enabled else { return enabled }
+    if unsync {
+        // ID3v2.3 stores decoded frame lengths but an encoded tag length.
+        // Reuse the released space as padding so the audio offset stays fixed.
+        guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
+        if flags & 64 != 0 {
+            guard try size(at: 0) >= 6 else { throw invalid }
+            var padding = UInt32(length - offset).bigEndian
+            withUnsafeBytes(of: &padding) { data.replaceSubrange(6..<10, with: $0) }
+        }
+        data.append(Data(repeating: 0, count: length - data.count))
+        var header = head
+        header[5] &= 0x7f
+        try file.seek(toOffset: 0)
+        try file.write(contentsOf: header)
+        try file.write(contentsOf: data)
+        try file.seek(toOffset: 0)
+        guard try file.read(upToCount: 10) == header,
+              try file.read(upToCount: length) == data else { throw invalid }
+        return (enabled, try metadata.digest())
+    }
+    if !expected.isEmpty {
+        guard try metadata.digest() == expected else { throw invalid }
+    }
+    guard output, let enabled else { return (enabled, "") }
     guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
     // Preserve the original tag size, all unrelated frames and all MPEG bytes.
     body.append(contentsOf: "TCMP".utf8)
@@ -272,7 +348,7 @@ private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool?
     try file.write(contentsOf: body)
     try file.seek(toOffset: 10)
     guard try file.read(upToCount: length) == body else { throw invalid }
-    return enabled
+    return (enabled, "")
 }
 
 // Metadata-only changes (including ctime) are harmless. Recheck the SHA-256 at publication.
@@ -410,16 +486,16 @@ for sig in [SIGINT, SIGTERM] {
     if sigaction(sig, nil, &action) == 0 { action.sa_flags &= ~Int32(SA_RESTART); _ = sigaction(sig, &action, nil) }
 }
 let args = Array(CommandLine.arguments.dropFirst())
-if args.count == 2 && ["mp3-input-flag", "mp3-compilation"].contains(args[0]) {
-    let rewrite = args[0] == "mp3-compilation"
+if (args.count == 2 && args[0] == "mp3-prepare") || (args.count == 3 && args[0] == "mp3-compilation") {
+    let output = args[0] == "mp3-compilation"
     do {
-        let fd = open(args[1], (rewrite ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK)
+        let fd = open(args[1], O_RDWR | O_NOFOLLOW_ANY | O_NONBLOCK)
         guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        let value = try compilationFlags(file, rewrite: rewrite)
-        if !rewrite { print(value.map { $0 ? "1" : "0" } ?? "unset") }
-    } catch { note("ERROR ID3 TCMP"); exit(1) }
+        let (value, digest) = try processMP3Tag(file, output: output, expected: output ? args[2] : "")
+        if !output { print(value.map { $0 ? "1" : "0" } ?? "unset", digest) }
+    } catch { note(ui("ERROR MP3のタグまたは表紙を確認できません")); exit(1) }
     exit(interrupted == 0 ? 0 : 128 + interrupted)
 }
 if args.count == 3 && args[0] == "check-packets" && ["AAC", "ALAC", "MP3"].contains(args[1]) {

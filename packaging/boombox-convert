@@ -357,7 +357,7 @@ convert_audio() {
     local input=$1 copy=$2 token=$3 expected=0 gain=1 attempt stats samples over peak attenuation next declared first=
     local label probe_info kind original_rate rate channels frames=0 encoded=0
     label=$(describe "$input")
-    local action reason source_channels depth bits cover decoder bitrate input_flag=unset
+    local action reason source_channels depth bits cover decoder bitrate input_flag=unset prepared tag_digest=
     probe_info=$(audio_plan "$copy") && [[ $probe_info == "${plans[i]}" ]] || return 1
     read -r action reason kind original_rate source_channels depth declared format suffix rate channels bits cover bitrate <<< "$probe_info"
     [[ $bb_mode != quiet ]] && printf 'PLAN %s [%s] %s %s → %s (%s Hz / %s ch)\n' "$label" "$reason" "$action" "$kind" "$format" "$rate" "$channels" >&2
@@ -368,10 +368,21 @@ convert_audio() {
         return 1
     fi
     if [[ $action == copy ]]; then ready=$copy; save=save-copy; fi
-    # Read all flags once from the same frozen input used by every retry.
+    # Only the private encoder input may have its ID3v2.3 tag de-unsynchronised.
     if [[ $save == save-conversion && $kind == MP3 && $format == MP3 ]]; then
-        input_flag=$("$native" mp3-input-flag "$copy") || return 1
+        prepared=$("$native" mp3-prepare "$copy") || return 1
+        read -r input_flag tag_digest <<< "$prepared" || return 1
         case $input_flag in 0|1|unset) ;; *) return 1 ;; esac
+        if [[ -n $tag_digest ]]; then
+            # An escaped byte in an earlier text frame can hide APIC entirely.
+            # Reuse the profile's cover policy. In the plan ending with
+            # "... bits cover bitrate" only the cover index may change.
+            local checked
+            checked=$(audio_plan "$copy") || return 1
+            [[ ${checked% * *} == "${probe_info% * *}" && ${checked##* } == "$bitrate" ]] || return 1
+            checked=${checked% *}
+            cover=${checked##* }
+        fi
     fi
     if [[ $kind == FLAC || $kind == ALAC ]]; then expected=$declared; fi
     case "$format" in
@@ -384,7 +395,7 @@ convert_audio() {
         if (( attempt > 1 )); then "$native" check-input "$input" "$token" || return 1; fi
         if [[ $save == save-conversion ]]; then
             encode_audio "$copy" "$gain" || return 1
-            if [[ $format == MP3 ]]; then "$native" mp3-compilation "$ready" || return 1; fi
+            if [[ $format == MP3 ]]; then "$native" mp3-compilation "$ready" "$tag_digest" || return 1; fi
         fi
         local pcm=(ffmpeg -nostdin -v error -xerror -c:a "$decoder" -i "$ready" -map 0:a:0 -c:a pcm_f32le)
         if [[ $save == save-copy ]]; then

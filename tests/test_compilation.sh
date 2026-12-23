@@ -400,3 +400,4 @@ echo 'PASS trim short write leaves neither snapshot nor output'
 
 /bin/bash "$here/playlist_mp3_cases.sh"
 /bin/bash "$here/converted_mp3.sh"
+/bin/bash "$here/mp3_unsync.sh"

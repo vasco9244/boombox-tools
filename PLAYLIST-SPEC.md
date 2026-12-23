@@ -46,6 +46,8 @@ Playlist export sets a single native flag (`cpil` for full and trimmed ALAC/AAC,
 
 For ordinary MP3 re-encoding, read all ID3v2.3/v2.4 `TCMP` frames and equivalent `TXXX` entries from the frozen source before FFmpeg can collapse them. Use the same key and value rules for every encoding attempt. A negative or invalid value takes precedence over any positive value in either order.
 
+For tag-wide ID3v2.3 unsynchronisation, remove inserted bytes on the private encoder input and pad the tag to keep the audio offset unchanged. Probe the cover index again because escaped text before a picture can hide the image stream. For every encoding attempt, verify the picture bytes (APIC), decoded title (TIT2) and artist (TPE1) before accepting the output. Skip these changes on passthrough copies.
+
 `.playlist.lock` serializes first naming and updates in the directory. The format 2 `.playlist-<ID>.json` includes the ordered plan signature, fixed compilation fields, filenames and SHA-256 by occurrence, and a checksum. It is distinct from the order report and pending `.playlist-<ID>.copies.json`. Foreign IDs, incompatible order or bounds, corrupt or legacy records and file swaps are not trusted. Check errors and start in an empty directory. Old M3U8 files cannot establish completion.
 
 Only private staged data is tagged. The writer checks the container again and compares the resulting bytes before recording completion. Unsupported structures and required tag failures are errors. Existing and completed outputs are retained. Missing artwork alone is a warning. `playlist_count` and `playlist_ordinals` refer to verified completions. A partial or empty result does not imply full coverage.

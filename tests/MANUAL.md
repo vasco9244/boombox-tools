@@ -10,6 +10,8 @@ Run `bash tests/test_compilation.sh` with the expanded package specified below. 
 
 Test full and trimmed AAC/ALAC and full FLAC with mixed-case, space-padded aliases. Check the standard flag, original album artist selection and unrelated items. With a conflicting saved file and matching receipt hashes, both producers must refuse preview and execution without making changes. Check both orders of competing ID3v2.3/v2.4 flags, single flags and absence. Inspect the output frames directly and compare passthrough files byte for byte.
 
+Run `bash tests/mp3_unsync.sh` on the same package. Compare 15 ID3v2.3 arrangements of picture, title, artist and compilation flags with and without unsynchronisation. Include 12 cases with Japanese UTF-16 text, extended headers and padding. For 32 kHz re-encoding, compare complete JPEGs and text using direct frame inspection and AVFoundation. Compare entire passthrough files. Force the encoder to drop artwork or text and verify that the converter neither saves nor reports a verified artifact.
+
 Use the [operation matrix](../EVENTS.md), schemas, exact expanded package and a fresh evidence directory.
 
 ```bash
