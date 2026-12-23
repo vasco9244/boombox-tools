@@ -4,9 +4,11 @@ set -euo pipefail
 fail() { echo "ERROR $*" >&2; exit 1; }
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 source "$root/distribution/scripts/installed-commands.sh"
+development=false
+if [[ ${1:-} == --development ]]; then development=true; shift; fi
 installed=false
 if [[ ${1:-} == --installed ]]; then installed=true; shift; fi
-[[ $# == 4 || $# == 5 ]] || fail 'usage: test-release-homebrew.sh [--installed] ISOLATED_BREW NEW_DIRECTORY PORT [EARLIER] FINAL'
+[[ $# == 4 || $# == 5 ]] || fail 'usage: test-release-homebrew.sh [--development] [--installed] ISOLATED_BREW NEW_DIRECTORY PORT [EARLIER] FINAL'
 brew_bin=$(/bin/realpath "$1")
 prefix=$(cd "$(dirname "$brew_bin")/.." && pwd -P)
 [[ $brew_bin == "$prefix/bin/brew" && $prefix != /opt/homebrew && $prefix != /usr/local ]] || fail 'use a dedicated Homebrew'
@@ -129,6 +131,10 @@ publish_fixture() {
     candidate=$1
     formula="$candidate/Formula/$product.rb"
     version=$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$formula")
+    if [[ $development == true && $candidate == "${cases[${#cases[@]}-1]}" ]]; then
+        version=$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+-dev)"$/\1/p' "$formula")
+        [[ $version == "$(cat "$root/VERSION")-dev" ]] || fail 'current development candidate required'
+    fi
     [[ -n $version ]] || fail 'release version required'
     tag="$product-v$version"
     raw="$product-$version-arm64.tar.gz"

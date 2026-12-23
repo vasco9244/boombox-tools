@@ -45,6 +45,10 @@ for dir in forward reverse; do
     mkdir "$dir"; cp original fixtures/catalog.json
     echo 'old list' > "$dir/playlist-AB.m3u8"
     cfg --playlist-album-artist "$artist"
+    for producer in export record; do
+        "$bin/boombox-$producer" --verbose --self-test-catalog "$work/fixtures" --dry-run --playlist-id AB --output "$dir" >preview 2>details
+        [[ $(grep -Fc '] ID ' details) == 5 ]]
+    done
     if [[ $dir == forward ]]; then run export "$dir"; else run record "$dir"; fi
     jq '.[0].name="renamed"' original >fixtures/catalog.json
     cfg --playlist-album-artist Other

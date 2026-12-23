@@ -645,6 +645,11 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
     }
     for plan in plans where plan.source != nil { try validateBounds(plan.track) }
     report(ui("INFO \(collection) / 対象曲数: \(plans.count)"))
+    if UIMessage.verbose && Events.active == nil {
+        for plan in plans {
+            report("INFO [\(plan.number)] ID \(clean(plan.track.id)) / \(plan.reasonCode) / \(clean(plan.filename))")
+        }
+    }
     let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: playlistName, tracks: tracks, output: output) }
     if dryRun {
         try playlist?.preview()

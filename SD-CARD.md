@@ -41,3 +41,14 @@ Use dedicated removable media. Back up elsewhere first. Confirm volume name, ide
 **Every actual write deletes user data including hidden entries.** The real top-level system directories `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` and their contents are preserved. Do not use a medium containing the only copy of anything. To proceed without `--dry-run`, type the exact displayed label (default `SCR-B2`) and Return. Return alone or a wrong label cancels. Approval cannot be piped. Preview does not authorize execution.
 
 Before erasure the command rechecks the medium, old entries, capacity and sources. A changed or disconnected medium, unreadable input or failed cleanup stops the copy. Do not change sources or volumes during checks. Each copy checks the planned path and contents. After interruption inspect the reported removals, verified copies and the medium itself. Removed files cannot be rolled back. Do not assume an interrupted copy is complete. Preserve the sources and use a fresh preview. Eject normally after verifying results.
+
+### Compare a plan with your settings
+
+Run inside the intended input tree. Substitute a saved profile and the exact label of your dedicated test medium. The profile must already match that device. Use the same options for the approved operation. This example only previews.
+
+```bash
+boombox-writesd --dry-run --profile Radio --volume MUSIC --ascending
+boombox-writesd --events --dry-run --profile Radio --volume MUSIC --ascending
+```
+
+With a built-in profile you can preview `boombox-convert --dry-run --aac` and check which sources would be excluded. To compare an alternate order use `--descending` or `--shuffle` in place of `--ascending`. A new shuffle can generate a new plan. Approval always applies to the current operation.

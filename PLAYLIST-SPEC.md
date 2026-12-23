@@ -27,3 +27,5 @@ Before playback compare start, end and full duration rounded to the nearest mill
 Only private staged data is tagged. The writer checks the container again and compares the resulting bytes before recording completion. Unsupported structures and required tag failures are errors. Existing and completed outputs are retained. Missing artwork alone is a warning. `playlist_count` and `playlist_ordinals` refer to verified completions. A partial or empty result does not imply full coverage.
 
 [Operations](LIBRARY.md) · [Events](EVENTS.md) · [Acceptance](tests/MANUAL.md)
+
+Use `--dry-run` on each producer to inspect eligibility without starting or updating the output. Review any existing completion state before trying a different plan. Keep the original work folder intact even when starting over.

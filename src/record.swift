@@ -2238,6 +2238,11 @@ func run() throws {
     func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
     let recordableCount = chosen.filter { $0.recordingSkipReason == nil }.count
     report(ui("INFO \(selected.kind.label): \(selected.name) / 確認: \(chosen.count)曲 / DRM録音対象: \(recordableCount)曲"))
+    if UIMessage.verbose && stream == nil {
+        for song in chosen {
+            report("INFO [\(prefix(song))] ID \(clean(song.id)) / \(song.planned)")
+        }
+    }
     if let stream {
         stream.summary["recordable"] = recordableCount
         stream.summary["remaining"] = recordableCount

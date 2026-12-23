@@ -74,3 +74,23 @@ boombox-record --playlist "Mix"
 The playlist title becomes the album. The chosen compiler (default `Various Artists`) becomes album artist. Each file is marked as a compilation, disc 1 of 1 and its position out of the original count. Track artists, titles and artwork stay with each track. Original files stay untouched. Tagging does not re-encode audio. Keep the same directory and hidden state for the second step. Names stay fixed for this job. Use a fresh destination for changed order or playback bounds. No M3U8 is generated or updated. Existing lists are left alone.
 
 See [completion state and artwork](PLAYLIST-SPEC.md).
+
+## Valid calls and recovery
+
+For export and record, supply the destination as the final argument or use `--output DIR`, never both. Empty paths and options following a name are errors. Prefix relative paths such as `./-h` and `./--album` with `./`. Leading `-h` or `--help` prints help then exits. `--dry-run` plans the requested operation. `--test` actually records one eligible song for about ten seconds. It accepts `--limit 1` and `--seconds 10`. Other values conflict in either order and return 2. Use `--seconds N --limit M` for multiple samples. Keep all session files for recovery. A changed input or uncertain completion requires a fresh check.
+
+`--verbose` adds per-occurrence track IDs to the text listing, export decisions and recording bounds on stderr. Keep these details private. Machine results remain on stdout. A schema may describe historical or unsupported operations. Query the installed command with `--capabilities` before requesting an operation.
+
+| Setting | Command-line spelling |
+| --- | --- |
+| Output format | `--mp3`, `--aac`, `--flac` or `--alac` |
+| New constant-rate MP3 | `--bitrate` in kbps |
+| Delivery limits | `--max-bitrate`, `--max-sample-rate`, `--max-bit-depth` |
+| Multichannel | `--channels preserve`, `--channels stereo` or `--channels exclude` |
+| Medium | `--volume NAME` for writesd |
+
+Conversion needs write and search access at the input root even for previews and even with a writable converted/ directory. `workspace.permission` and `workspace.create` distinguish access failure from temporary directory creation failure. Both exit 1. A changed source prevents publication of that file. Review the results of other items separately.
+
+Conversion returns 0 for empty or entirely excluded input. For a successful run with new or existing outputs, stderr suggests a write preview with compatible filters. This suggestion does not access the medium or pass an encoder target. Review old and new outputs together. An explicit transfer cap below a saved MP3 target overrides that target during transfer without changing the saved profile. Conflicting explicit settings fail.
+
+Writing requires at least one eligible track. With none, even a preview returns 1 after checking settings and medium identity, before inspecting existing contents, capacity or names. For a nonempty plan, review the whole destination and its erasure scope before typing the volume name. See [transfer checks](SD-CARD.md). For unused files, review the distinct safety limits of [strict and batch processing](ORPHANS-SPEC.md) before choosing `--trash --batch`.

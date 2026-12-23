@@ -46,7 +46,25 @@ LC_ALL=fr_FR.UTF-8 "$cfg" --help | cmp - japanese
 "$cfg" --clear-language
 reject "$cfg" --language xx
 reject "$cfg" --verbose --quiet --help
+# A missing translation falls back to Japanese without hiding the failure.
+cp -Rp "$pkg" limited
+mv limited/Resources/messages.en.json messages-en
+mv limited/Resources/help/boombox-convert.en.txt convert-en
+limited/bin/boombox-convert --language en --help | cmp - "$pkg/Resources/help/boombox-convert.txt"
+code=0
+limited/bin/boombox-config --language en --bogus >out 2>err || code=$?
+[[ $code == 1 && ! -s out ]]
+grep -Fq '操作と名前を確認してください' err
 for lang in ja en; do
+    (
+        export XDG_CONFIG_HOME="$work/artist-$lang"
+        # Never capture the suggested account name in logs.
+        printf 'artist\n\n' | "$cfg" --language "$lang" >/dev/null
+        printf 'artist\nNickname\nn\n' | "$cfg" --language "$lang" >/dev/null
+        [[ ! -e $XDG_CONFIG_HOME/boombox-tools/config.json ]]
+        printf 'artist\nNickname\ny\n' | "$cfg" --language "$lang" >/dev/null
+        "$cfg" --preferences | jq -e '.artist_configured and .playlist_album_artist=="Nickname"'
+    )
     reject "$bin/boombox-tracks" --language "$lang" --bogus
     grep -q ERROR err
     "$cfg" --language "$lang" --show >"config-$lang"
@@ -90,6 +108,9 @@ for n in 1 2; do
         show --format json | jq -Sec 'del(.run_id)' >"json-$lang"
         show --format tsv >"tsv-$lang"
         show >"list-$lang"
+        "$bin/boombox-tracks" --language "$lang" --verbose --self-test-catalog "$work/fixture" --playlist Mix >"detail-$lang" 2>"details-$lang"
+        cmp "list-$lang" "detail-$lang"
+        [[ $(grep -Fc '] ID 11 /' "details-$lang") == "$n" ]]
         grep -Fq '{0}' "list-$lang"
     done
     cmp json-ja json-en

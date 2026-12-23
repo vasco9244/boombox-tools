@@ -118,3 +118,7 @@ During 1.0.0 development, 200 MP3s were read back and playback was checked on an
 Report successes and problems in [GitHub Issues](https://github.com/vasco9244/boombox-tools/issues). Follow up on the same issue. Include the model, versions, medium, audio settings and expected and actual results. Omit personal details, original audio and raw logs.
 
 [GPL-3.0-or-later](LICENSE) · [Acknowledgements](THIRD_PARTY_NOTICES.md)
+
+### Alternative write previews
+
+From inside converted/ use `boombox-writesd --dry-run --volume MUSIC --descending` to check reverse order on a dedicated medium named MUSIC. Use `--shuffle` instead of `--descending` to inspect a flat numbered plan. A new shuffle may have a different order. Always check the actual destination, selection and erasure warning again.

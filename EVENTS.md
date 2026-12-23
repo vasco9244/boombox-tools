@@ -70,3 +70,7 @@ Drain stdout and stderr concurrently. Split bytes at LF before decoding UTF-8 wi
 {"command":"boombox-config","data":{"code":"config.name","details":{},"display_key":"error.config.name","message":"[config.name] 名前を確認してください","retryable":false},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":2,"type":"error"}
 {"command":"boombox-config","data":{"artifacts":[],"counts":{},"display_key":"result.config.name","effects":[],"exit_code":2,"reason":"config.name","status":"failed","summary":{}},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":3,"type":"result"}
 ```
+
+### Inspecting a proposed operation
+
+Use `boombox-config --events --show Radio` to inspect the named profile. Use `boombox-config --events --check-medium --profile Radio` for the current binding. Never treat a missing or mismatched device as registered. For a recording subset, `boombox-record --events --dry-run --from 3 --limit 2 --playlist "Mix"` retains the original occurrence positions. The complete playlist count can exceed both selected rows and eligible recordings. Check pending, previously matched and newly saved items separately before advancing.

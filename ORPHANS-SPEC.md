@@ -53,3 +53,5 @@ Use FileManager trashItem and verify the destination. Synchronize moving and mov
 ## Regression coverage
 
 Check stable and changed snapshots with multiple playlists, duplicate IDs, hard links, broken/relative/chained symlinks, inaccessible paths, root or parent replacement, new descendants, interruption, partial approval, retry, log failure and missing results. Compare strict and batch order on stable data. Count reference scans separately from medium checks. Keep synthetic benchmarks, Music communication time and human waiting time separate. See [manual testing](tests/MANUAL.md) and [permissions](ENVIRONMENT.md).
+
+No `--force` or `--yes` override is available. If you cannot inspect the final list, cancel and keep the diagnostics. Approval never covers additions made after the preview.

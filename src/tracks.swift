@@ -144,6 +144,11 @@ func trackQuery(_ tracks: [Track], collection: MusicCollection, output: TrackOut
                            "recording_duration_seconds": json(recording)])
     case .text:
         try printTrackTable(rows, counts: counts, total: total, recording: recording)
+        if UIMessage.verbose {
+            for row in rows {
+                report("INFO [\(row.ordinal)] ID \(clean(row.plan.track.id)) / \(row.action.rawValue) / \(clean(row.reason))")
+            }
+        }
     case .tsv:
         let album = collection.kind == .album
         let prefix = album ? ["No", "Disc", "Track", "Title"] : ["No", "Title"]

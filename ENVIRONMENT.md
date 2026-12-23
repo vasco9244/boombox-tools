@@ -25,3 +25,5 @@ Preserve identifiers in comments, session state, protected folders and locks. Re
 Imports and cleanup coordinate under `~/Library/Application Support/boombox-tools/`. Keep `import-file/sessions/` and `import-ytdlp/sessions/` there. Recording locks live in `~/Library/Caches/boombox-tools/`. Preserve destination `.boombox-export-<UUID>` and `.boombox-record-<UUID>` work areas and playlist records. Resume from the matching format 3 `record-session-<UUID>.json`. Other formats stop without rewriting.
 
 Logs, order lists and sessions include names, paths and ranges. Report only relevant counts and sanitized errors. Keep cookies and credentials out of version control.
+
+For example, `boombox-tracks --language en --help` requests English help without opening Music. It cannot change macOS privacy dialogs, reset consent or authorize an operation. If the requested helper and purpose are unexpected, stop and verify the installed path and version.

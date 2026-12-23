@@ -93,3 +93,9 @@ boombox-orphans "$media"
 ```
 
 Provide the actual media directory. Only this library and its playlists are checked. Full logs are private. Review other libraries and backups before any optional `--trash` operation. See [diagnosis, cancellation and recovery](ORPHANS-SPEC.md).
+
+### Check the chosen collection and medium
+
+For duplicate names, use `boombox-tracks --list` and pass `--playlist-id ID` or `--album-id ID` to both producers. Confirm the order first. A successful title match alone cannot establish album membership. To deliver AAC use `boombox-convert --dry-run --aac` before actual conversion. Keep the same profile for write preview. Recheck previously converted tracks in the output directory.
+
+For `boombox-orphans --trash --batch` the two snapshots bracket the moves. Never edit or register tracks during the batch. A reference added in between may be found after the referenced file has already moved. Use strict mode when in doubt and consult the private journal before attempting recovery.
