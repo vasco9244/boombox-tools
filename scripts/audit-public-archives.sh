@@ -23,6 +23,14 @@ inspect() {
     # Reject gzip comments, embedded filenames and headers with personal times.
     [[ $(od -An -N8 -tu1 "$archive" | xargs) == '31 139 8 0 0 0 0 0' ]] || { echo 'ERROR Noncanonical gzip header' >&2; return 1; }
     gzip -dc "$archive" > "$scratch/payload.tar"
+    # Never ship a private assessment, even renamed inside an allowed member.
+    local mark=bb-private-
+    if grep -aiE "export-(compliance[^/]*\.(md|json)|draft\.json|decisions/|postchecks/)|${mark}trade-v1" "$scratch/payload.tar" >/dev/null; then
+        echo 'ERROR Private assessment in archive' >&2
+        return 1
+    else
+        [[ $? == 1 ]] || return 1
+    fi
     # Canonical USTAR excludes owner names/IDs, extended headers (ACLs,
     # resource forks, xattrs), and trailing records outside the member list.
     /usr/bin/tar --format=ustar --uid 0 --gid 0 --uname root --gname wheel \

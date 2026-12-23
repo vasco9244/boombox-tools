@@ -21,9 +21,19 @@ def run(*cmd, input: "")
   out.strip
 end
 git = ["git", "--git-dir=#{state}/tap.git"]
+File.open("#{state}/calls", "a") { |f| f.puts File.basename($PROGRAM_NAME) }
 if File.basename($PROGRAM_NAME) == "curl"
   abort "credential or proxy in anonymous client" unless (ENV.keys - %w[HOME PATH __CF_USER_TEXT_ENCODING]).empty?
   abort unless ARGV.first == "-q" && option(ARGV, "--proto-redir") == "=https"
+  if (source = ARGV.last.match(%r{\Ahttps://github\.com/vasco9244/boombox-tools/archive/refs/tags/(boombox-tools-)?(v[\d.]+)\.tar\.gz\z}))
+    entry = database["boombox-tools-#{source[2]}"]
+    abort if source[1] && (!entry || entry["draft"] || File.exist?("#{state}/source-unavailable"))
+    target = entry ? entry.fetch("target_commitish") : run(*git, "rev-parse", "main")
+    args = ["archive", "--format=tar.gz", "--prefix=project/", "--output=#{option(ARGV, "--output")}", target]
+    args << "README.md" if source[1] && File.exist?("#{state}/source-short")
+    run(*git, *args)
+    exit
+  end
   match = ARGV.last.match(%r{\Ahttps://github\.com/vasco9244/boombox-tools/releases/download/([^/]+)/([^/]+)\z}) or abort
   tag, name = match.captures
   abort unless database.fetch(tag).fetch("draft") == false

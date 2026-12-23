@@ -27,6 +27,11 @@ digest=$(public_hash "$work/stage/$raw")
 printf '%s  %s\n' "$digest" "$raw" > "$work/stage/SHA256SUMS"
 jq --arg sha "$digest" '{version,commit,sha256:$sha,automated:"passed",manual:"unverified"}' "$work/pkg/manifest.json" > "$work/stage/verification.json"
 bash scripts/audit-public-archives.sh --raw "$work/stage/$raw" "$product" "$version"
+cp -Rp "$work/pkg" "$work/leak"
+echo 'fixture' > "$work/leak/Resources/export-compliance.json"
+bash packaging/create-public-archive.sh "$work/private.tar.gz" "$work/leak" "${files[@]}"
+refuse bash scripts/audit-public-archives.sh --raw "$work/private.tar.gz" "$product" "$version"
+grep -Fq 'Private assessment in archive' "$work/rejection"
 
 # The manifest alone cannot vouch for the grant. Reject a rewritten notice
 # even if the files in the altered package match its regenerated inventory.
@@ -59,6 +64,14 @@ audit() { bash scripts/audit-public-archives.sh "$work/stage/$raw" "$1" "$produc
 refuse audit "$work/bottles/$stem.tar.gz"
 bash scripts/prepare-public-bottle.sh "$work/stage" "$work/bottles" "$work/ready"
 audit "$work/ready/$stem.tar.gz"
+mkdir "$work/leaked-bottle"
+tar -xzf "$work/ready/$stem.tar.gz" -C "$work/leaked-bottle"
+mark=bb-private-
+echo "${mark}trade-v1" >>"$work/leaked-bottle/$product/$version/.brew/$product.rb"
+bash packaging/create-public-archive.sh "$work/private-bottle.tar.gz" "$work/leaked-bottle" "$product/$version"
+refuse audit "$work/private-bottle.tar.gz"
+grep -Fq 'Private assessment in archive' "$work/rejection"
+echo 'PASS private assessment rejection in archive and bottle'
 refuse bash scripts/prepare-public-bottle.sh "$work/stage" "$work/bottles" "$work/ready"
 
 bash scripts/render-formula.sh "$work/stage" "$work/ready" > "$work/final.rb"

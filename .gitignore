@@ -10,6 +10,11 @@ __pycache__/
 /dist/
 /private/
 /acceptance*.json
+export-compliance*.json
+export-compliance*.md
+export-draft.json
+export-decisions/
+export-postchecks/
 /tests/evidence/
 .env
 .env.*

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Prepare privately. Publication requires separate release and information approvals.
 set -euo pipefail
-export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
+export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
 umask 077
+control="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/export-control.sh"
 repository=vasco9244/boombox-tools
 api_root="repos/$repository"
 fail() { echo "ERROR $*" >&2; exit 1; }
@@ -42,7 +43,9 @@ product_names() {
 
 [Corresponding source, including build and installation scripts](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)"
     local major=${version%%.*} minor=${version#*.}
-    if (( major > 1 || (major == 1 && ${minor%%.*} >= 3) )); then
+    required=true
+    case "$major.${minor%%.*}" in 0.*|1.0|1.1|1.2) required=false;; esac
+    if [[ $required == true ]]; then
         local en="See the tagged source and documentation for changes in $version." ja="この版の変更点はタグのソースと文書で確認してください。"
         if [[ $version == 1.3.0 ]]; then
             en="The CLI and guides now support English and Japanese. Playlists become tagged compilation albums. Existing M3U8 files are preserved and no new lists are written."
@@ -117,6 +120,7 @@ prepare() {
     repo=$(cd "$1" && pwd -P); tag=$2; product_names
     local dest workdir
     dest=$(cd "$(dirname "$6")" && pwd -P)/$(basename "$6")
+    if [[ $required == true ]]; then bash "$control" private "${dest%/*}"; fi
     [[ ! -e $dest && ! -L $dest ]] || fail 'stage already exists'
     work=$(mktemp -d "${dest%/*}/.private-stage.XXXXXX")
     trap 'rm -rf -- "$work"' EXIT
@@ -124,8 +128,10 @@ prepare() {
     mkdir "$workdir"
     bash "$repo/scripts/deliver.sh" "$tag" "$3" "$4" "$5" "$workdir/verified"
     make_assets "$workdir/assets" "$workdir/verified"
-    review_subject "$workdir/verified" "$workdir/assets" | jq '{subject:.,features_approved:false,information_approved:false,
-        public_root:null,release_target:null,formula_base:null}' > "$workdir/review.json"
+    review_subject "$workdir/verified" "$workdir/assets" | jq --argjson required "$required" '
+        {subject:.,features_approved:false,information_approved:false,
+        public_root:null,release_target:null,formula_base:null} +
+        (if $required then {export_control_sha256:null} else {} end)' > "$workdir/review.json"
     lockf -k "${dest%/*}/.release-stage.lock" /bin/bash -ec '[[ ! -e $2 && ! -L $2 ]] || exit 1; mv "$1" "$2"' save "$workdir" "$dest"
     echo "Prepared private review $dest"
 }
@@ -217,10 +223,63 @@ update_formula() {
     formula_commit=$commit; observed_main=$commit; formula_action=advanced
     echo "Updated $recipe $commit"
 }
+check_control() {
+    [[ $required == true ]] || return 0
+    bash "$control" check "$stage" "$approval" "$work/subject.json"
+}
+check_history() {
+    local mark="bb-private-" treeish=$1
+    # Check past commits as well as the visible tip. Do not echo matches.
+    git -C "$tap" log --full-history --format= --name-only "$treeish" > "$work/names"
+    if grep -iE '(^|/)export-(compliance.*\.(md|json)|draft\.json|decisions/|postchecks/)' "$work/names" >/dev/null; then
+        fail 'private record in source history'
+    else [[ $? == 1 ]] || fail 'cannot inspect history'; fi
+    git -C "$tap" rev-list --objects --no-object-names "$treeish" | git -C "$tap" cat-file --batch |
+        { grep -aF "${mark}trade-v1" >/dev/null && exit 1; [[ $? == 1 ]]; } || fail 'private marker or unreadable object in release'
+}
+anonymous_source() {
+    # Compare every path, byte, executable bit and symlink target. GitHub
+    # chooses the enclosing directory and may change compression parameters.
+    local ref=$1 archive="$work/$1.tar.gz" dir="$work/source-$1" tree
+    public_download "https://github.com/$repository/archive/refs/tags/$ref.tar.gz" "$archive"
+    tar -tzf "$archive" | awk -F/ '
+        NR==1 {top=$1}
+        $1!=top || !length(top) || NF<2 || /(^|\/)(\.\.?|\.git)(\/|$)/ {bad=1}
+        END {exit (bad || !NR)}' || fail 'unsafe source archive'
+    mkdir "$dir"
+    tar -xzf "$archive" --strip-components 1 --no-same-owner -C "$dir"
+    (
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+        cd "$dir"
+        git init -q --template= -b audit
+        git -c core.filemode=true -c core.autocrlf=false add -f --all
+        git write-tree
+    ) > "$work/tree"
+    tree=$(git -C "$tap" rev-parse "$release_target^{tree}")
+    [[ $(cat "$work/tree") == "$tree" ]] || fail 'anonymous source differs from reviewed commit'
+}
+begin_postcheck() {
+    local dir="$stage/export-postchecks"
+    [[ -d $dir ]] || mkdir "$dir"
+    bash "$control" private "$dir"
+    result=$(mktemp -d "$dir/check.XXXXXXXX")
+    jq -n --slurpfile decision "$approval" --arg at "$(date -u +%FT%TZ)" \
+       '{private_record:("bb-private-"+"trade-v1"),started_at:$at,export_control_sha256:$decision[0].export_control_sha256,
+         subject:$decision[0].subject,requires_result:true}' > "$result/attempt.json"
+}
+save_postcheck() {
+    jq -n --slurpfile decision "$approval" --arg at "$(date -u +%FT%TZ)" \
+       --arg source "$(hash_file "$work/$release_tag.tar.gz")" --arg tree "$(cat "$work/tree")" \
+       --arg tag_sha "$(hash_file "$work/$tag.tar.gz")" --arg url "https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz" \
+       '{private_record:("bb-private-"+"trade-v1"),checked_at:$at,export_control_sha256:$decision[0].export_control_sha256,source_tree:$tree,
+         source_url:$url,source_sha256:$source,product_tag_archive_sha256:$tag_sha,
+         subject:$decision[0].subject,anonymous_source:"passed",anonymous_assets:"passed"}' > "$result/result.json"
+}
 publish() {
     [[ $# == 4 ]] || fail 'usage: publish-release.sh --publish PRODUCT_REPO PRIVATE_STAGE APPROVAL.json AUDITED_PUBLIC_REPO'
     repo=$(cd "$1" && pwd -P)
-    local stage approval tip root remote tags rows file release
+    local stage approval tip root remote tags rows file release result tag_object
     stage=$(cd "$2" && pwd -P); approval=$3; tap=$(cd "$4" && pwd -P)
     [[ $stage != "$tap" && $stage != "$tap/"* ]] || fail 'private stage must be outside the public tap'
     work=$(mktemp -d "${TMPDIR:-/tmp}/release-publish.XXXXXXXX")
@@ -229,6 +288,7 @@ publish() {
     mkdir "$work/empty" "$work/bottles"
     cp "$approval" "$work/approval.json"; approval="$work/approval.json"
     tag="v$(jq -er '.version' "$stage/verified/verification.json")"; product_names
+    if [[ $required == true ]]; then bash "$control" private "$stage"; fi
     cp "$stage/verified/$stem.json" "$work/bottles/"
     cp "$stage/verified/$bottle" "$work/bottles/$stem.tar.gz"
     verified="$work/verified"; assets="$work/assets"
@@ -254,11 +314,33 @@ publish() {
     [[ $(git -C "$tap" rev-list --max-parents=0 "$tip") == "$root" ]] || fail 'unapproved tap history'
     git -C "$tap" merge-base --is-ancestor "$release_target" "$base" || fail 'release tag target is outside approved history'
     git -C "$tap" merge-base --is-ancestor "$base" "$tip" || fail 'checkout is outside approved history'
+    if [[ $required == true ]]; then
+        check_control
+        check_history "$tip"
+    fi
+    if [[ $action == --push-source ]]; then
+        [[ $required == true && $tip == "$release_target" && $base == "$tip" &&
+           $(git -C "$tap" rev-parse "refs/tags/$tag^{commit}") == "$tip" &&
+           $(git -C "$tap" remote get-url --push --all origin) == "$remote" ]] || fail 'unexpected source push'
+        check_formula "$tip"
+        [[ $same_formula == false ]] || fail 'source must precede the new Formula'
+        tag_object=$(git -C "$tap" rev-parse --verify "refs/tags/$tag")
+        [[ $(git -C "$tap" rev-parse "$tag_object^{commit}") == "$tip" ]] || fail 'source tag changed'
+        check_history "$tag_object"
+        check_control
+        git -C "$tap" -c push.followTags=false push --atomic --no-follow-tags --recurse-submodules=no origin \
+            "$tip:refs/heads/main" "$tag_object:refs/tags/$tag"
+        return
+    fi
     api "$api_root" | jq -e --arg repo "$repository" \
        '.full_name==$repo and .private==false and .fork==false and .default_branch=="main"' >/dev/null || fail 'repository must already be the approved public tap'
     [[ $(remote_head) == "$tip" ]] || fail 'fetch and fast-forward the audited public tap checkout before retrying'
     check_formula "$tip"
     [[ $base == "$tip" || $same_formula == true ]] || fail 'new main requires explicit Formula base review'
+    if [[ $required == true ]]; then
+        anonymous_source "$tag"
+        check_control
+    fi
     history="$stage/publication-results"
     [[ ! -L $history ]] || fail 'private publication history may not be a symbolic link'
     mkdir -p "$history"
@@ -293,6 +375,7 @@ publish() {
         tags=$(tags_for_release)
         if [[ $(jq length <<<"$tags") != 0 ]]; then check_tag_target "$tags"; fi
         [[ $(remote_head) == "$tip" ]] || fail 'tap changed during upload; review before publishing draft'
+        check_control
         release=$(api "$api_root/releases/$release_id" -X PATCH -F draft=false -f make_latest=true)
     fi
     check_release "$release"
@@ -306,10 +389,17 @@ publish() {
         api "$api_root/releases/latest" | jq -e --arg tag "$release_tag" --argjson id "$release_id" \
             '.id==$id and .tag_name==$tag' >/dev/null || fail 'Latest does not match the published release'
     fi
+    if [[ $required == true ]]; then begin_postcheck; fi
     for file in "${expected_names[@]}"; do
         public_download "https://github.com/$repository/releases/download/$release_tag/$file" "$work/download"
         cmp "$assets/$file" "$work/download" || fail "anonymous download disagrees for $file"
     done
+    if [[ $required == true ]]; then
+        echo passed > "$result/assets-verified"
+        anonymous_source "$release_tag"
+        check_control
+        save_postcheck
+    fi
     update_formula "$tip"
     jq -n --slurpfile approval "$approval" --arg result_time "$(date -u +%FT%TZ)" \
        --argjson id "$release_id" --arg url "https://github.com/$repository/releases/tag/$release_tag" \
@@ -327,8 +417,8 @@ publish() {
 main() {
     case ${1:-} in
         prepare) shift; prepare "$@";;
-        --publish) shift; publish "$@";;
-        *) fail 'use prepare for local review or --publish for an explicitly authorized release';;
+        --push-source|--publish) action=$1; shift; publish "$@";;
+        *) fail 'use prepare for local review or --push-source / --publish with explicit release authorization';;
     esac
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

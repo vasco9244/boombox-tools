@@ -2,6 +2,7 @@
 # Offline tests. The operator runs real Git against a temporary tap; the gh/curl
 # programs and version numbers are fixtures. No GitHub credentials or network are used.
 set -euo pipefail
+umask 077
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -56,6 +57,23 @@ approve() {
     tip=$(git -C tap rev-parse HEAD)
     jq --arg tip "$tip" --arg root "$initial" '.features_approved=true|.information_approved=true|
         .public_root=$root|.release_target=$tip|.formula_base=$tip' "$dir/stage/review.json" > "$dir/approval"
+    jq '.subject + {version:(.subject.tag|ltrimstr("boombox-tools-v"))}' "$dir/approval" |
+        jq --arg mode draft --argjson subject '[]' -f "$root/scripts/export-control.jq" |
+        jq '.reviewed_at=(now|todateiso8601) | .reviewer="Example reviewer" | .confirmed=true |
+            .free_public=true | .source_and_build_publication=true | .status="確認完了" | .open_items=[] |
+            .facts |= map_values("Synthetic evidence") | .findings |= map_values({decision:"確認済",reason:"Example reasoning"}) |
+            .findings.japan.decision="公知特例による許可不要" |
+            .findings.initial.decision=.findings.japan.decision | .findings.program.decision=.findings.japan.decision |
+            .findings.classification.decision="該非判定省略" | .findings.ear.decision="規制適用対象外" |
+            .procedures |= map_values({status:"不要",reason:"Fictional assessment",evidence:""}) |
+            .references[].checked_on=(.reviewed_at[0:10]) | .conclusion="Example only"' > "$dir/assessment"
+    bind "$dir" "$dir/assessment"
+}
+bind() {
+    local digest
+    digest=$(bash "$root/scripts/export-control.sh" seal "$2" "$1/stage")
+    jq --arg digest "$digest" '.export_control_sha256=$digest' "$1/approval" > "$1/updated"
+    mv "$1/updated" "$1/approval"
 }
 publish() {
     local dir="$work/input-$1-$2-${3:-a}"
@@ -65,6 +83,13 @@ reject() { if "$@" > "$work/rejection.log" 2>&1; then echo 'unexpected success' 
 sync_tap() { git -C tap fetch -q "$work/service/tap.git" main; git -C tap merge -q --ff-only FETCH_HEAD; }
 remote_tip() { git --git-dir="$work/service/tap.git" rev-parse main; }
 fixture "$product" 1.3.0
+fixture "$product" 1.2.0
+jq -e 'has("export_control_sha256")|not' "input-$product-1.2.0-a/stage/review.json" >/dev/null
+jq -e '.export_control_sha256==null' "input-$product-1.3.0-a/stage/review.json" >/dev/null
+approve "$product" 1.3.0
+first_review="input-$product-1.3.0-a"
+jq .subject "$first_review/stage/review.json" > subject
+bash "$root/scripts/export-control.sh" check "$first_review/stage" "$first_review/approval" subject
 jq -e '.subject.release_notes | split("## 日本語") |
     length==2 and (.[0]|startswith("## English") and contains("compilation") and contains("Compatibility") and contains("erasure")) and
     (.[1]|contains("コンピレーション") and contains("互換性") and contains("消去")) and
@@ -79,6 +104,7 @@ jq -e '.subject | .release_notes |
     contains("https://github.com/vasco9244/boombox-tools/archive/refs/tags/boombox-tools-v2.0.0.tar.gz")' "$stage/review.json" >/dev/null
 private=input-$product-2.0.0-a
 approve "$product" 2.0.0
+source "$root/tests/export-control-cases.sh"
 for key in features_approved information_approved; do
     cp "$private/approval" saved
     jq --arg key "$key" '.[$key]=false' saved > "$private/approval"
@@ -113,6 +139,12 @@ release="service/$product-v2.0.0"
 touch "service/pause-$bottle"; reject publish "$product" 2.0.0; rm "service/pause-$bottle"
 test -f "$release/$raw"
 [[ ! -e service/latest ]]
+cp service/calls calls
+mv "$decision/export-compliance.json" held
+reject publish "$product" 2.0.0
+cmp calls service/calls
+[[ ! -e $release/$bottle ]]
+mv held "$decision/export-compliance.json"
 touch "$release/extra"; reject publish "$product" 2.0.0; rm "$release/extra"
 echo 'collision' > "$release/$raw"; reject publish "$product" 2.0.0
 [[ ! -e $release/$bottle && $(remote_tip) == "$initial" ]] || exit 1
@@ -130,6 +162,10 @@ touch service/wrong-latest; reject publish "$product" 2.0.0; rm service/wrong-la
 touch service/unavailable; reject publish "$product" 2.0.0; rm service/unavailable
 jq -e --arg tag "$product-v2.0.0" '.[$tag].immutable and (.[$tag].draft|not)' service/database.json >/dev/null
 touch service/changed; reject publish "$product" 2.0.0; rm service/changed
+touch service/source-unavailable; reject publish "$product" 2.0.0; rm service/source-unavailable
+[[ -n $(find "$stage/export-postchecks" -name assets-verified -print -quit) &&
+   -z $(find "$stage/export-postchecks" -name result.json -print -quit) ]]
+[[ $(remote_tip) == "$initial" ]]
 touch service/race; reject publish "$product" 2.0.0; rm service/race
 [[ $(remote_tip) == "$initial" ]] || exit 1
 # GitHub can move main successfully and the client can still lose its reply.
@@ -146,6 +182,9 @@ publish "$product" 2.0.0
 [[ $(cat service/latest) == newer ]]
 [[ $(remote_tip) == "$first" ]] || exit 1
 cmp "tap/Formula/$product.rb" "$stage/verified/$product.rb"
+proofs=("$stage"/export-postchecks/*/result.json)
+jq -es --arg hash "$approved" 'length>=1 and all(.[];.export_control_sha256==$hash and
+  .anonymous_source=="passed" and .anonymous_assets=="passed")' "${proofs[@]}" >/dev/null
 
 records=("$stage"/publication-results/*/result.json)
 [[ ${#records[@]} == 1 && $(stat -f %Lp "${records[0]}") == 600 ]] || exit 1
@@ -176,6 +215,10 @@ jq --arg other "$first" '.release_target=$other' saved > "$next/approval"
 reject publish "$product" 2.0.1
 grep -F 'release target differs from the verified source commit' "$work/rejection.log" >/dev/null
 mv saved "$next/approval"
+touch service/source-short
+reject publish "$product" 2.0.1
+[[ $(remote_tip) == "$doc_tip" ]]
+rm service/source-short
 publish "$product" 2.0.1
 sync_tap
 [[ $(cat service/latest) == "$product-v2.0.1" ]]
@@ -192,3 +235,4 @@ fixture "$product" 2.0.1 other; approve "$product" 2.0.1 other; reject publish "
 [[ $(git -C tap ls-tree --name-only -r HEAD | sort) == "$(printf 'Formula/%s.rb\nREADME.md' "$product")" ]] || exit 1
 git -C tap diff --exit-code "$doc_tip" HEAD -- README.md
 echo 'PASS offline release approval, immutable assets, anonymous verification, retry and one-Formula updates'
+echo 'PASS resume rechecks, anonymous source mismatch stops Formula, private postchecks'

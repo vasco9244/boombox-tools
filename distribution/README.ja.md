@@ -73,3 +73,29 @@ Boombox Tools は `GPL-3.0-or-later` で配布する。Homebrewで導入した�
 ## 非公開の開発版確認
 
 クリーンな `VERSION-dev` の検証済み展開物を含む配布フォルダと空きの専用環境で同じビルダーを使います。導入側は別の専用環境を使い、導入試験の `--installed` の前に `--development` を付けます。更新試験は旧数値版の候補、今回の開発候補の順です。最後の候補だけが開発版で、VERSION に -dev を付けた版に限定します。HTTPS と Git はローカル試験用で公開しません。正式版受入では数値版の検証済み候補に対して `--development` を外し再実行します。
+
+## 輸出管理と公知特例
+
+1.3.0から正式版ごとに実施する。開発版の調査は暫定扱いとする。ソース、タグ、下書き、添付のいずれも審査が終わるまで外部へ送らない。リリース前の直接pushは禁止する。管理外の手動送信をスクリプトだけで防ぐことはできない。
+
+1. Gitの外にある所有者専用のリリース管理領域に、今回専用の空き作業先を用意する。`PRIVATE` は権限700の絶対パス、`STAGE` はその直下の未使用の絶対パスとする。前回の製品タグと検証済みの数値版、最終候補を指定する。ローカルのmainと製品タグの確定、受入記録には従来の承認条件を適用する。
+
+```bash
+umask 077
+control=distribution/scripts/export-control.sh
+publish=distribution/scripts/publish-release.sh
+bash "$control" inspect "$CI_DIR" "$CANDIDATE" "$PREVIOUS_TAG" "$PRIVATE/inspection"
+bash "$publish" prepare "$PWD" "v$(cat VERSION)" "$CI_DIR" "$CANDIDATE/bottles" "$PRIVATE/acceptance.json" "$STAGE"
+```
+
+2. `inspection/export-draft.json` を基に非公開の作業用JSONを作る。前版との差分、暗号関連の呼び出し箇所、実行ファイルのリンク先、収録一覧、部品表（SBOM）、ライセンス、再配布条件を突き合わせる。コードをたどり独自暗号、暗号化・復号、CryptoKit、SHA-256の用途、HTTPS、外部コマンド、配布される自己診断の動作を実物で確認する。外部依存と同梱物を分け、対応ソースとビルド手順を含め無償で誰でも取得できるか調べる。検索結果や部品表だけで判定しない。
+3. 判定日に最新の公式資料を開き、条項・URL・確認日と根拠を記す。外為法・外国為令、貿易外省令9条2項9号で、既に公知の情報、今回の公知化を目的とする最初の提供、対応ソース公開後のプログラムを別々に検討する。該非判定を省略するなら特例の要件を先に満たす根拠を記す。規制非該当、公知特例による許可不要、規制適用対象外、要追加確認を区別する。用途・相手先、キャッチオール、経済制裁、EAR（15 CFR §§734.3、734.7、734.17、742.15(b)、740.17）、GitHubの貿易管理方針も確認する。暗号のソースと実行形式の違いを検討し、許可・届出・報告ごとに不要の理由又は完了証跡を記す。ECCNを推定で確定しない。
+4. 判定者は事実、判断理由、前回との差、リスク、再判定条件を記録する。保留中は「要追加確認」のままとする。確認が完了した場合だけ `status` を「確認完了」、確認済みの項目を真、未解決一覧を空にする。判定日時はUTCの秒単位、各資料の確認日は同じUTC日とする。`bash "$control" seal "$PRIVATE/decision.json" "$STAGE"` で日本語の記録と機械照合用記録を `export-decisions/<SHA-256>/export-compliance.md` と同名のJSONに保存する。既存の記録は上書きしない。所有者は既存の公開審査で両方を確認し、`review.json` の承認用コピー `$PRIVATE/approval.json` に判定のダイジェストを `export_control_sha256` として記録する。機能・権利と情報開示の承認、対象コミット、履歴の起点、Formulaの親も必要。機械照合は法的な判断や所有者承認を代行しない。
+5. 明示承認後のみ、確認済みの公開用作業ツリーを `PUBLIC_CHECKOUT` に指定して順に実行する。ソース送信時は製品タグのコミットとFormula更新前のmainが一致していること。
+
+```bash
+bash "$publish" --push-source "$PWD" "$STAGE" "$PRIVATE/approval.json" "$PUBLIC_CHECKOUT"
+bash "$publish" --publish "$PWD" "$STAGE" "$PRIVATE/approval.json" "$PUBLIC_CHECKOUT"
+```
+
+再開時も必要な段階から同じ検査を通す。日付、規定、機能、依存、配布条件、成果物、公開範囲が変われば最新の資料で再審査し、新しい記録を承認対象にする。公開前に製品タグ、公開後に配布タグのソースを匿名取得して全ファイルを照合し、公開添付3点の一致とともに `export-postchecks/` へ毎回別に追記してからFormulaを更新する。不一致は停止して調査する。判定・調査・承認・照合の実記録はGit、Issue、PR、公開文書、配布物、Formula、公開ログやCI成果物に含めない。

@@ -9,6 +9,7 @@ Boombox Tools 1.3.0 prepares music from a Mac library for portable players. One 
 - Target Apple Silicon and macOS 27+. Use Bash 3.2, Swift and JXA. Consult the owner before introducing languages or dependencies. No new Python dependency for development, testing or execution.
 - Check command collisions and align help, specs, tests, inventory, signing, formula and delivery tests. Never force links. Maintain both languages together, including the manual and offline release notes.
 - Follow [build](BUILD-SPEC.md) and [acceptance](tests/MANUAL.md) instructions. Retest changed deliverables. Mark unchecked environments explicitly.
+- From 1.3.0, before any release transfer, follow the [private export review](distribution/README.md#export-review). Include it in the owner's publication review. Never send evidence to Git, hosting, issues, packages or public logs. Use only synthetic fixtures for tests.
 
 ## Boombox Tools の開発
 
@@ -22,3 +23,4 @@ Boombox Tools は、Macの「ミュージック」で管理する音源からラ
 - 公開コマンドの変更時は衝突の確認、ヘルプ、仕様、回帰試験、収録一覧、署名、Formula、配布試験をそろえる。既存のコマンドに対する強制リンクや上書きは行わない。
 - [ビルド手順](BUILD-SPEC.ja.md)と[実機試験](tests/MANUAL.ja.md)に従う。配布物を変更した場合は検証をやり直す。検証していない環境を合格と報告しない。
 - 仕様変更時は英語版と日本語版を同じ変更で更新する。実機試験手順と公開説明文のオフライン試験も両言語で確認する。
+- 1.3.0以降の正式版では、初回の外部送信前に[輸出管理・公知特例の確認](distribution/README.ja.md#輸出管理と公知特例)を所有者の公開審査に含める。実記録・証跡はGit、外部サービス、配布物、公開ログに入れない。試験には架空の記録だけを使う。

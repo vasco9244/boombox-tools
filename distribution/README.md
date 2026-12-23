@@ -47,3 +47,29 @@ Start from main at the product tag. Release the raw archive, final bottle and SH
 ## Private development check
 
 For a clean local development package, run the same builder with the verified `VERSION-dev` delivery and an unused dedicated prefix. To test the development bottle on a separate receiver, put `--development` before `--installed` in the lifecycle command. For an upgrade, supply the earlier numeric candidate before the development candidate. Only the last argument may be a development build and it must match the current VERSION with the -dev suffix. The test uses temporary local HTTPS and Git fixtures. Neither check publishes anything. Repeat with the verified numeric candidate and without `--development` for release acceptance.
+
+## Export review
+
+For every official release from 1.3.0, finish this review before sending any source, tags, drafts or attachments. Development findings are provisional. Do not push directly. The scripts cannot intercept independent manual transfers.
+
+1. Use a new private release directory outside Git. Set `PRIVATE` to its absolute path with mode 700 and `STAGE` to a new absolute child path. Use the previous product tag, verified numeric CI directory and final candidate. Existing authorizations for local main, product tag and acceptance still apply.
+
+```bash
+umask 077
+control=distribution/scripts/export-control.sh
+publish=distribution/scripts/publish-release.sh
+bash "$control" inspect "$CI_DIR" "$CANDIDATE" "$PREVIOUS_TAG" "$PRIVATE/inspection"
+bash "$publish" prepare "$PWD" "v$(cat VERSION)" "$CI_DIR" "$CANDIDATE/bottles" "$PRIVATE/acceptance.json" "$STAGE"
+```
+
+2. Make a private working copy of `inspection/export-draft.json`. Review changes, call sites, linked binaries, actual contents, SBOM, licensing and redistribution terms. Trace custom algorithms, encryption and decryption, CryptoKit, SHA-256 purposes, HTTPS, subprocesses and shipped self-tests through code and artifacts. Distinguish external dependencies from bundled code. Verify free unrestricted access to the matching source and build instructions. Search results and inventories alone cannot establish applicability.
+3. Consult current official materials on the decision date. Record provisions, URLs, access dates and reasoning. Under Japan's FEFTA, Foreign Exchange Order and Article 9(2)(ix) of the relevant ministerial ordinance, address existing public knowledge, the first transfer for publication and programs with corresponding source already published separately. Document any grounds for considering the exception before classification. Distinguish uncontrolled, exempt under the public knowledge exception, outside scope and unresolved. Check end use and users, catch-all controls, sanctions, the EAR (15 CFR §§734.3, 734.7, 734.17, 742.15(b), 740.17) and GitHub trade controls. Review encrypted functions and differences between source and executable code. Give reasons for each unnecessary license, notification or report and evidence for completed obligations. Never infer a definitive ECCN.
+4. The reviewer records facts, reasoning, differences from prior decisions, risks and triggers for reassessment in Japanese. Keep unresolved items pending. Only once confirmed, set `status` to `確認完了`, the verified flags to true and the open list to empty. Use UTC with seconds and the same UTC date for all references. Run `bash "$control" seal "$PRIVATE/decision.json" "$STAGE"` to create a new read-only pair under `export-decisions/<SHA-256>/export-compliance.{json,md}`. Retain past decisions. The owner reviews the pair in the existing publication review. Put the resulting digest in `export_control_sha256` in the approved copy of `review.json` at `$PRIVATE/approval.json`. Both existing approvals, source target, root and Formula parent remain mandatory. Validation cannot grant approval or establish legal compliance.
+5. Only with explicit authority, point `PUBLIC_CHECKOUT` to the audited checkout. For source publication its main and Formula base must be the product tag commit.
+
+```bash
+bash "$publish" --push-source "$PWD" "$STAGE" "$PRIVATE/approval.json" "$PUBLIC_CHECKOUT"
+bash "$publish" --publish "$PWD" "$STAGE" "$PRIVATE/approval.json" "$PUBLIC_CHECKOUT"
+```
+
+Retry at the applicable step with the same checks. Reassess and bind a new record after changes to the UTC day, rules, functionality, dependencies, artifacts, distribution or audience. Compare the anonymous product tag source before the release and the distribution tag source afterwards. Require an exact match for all three public assets. Append new private results under `export-postchecks/` before updating the Formula. Stop on discrepancies. Never put actual decisions, supporting evidence, approval or verification files into Git, issues, PRs, public documentation, releases, Formula, packages, public logs or CI artifacts.
