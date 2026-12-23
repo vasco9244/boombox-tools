@@ -55,9 +55,11 @@ final class PlaylistOutput {
             self.hash = hash
         }
     }
-    private struct Entry: Codable, Equatable {
+    struct Entry: Codable, Equatable {
         let filename, sha256: String
     }
+    // nil means a new job. Never pass the proposed names as saved evidence.
+    typealias Validation = (_ saved: Compilation?, _ completed: [String: Entry]) throws -> Void
     private struct PreparedCopy: Codable {
         let filename: String
         let stamp: Stamp
@@ -114,18 +116,77 @@ final class PlaylistOutput {
         }
     }
 
-    func preview() throws {
-        if try info(stateURL) != nil { try withState { _,_ in } }
+    // Check the whole shared playlist on resume, not just the slice owned by
+    // the current recording session. No publishing, repair or journal cleanup.
+    private func preflight(_ state: State, saved: Bool, validate: Validation?) throws {
+        let (copies, _) = try readCopies()
+        var completed = state.completed
+        for (number, pending) in copies.pending {
+            let file = directory.appendingPathComponent(pending.filename)
+            guard let stamp = try read(file)?.stamp else { continue } // not published
+            guard stamp == pending.stamp, stamp.size > 0,
+                  completed[number] == nil || completed[number] == pending.entry else {
+                throw Failure(message: ui("保存待ちの音源が変更されています: \(pending.filename)"))
+            }
+            completed[number] = pending.entry
+        }
+        for entry in completed.values {
+            try cancellation.check()
+            let file = directory.appendingPathComponent(entry.filename)
+            if validate != nil {
+                guard let stamp = try read(file)?.stamp, stamp.size > 0, stamp.hash == entry.sha256 else {
+                    throw Failure(message: ui("完成済み録音が欠落・変更されています: \(entry.filename)"))
+                }
+            }
+            // Prior development builds could hash a movie containing both
+            // indexed mdta values and newly appended iTunes tags.
+            if let attrs = try info(file), attrs.st_size > 0 {
+                try compilation.checkLayout(file)
+            }
+        }
+        try validate?(saved ? state.compilation : nil, completed)
+    }
+
+    private func inspect(validate: Validation? = nil) throws {
+        try checkOutputVolume(directory)
+        var folder = stat()
+        if lstat(directory.path, &folder) != 0 {
+            guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try validate?(nil, [:])
+            return
+        }
+        try withState { state, identity in
+            try preflight(state, saved: identity != nil, validate: validate)
+        }
+    }
+
+    func hasUnclaimedTracks() throws -> Bool {
+        let names = Set(stems)
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).contains {
+            names.contains(($0 as NSString).deletingPathExtension)
+        }
+    }
+
+    func preview(validate: Validation? = nil) throws {
+        try inspect(validate: validate)
         report(ui("INFO コンピレーション予定: \(clean(compilation.album)) / \(clean(compilation.artist)) / \(compilation.count)曲"))
     }
     // The directory lock serializes the initial choice of name and artist,
     // including concurrent exporters and recorders for different playlist IDs.
-    func begin() throws {
+    func begin(validate: Validation? = nil) throws {
         try checkOutputVolume(directory)
+        // A partially restored folder may also be missing the lock. Reject
+        // known conflicts without creating it. Only the locked read can
+        // decide which compilation to use.
+        if try info(lockURL) == nil {
+            let proposed = compilation
+            try inspect(validate: validate)
+            compilation = proposed
+        }
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         try locked { state, identity in
+            try preflight(state, saved: identity != nil, validate: validate)
             if identity == nil {
-                guard try info(copiesURL) == nil else { throw Failure(message:ui("コピー記録の出力条件がありません")) }
                 try save(state,&identity)
             }
             checkpointed = true
@@ -212,6 +273,9 @@ final class PlaylistOutput {
                 $0 != stateURL.lastPathComponent && $0 != copiesURL.lastPathComponent
         }
         guard !other else { throw Failure(message:ui("別のプレイリストの記録があります。別の出力先を指定してください")) }
+        if existing == nil, try info(copiesURL) != nil {
+            throw Failure(message:ui("コピー記録の出力条件がありません"))
+        }
         var state = State(format: 2, playlistID: id, signature: signature, compilation: compilation)
         if let existing {
             guard let decoded = try? JSONDecoder().decode(State.self, from: existing.bytes),
@@ -335,6 +399,8 @@ final class PlaylistOutput {
     func finish() throws {
         do {
             if let checkpointError { throw checkpointError }
+            // Recording can have no eligible tracks and skip begin entirely.
+            if !checkpointed { try inspect() }
             if !checkpointed, publishedCopies.isEmpty, try info(stateURL) == nil, try info(copiesURL) == nil {
                 var reasons: [String: Int] = [:]
                 for stem in stems {
@@ -398,8 +464,10 @@ final class PlaylistOutput {
     }
 }
 
-func withPlaylist(_ output: PlaylistOutput?, _ process: () throws -> Void) throws {
-    try output?.begin()
+func withPlaylist(_ output: PlaylistOutput?, validate: PlaylistOutput.Validation? = nil,
+                  _ process: () throws -> Void) throws {
+    if let output { try output.begin(validate: validate) }
+    else { try validate?(nil, [:]) }
     do { try process() }
     catch {
         do { try output?.finish() }

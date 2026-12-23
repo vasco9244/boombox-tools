@@ -121,6 +121,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
                 try validateBounds(plan.track)
                 if plan.track.needsTrim {
+                    try playlist?.compilation.checkLayout(source)
                     try trimCopy(plan.track, source: source, destination: staged,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
                     reason = plan.track.trimDescription
@@ -316,15 +317,15 @@ func selfTest() throws {
                                   packageTrack("flagged.movpkg", flagged: true), tracks[6], tracks[0]], resolver: resolver)
     guard packages.map({ $0.number }) == ["001", "002", "003", "004", "005", "006", "007"],
           packages.prefix(6).allSatisfy({ $0.source == nil }),
-          packages.prefix(6).map({ $0.reason }) == ["DRM付き", "対象外の形式: movpkg", MediaProtection.unknownReason,
-                                                     "DRM付き", "DRM付き", "保護された拡張子 m4p"],
+          packages.prefix(6).map({ $0.reasonCode }) == ["audio.protected", "audio.unsupported", "audio.unknown_protection",
+                                                         "audio.protected", "audio.protected", "audio.protected_extension"],
           packages[6].source == source.resolvingSymlinksInPath(),
           probes == ["protected.movpkg": 1, "clear.movpkg": 1, "unknown.movpkg": 1] else {
         throw Failure(message: "movpkgの保護判定・欠番・通常ファイルのコピー予定が不正です")
     }
     // The second fixture exists but has no valid HLS content to inspect.
     let unreadablePackages = try makePlans([packageTrack("missing.movpkg"), packageTrack("unknown.movpkg")])
-    guard unreadablePackages.allSatisfy({ $0.source == nil && $0.reason == MediaProtection.unknownReason }) else {
+    guard unreadablePackages.allSatisfy({ $0.source == nil && $0.reasonCode == "audio.unknown_protection" }) else {
         throw Failure(message: "確認できないmovpkgの保護状態を区別できません")
     }
     let wide = try makePlans(Array(repeating: tracks[1], count: 1001))

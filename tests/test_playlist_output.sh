@@ -11,15 +11,20 @@ if [[ $# == 2 && $1 == --evidence ]]; then
     [[ $evidence == /* && ! -e $evidence && ! -L $evidence ]]
 elif [[ $# != 0 ]]; then exit 2; fi
 cd "$work"
+export XDG_CONFIG_HOME="$work/config"
 mkdir fixture
 fixture=$work/fixture
 id=00000000000000B1
 list=playlist-$id.m3u8
 state=.playlist-$id.json
 for f in A B C; do
-    case $f in A) hz=440 ;; B) hz=550 ;; C) hz=660 ;; esac
+    case $f in
+        A) hz=440; title='春 #1 & 100% +' ;;
+        B) hz=550; title='夏 の 音' ;;
+        C) hz=660; title='秋 (夜)' ;;
+    esac
     ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=$hz:sample_rate=44100:duration=2" \
-        -ac 2 -c:a alac "$fixture/$f.m4a"
+        -ac 2 -c:a alac -metadata title="$title" -metadata artist="Artist $f" "$fixture/$f.m4a"
 done
 ffmpeg -nostdin -v error -i "$fixture/A.m4a" "$fixture/A.wav"
 jq -n --arg id "$id" '
@@ -110,6 +115,19 @@ check repeat-mobile/playlist-00000000000000B6.m3u8 "$one" "$two" "$again"
 same_audio repeat-mobile/"$one" "$fixture/A.m4a"
 same_audio repeat-mobile/"$two" "$fixture/B.m4a"
 same_audio repeat-mobile/"$again" "$fixture/A.m4a"
+mobile_tags() {
+    local path=$1 album=$2 position=$3 title=$4 artist=$5
+    ffprobe -v error -show_entries format_tags -of json "$path" |
+        jq -e --arg album "$album" --arg n "$position/3" --arg title "$title" --arg artist "$artist" '
+            .format.tags | .album==$album and .album_artist=="Various Artists" and .compilation=="1" and
+            .disc=="1/1" and .track==$n and .title==$title and .artist==$artist' >/dev/null
+}
+mobile_tags "moved/新しい 場所/$one" 季節 1 '春 #1 & 100% +' 'Artist A'
+mobile_tags "moved/新しい 場所/$two" 季節 2 '夏 の 音' 'Artist B'
+mobile_tags "moved/新しい 場所/$three" 季節 3 '秋 (夜)' 'Artist C'
+mobile_tags "repeat-mobile/$one" 再登場 1 '春 #1 & 100% +' 'Artist A'
+mobile_tags "repeat-mobile/$two" 再登場 2 '夏 の 音' 'Artist B'
+mobile_tags "repeat-mobile/$again" 再登場 3 '春 #1 & 100% +' 'Artist A'
 if [[ -n $evidence ]]; then
     mkdir "$evidence"
     mkdir "$evidence/季節" "$evidence/再登場"

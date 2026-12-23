@@ -22,6 +22,14 @@ Before playback compare start, end and full duration rounded to the nearest mill
 
 ## Saving and failure
 
+Preview checks for another playlist's state and orphaned copy records without creating a folder or lock. If the original playlist state is missing during recording recovery, restore the matching record from backup or use a new empty folder. Never substitute a different playlist's record.
+
+M4A files with unsupported metadata layouts, including `mdta`, cannot be saved as compilation tracks. The operation reports an error and keeps the original intact.
+
+Recheck every completion and published pending copy, including exports and other recording ranges, before resuming. Check again under the recording and playlist locks before saving any state. A sample alone in an otherwise unused folder may start a compilation on resume. A missing shared record alongside numbered tracks cannot. An unverified destination must remain untouched.
+
+Check the original movie layout before trimming. For supported M4A files, ffprobe must independently read the new album, album artist, compilation flag, track position and total, and disc 1/1 before publication. Existing keyed movies with matching hashes can still contain stale values. Reject them without replacing files.
+
 `.playlist.lock` serializes first naming and updates in the directory. The format 2 `.playlist-<ID>.json` includes the ordered plan signature, fixed compilation fields, filenames and SHA-256 by occurrence, and a checksum. It is distinct from the order report and pending `.playlist-<ID>.copies.json`. Foreign IDs, incompatible order or bounds, corrupt or legacy records and file swaps are not trusted. Check errors and start in an empty directory. Old M3U8 files cannot establish completion.
 
 Only private staged data is tagged. The writer checks the container again and compares the resulting bytes before recording completion. Unsupported structures and required tag failures are errors. Existing and completed outputs are retained. Missing artwork alone is a warning. `playlist_count` and `playlist_ordinals` refer to verified completions. A partial or empty result does not imply full coverage.

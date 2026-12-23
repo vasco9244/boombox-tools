@@ -164,10 +164,33 @@ enum Cover {
     private static func atom(_ name:String,_ body:Data) throws -> Data {
         try number(body.count+8) + Data(name.utf8) + body
     }
-    static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil) throws -> Data? {
+    // A keyed mdta list cannot be updated by appending iTunes FourCCs.
+    // Inspect the original container before a trim can discard that evidence.
+    static func movieMetadata(_ data: Data) throws -> Atom {
+        func single(_ name: String, in list: [Atom]) throws -> Range<Int>? {
+            let matches = list.filter { $0.type == name }
+            guard matches.count <= 1 else { throw Issue.unsupported }
+            return matches.first?.range
+        }
         let top = try atoms(data,0..<data.count)
         guard top.filter({$0.type=="moov"}).count == 1, let moov = top.first(where:{$0.type=="moov"}),
-              top.contains(where:{$0.type=="mdat"}), !top.contains(where:{$0.type=="moof"}) else { throw Issue.unsupported }
+              top.contains(where:{$0.type=="mdat"}), !top.contains(where:{$0.type=="moof" || $0.type=="meta"}) else { throw Issue.unsupported }
+        let movie = try atoms(data, moov.range.lowerBound+8..<moov.range.upperBound)
+        guard !movie.contains(where: { $0.type == "meta" }) else { throw Issue.unsupported }
+        guard let user = try single("udta", in: movie),
+              let meta = try single("meta", in: atoms(data, user.lowerBound+8..<user.upperBound))
+        else { return moov }
+        guard meta.count >= 12, try read(data, meta.lowerBound+8) == 0 else { throw Issue.unsupported }
+        let children = try atoms(data, meta.lowerBound+12..<meta.upperBound)
+        guard !children.contains(where: { $0.type == "keys" }),
+              let handler = try single("hdlr", in: children), handler.count >= 20,
+              data[handler.lowerBound+16..<handler.lowerBound+20].elementsEqual("mdir".utf8)
+        else { throw Issue.unsupported }
+        _ = try single("ilst", in: children)
+        return moov
+    }
+    static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil) throws -> Data? {
+        let moov = try movieMetadata(data)
         func rewrite(_ region:Range<Int>,_ names:ArraySlice<String>) throws -> Data? {
             let name = names.first!
             let list = try atoms(data,region)

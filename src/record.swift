@@ -1023,8 +1023,8 @@ func testRecordingSelection() throws {
                      song(7, false, "MOVPKG"), song(8, false, "movpkg")]
     let all = plannedSongs(items, from: 1, limit: nil)
     guard all.filter({ $0.recordingSkipReason == nil }).map({ $0.ordinal }) == [2, 5, 7],
-          items[2].recordingSkipReason == "DRM付きと判定されないため録音対象外",
-          items[7].recordingSkipReason == MediaProtection.unknownReason,
+          items[2].protection == .unflagged, items[2].recordingSkipReason != nil,
+          items[7].protection == .unknown, items[7].recordingSkipReason != nil,
           plannedSongs(items, from: 1, limit: 1).map({ $0.ordinal }) == [1, 2],
           plannedSongs(items, from: 3, limit: 1).map({ $0.ordinal }) == [3, 4, 5],
           plannedSongs(items, from: 6, limit: 1).map({ $0.ordinal }) == [6, 7],
@@ -1382,22 +1382,31 @@ func pendingRecording(_ staged: URL, number: String, layout: RecordingLayout,
 
 // The private staging directory shares the output volume. Journal the inode
 // before the exclusive rename so a retry can distinguish either crash point.
-func publishRecording(_ pending: PendingRecording, expectedName: String, layout: RecordingLayout) throws {
+func checkPendingRecording(_ pending: PendingRecording, expectedName: String, layout: RecordingLayout) throws -> URL? {
     guard pending.file.filename == expectedName, !pending.file.sample else {
         throw Failure(message: ui("保存待ち録音のファイル名または種別が不正です"))
     }
     let staged = layout.workspace.appendingPathComponent(expectedName)
     let destination = layout.audio.appendingPathComponent(expectedName)
     try layout.destination.verify(layout.audio)
+    if let workspace = try entryInfo(layout.workspace), workspace.st_mode & S_IFMT != S_IFDIR {
+        throw Failure(message: ui("録音の作業場所がフォルダではありません: \(layout.workspace.path)"))
+    }
     guard let info = try entryInfo(staged) else {
         guard try entryInfo(destination)?.st_ino == pending.inode else {
             throw Failure(message: ui("保存待ち録音の実体が変わりました: \(expectedName)"))
         }
         try verifyFinished(pending.file, expectedName: expectedName, output: layout.audio)
-        return
+        return nil
     }
     guard info.st_ino == pending.inode, info.st_nlink == 1 else { throw Failure(message: ui("録音の作業ファイルが変更されています")) }
     try verifyFinished(pending.file, expectedName: expectedName, output: layout.workspace)
+    try requireFreeRecordingName(destination)
+    return staged
+}
+func publishRecording(_ pending: PendingRecording, expectedName: String, layout: RecordingLayout) throws {
+    guard let staged = try checkPendingRecording(pending, expectedName: expectedName, layout: layout) else { return }
+    let destination = layout.audio.appendingPathComponent(expectedName)
     if renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
         let code = errno
         if code == EEXIST { throw Failure(message: ui("保存先に同名のファイルがあります: \(destination.path)")) }
@@ -1440,9 +1449,8 @@ func recoverRecordingFiles(output: URL, number: String, title: String) throws {
 func verifyFinished(_ item: FinishedRecording, expectedName: String, output: URL) throws {
     guard item.filename == expectedName else { throw Failure(message: ui("再開情報のファイル名が不正です")) }
     let file = output.appendingPathComponent(expectedName)
-    let attrs = try fm.attributesOfItem(atPath: file.path)
-    guard attrs[.type] as? FileAttributeType == .typeRegular,
-          (attrs[.size] as? NSNumber)?.int64Value ?? 0 > 0,
+    guard let info = try entryInfo(file), info.st_mode & S_IFMT == S_IFREG,
+          info.st_nlink == 1, info.st_size > 0,
           try recordingDigest(file) == item.sha256 else {
         throw Failure(message: ui("完成済み録音が欠落・変更されています: \(expectedName)"))
     }
@@ -1628,11 +1636,12 @@ func selfTest(_ ffmpeg: String) throws {
               try pcmPeak(wrapped) == 0.5 else { throw Failure(message: "直接録音のPCM配置の検証に失敗しました") }
     }
     print("直接録音: Music限定の対象指定・空の対象の拒否・ステレオPCM配置 OK（実機へのタップ作成なし）")
-    for (code, expected) in [(-600, "プロセス"), (-1743, "許可"), (-1712, "タイムアウト")] {
+    for code in [-600, -1743, -1712] {
         let message = MusicControl.communicationError(NSError(domain: NSOSStatusErrorDomain, code: code))
-        guard message.contains(expected), message.contains(String(code)) else {
+        guard message.contains("(\(code))") else {
             throw Failure(message: "Musicの通信エラー分類に失敗しました")
         }
+        print("TEST Music OSStatus \(code) \(message)")
     }
     guard containsOnlyTargetDevice(["BlackHole"], target: "BlackHole"),
           containsOnlyTargetDevice(["BlackHole", "BlackHole"], target: "BlackHole"),
@@ -1779,23 +1788,23 @@ func selfTest(_ ffmpeg: String) throws {
             print("PASS T12 restore.failed retains saved audio")
         }
         let expected: [String: (Int32, String)] = [
-            "success": (0, ""), "restore": (1, "復元"), "prepare": (1, "準備失敗"),
+            "success": (0, ""), "restore": (1, ""), "prepare": (1, "準備失敗"),
             "record": (7, "録音失敗"), "cancel": (130, "中断")
         ]
         let (expectedCode, expectedReason) = expected[scenario]!
-        var labels = scenario == "success" ? [] : ["音量", "出力先", "通知音", "入力先"]
-        if scenario != "success" && scenario != "prepare" { labels.append("リピート") }
-        if scenario == "restore" { labels.append("停止拒否") }
+        let issueCount = ["success":0, "prepare":4, "restore":6, "record":5, "cancel":5][scenario]!
         guard completed == (scenario == "success"), recorded == (scenario != "prepare"),
               code == expectedCode, scenario != "restore" || failureCode == "restore.failed",
               scenario != "prepare" || failureCode == "music.set.pMut",
               restoredKeys == (scenario == "prepare" ? ["pVol"] : ["pFix", "pRpt", "pShE", "pEQ ", "pMut", "pVol"]),
-              restoredDevices == [output, system, input], errors.count == labels.count else {
+              restoredDevices == [output, system, input], errors.count == issueCount else {
             throw Failure(message:"録音の設定復元結果を確認できません")
         }
-        // Localized message coverage is separate from the state assertions.
-        guard expectedReason.isEmpty || reason.contains(expectedReason),
-              labels.allSatisfy({ label in errors.contains(where: { $0.contains(label) }) }) else {
+        // Compare injected reasons separately from translated restoration
+        // messages. The packaged bilingual test checks each message.
+        print("TEST recovery \(scenario) \(reason)")
+        for issue in errors { print("TEST issue \(scenario) \(issue)") }
+        guard expectedReason.isEmpty || reason.contains(expectedReason) else {
             throw Failure(message: "録音後の復元失敗・元の終了理由の検証に失敗しました: \(scenario)")
         }
     }
@@ -2279,28 +2288,74 @@ func run() throws {
             }
         }
     }
-    // Reject unverifiable entries before even a dry-run can report them as
-    // complete, or a pending rename can modify the output directory.
-    if let session = loadedSession {
-        for song in chosen {
-            let number = prefix(song)
-            if let done = session.finished[number], !done.sample {
-                try done.verifyRange(for: song, required: session.playlistSignature != nil)
+    // Use the same read-only checks for planning and, under both locks,
+    // immediately before begin can persist a new compilation.
+    var validate: PlaylistOutput.Validation?
+    if let session = loadedSession, let layout = resumeLayout, let bytes = loadedBytes {
+        let eligible = chosen.filter { $0.recordingSkipReason == nil }
+        let numbers = Set(eligible.map(prefix))
+        guard Set(session.finished.keys).isSubset(of: numbers),
+              session.pending.map({ numbers.contains($0.number) && session.finished[$0.number]?.sample != false }) ?? true else {
+            throw Failure(message: ui("保存待ち録音が再開対象と一致しません"), eventCode: "resume.mismatch")
+        }
+        // A sample does not establish album ownership. A recording journal
+        // alone cannot restore the exporter's part of the shared manifest.
+        let sampleOnly = session.pending == nil && session.finished.values.allSatisfy(\.sample)
+            && (!session.finished.isEmpty || session.compilation == nil)
+        validate = { saved, completed in
+            try layout.destination.verify(layout.audio)
+            guard let info = try entryInfo(layout.journal), info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+                  try Data(contentsOf: layout.journal) == bytes else {
+                throw Failure(message: ui("録音セッションが更新されました。再度 --resume を実行してください"), eventCode: "resume.mismatch")
             }
-            if let pending = session.pending, pending.number == number {
-                try pending.file.verifyRange(for: song, required: session.playlistSignature != nil)
+            if session.playlistSignature != nil {
+                let canStart: Bool
+                if sampleOnly, saved == nil, let playlist {
+                    // A test take alone can start fresh. Never orphan a prior
+                    // export or another recording range after loss of state.
+                    canStart = try !playlist.hasUnclaimedTracks()
+                } else {
+                    canStart = saved != nil && (sampleOnly || saved == session.compilation)
+                }
+                guard canStart else {
+                    throw Failure(message: ui("初回のアルバム情報を確認できません。元の .playlist-\(session.playlistID).json を復元するか、別の空の保存先で新規録音を開始してください"), eventCode: "resume.mismatch")
+                }
+            }
+            for song in eligible {
+                try cancellation.check()
+                let number = prefix(song), name = "\(number) \(safeTitle(song.title)).m4a"
+                let file: FinishedRecording
+                if let pending = session.pending, pending.number == number {
+                    file = pending.file
+                    try file.verifyRange(for: song, required: session.playlistSignature != nil)
+                    _ = try checkPendingRecording(pending, expectedName: name, layout: layout)
+                } else if let done = session.finished[number], !done.sample {
+                    file = done
+                    try file.verifyRange(for: song, required: session.playlistSignature != nil)
+                    try verifyFinished(done, expectedName: name, output: layout.audio)
+                } else {
+                    try requireFreeRecordingName(layout.audio.appendingPathComponent(name))
+                    continue
+                }
+                // A crash may have left the playlist one checkpoint behind.
+                // Never replace an existing, conflicting receipt on resume.
+                if let entry = completed[number], entry.filename != name || entry.sha256 != file.sha256 {
+                    throw Failure(message: ui("完成済み録音が欠落・変更されています: \(name)"), eventCode: "resume.mismatch")
+                }
             }
         }
     }
     if options.dryRun {
-        if options.seconds == nil { try playlist?.preview() }
+        if options.seconds == nil {
+            if let playlist { try playlist.preview(validate: validate) }
+            else { try validate?(nil, [:]) }
+        }
         var matched = 0
         for song in chosen {
             try cancellation.check()
             var reason = song.recordingSkipReason
             var code = reason == nil ? "audio.protected":"record.ineligible"
-            if let done = loadedSession?.finished[prefix(song)], !done.sample, let resumeLayout {
-                try verifyFinished(done, expectedName: "\(prefix(song)) \(safeTitle(song.title)).m4a", output: resumeLayout.audio)
+            if let done = loadedSession?.finished[prefix(song)], !done.sample {
                 matched += 1
                 stream?.summary["matched"] = matched
                 stream?.summary["remaining"] = recordableCount - matched
@@ -2325,12 +2380,10 @@ func run() throws {
         report(ui("INFO 指定範囲にDRM付きと判定された音楽がないため、録音は行いません。"))
         return
     }
+    let recordingLock = try acquireRecordingLock(catalog: catalog)
+    defer { recordingLock.release() }
     var summary = ""
-    try withPlaylist(options.seconds == nil ? playlist : nil) {
-        if let frozen = loadedSession?.compilation, frozen != playlist?.compilation,
-           loadedSession?.pending != nil || loadedSession?.finished.values.contains(where:{ !$0.sample }) == true {
-            throw Failure(message:ui("再開時にアルバム情報が変わりました"))
-        }
+    try withPlaylist(options.seconds == nil ? playlist : nil, validate: validate) {
         summary = try recordSelection(ffmpeg: ffmpeg, options: options, catalog: catalog, selected: selected, items: items,
                                       songs: songs, chosen: chosen, parent: parent, resumeLayout: resumeLayout,
                                       loadedBytes: loadedBytes, loadedSession: loadedSession, playlist: playlist)
@@ -2339,12 +2392,7 @@ func run() throws {
     report(summary)
 }
 
-func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: MusicCollection, items: [Track],
-                     songs: [Song], chosen: [Song], parent: URL, resumeLayout: RecordingLayout?,
-                     loadedBytes: Data?, loadedSession: RecordingSession?, playlist: PlaylistOutput?) throws -> String {
-    var loadedBytes = loadedBytes
-    let width = max(3, String(songs.count).count)
-    func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
+func acquireRecordingLock(catalog: URL?) throws -> RecordingLock {
     let lockDirectory = catalog ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/boombox-tools")
     if catalog == nil {
         var info = stat()
@@ -2354,12 +2402,15 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
             throw Failure(message: ui("録音ロック用のフォルダが安全ではありません"))
         }
     }
-    let recordingLock = try RecordingLock(path: lockDirectory.appendingPathComponent("recording.lock").path)
-    defer { recordingLock.release() }
-    if let loadedBytes, let resumeLayout,
-       try Data(contentsOf: resumeLayout.journal) != loadedBytes {
-        throw Failure(message: ui("録音セッションが更新されました。再度 --resume を実行してください"))
-    }
+    return try RecordingLock(path: lockDirectory.appendingPathComponent("recording.lock").path)
+}
+
+func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: MusicCollection, items: [Track],
+                     songs: [Song], chosen: [Song], parent: URL, resumeLayout: RecordingLayout?,
+                     loadedBytes: Data?, loadedSession: RecordingSession?, playlist: PlaylistOutput?) throws -> String {
+    var loadedBytes = loadedBytes
+    let width = max(3, String(songs.count).count)
+    func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
     let target: Device?
     if options.direct {
         target = nil
@@ -2404,7 +2455,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     report(ui("INFO --resume の指定先: \(layout.journal.path)"))
     if let target { report(ui("INFO 入力: \(target.name) / \(target.sampleRate) Hz / ALAC .m4a")) }
     else { report(ui("INFO 入力: Musicのみ / ALAC .m4a")) }
-    var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, compilation: playlist?.compilation, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
+    var session = loadedSession ?? RecordingSession(playlistID: selected.id, sourceKind: selected.kind.rawValue, playlistSignature: playlist?.signature, tracks: songs.map(ResumeTrack.init), ordinals: chosen.map { $0.ordinal }, destination: layout.destination, sidecars: layout.sidecars)
     if options.seconds == nil { session.compilation = playlist?.compilation }
     let stream = Events.active
     stream?.summary["session_version"] = session.version

@@ -41,6 +41,37 @@ struct Compilation: Codable, Equatable {
         return result
     }
 
+    private func unsupportedMovie(_ file: URL) -> Failure {
+        return Failure(message:ui("M4Aのメタデータ形式（mdtaなど）には対応していないため、コンピレーションタグを保存できません: \(file.lastPathComponent)"))
+    }
+
+    func checkLayout(_ file: URL) throws {
+        guard ["mp4", "m4a", "alac"].contains(file.pathExtension.lowercased()) else { return }
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        do { _ = try Cover.movieMetadata(bytes) }
+        catch { throw unsupportedMovie(file) }
+    }
+
+    // Rewriting twice cannot detect a second source of metadata. Check what an
+    // independent demuxer actually reads from the unpublished file instead.
+    private func verifyMovie(_ file:URL, _ ordinal:Int) throws {
+        let name = "ffprobe"
+        let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator:":")
+        guard let probe = paths.lazy.filter({ $0.hasPrefix("/") })
+            .map({ URL(fileURLWithPath:String($0)).appendingPathComponent(name) })
+            .first(where:{ FileManager.default.isExecutableFile(atPath:$0.path) }) else {
+            throw Failure(message:ui("\(name)が必要です。Homebrew等でFFmpegを導入してください"))
+        }
+        let output = try ImportProcesses.output(probe, [
+            "-v","quiet","-protocol_whitelist","file","-format_whitelist","mov",
+            "-show_entries","format_tags=album,album_artist,compilation,track,disc","-of","json","-i",file.path
+        ], timeout:15, cancelled:{ cancellation.requested })
+        let expected = ["album":album,"album_artist":artist,"compilation":"1","track":"\(ordinal)/\(count)","disc":"1/1"]
+        guard let result = try JSONSerialization.jsonObject(with:output) as? [String:Any],
+              let format = result["format"] as? [String:Any], format["tags"] as? [String:String] == expected
+        else { throw Cover.Issue.invalid }
+    }
+
     private func id3(_ data:Data, _ position:Int) throws -> Data {
         let tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
         let present = data.starts(with:"ID3".utf8)
@@ -188,9 +219,10 @@ struct Compilation: Codable, Equatable {
 
     func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil) throws -> stat {
         func failure() -> Failure { Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
+        let isMovie = ["mp4","m4a","alac"].contains(ext.lowercased())
         func rewrite(_ data:Data) throws -> Data {
+            if isMovie { return try movie(data,ordinal) }
             switch ext.lowercased() {
-            case "mp4","m4a","alac": return try movie(data,ordinal)
             case "caf": return try caf(data,ordinal)
             case "flac": return try flac(data,ordinal)
             case "mp3","aac": return try id3(data,ordinal)
@@ -217,11 +249,18 @@ struct Compilation: Codable, Equatable {
             tagged = try rewrite(before)
             // A second parse must find a complete, stable set of fields.
             guard try rewrite(tagged) == tagged else { throw failure() }
+        } catch Cover.Issue.unsupported where isMovie {
+            throw unsupportedMovie(file)
         } catch { throw failure() }
         let stage = file.deletingLastPathComponent().appendingPathComponent(".tags-" + UUID().uuidString)
         try tagged.write(to:stage,options:.withoutOverwriting)
         let own = try inspect(stage)
         defer { if (try? inspect(stage))?.st_ino == own.st_ino { _ = unlink(stage.path) } }
+        if isMovie {
+            do { try verifyMovie(stage,ordinal) }
+            catch let error as Failure { throw error }
+            catch { throw failure() }
+        }
         guard unchanged(try inspect(file)), try Data(contentsOf:file,options:.mappedIfSafe) == before,
               try Data(contentsOf:stage,options:.mappedIfSafe) == tagged,
               try inspect(stage).st_ino == own.st_ino, rename(stage.path,file.path) == 0 else { throw failure() }
