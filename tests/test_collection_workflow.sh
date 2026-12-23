@@ -304,7 +304,12 @@ call export --collection-folder --playlist-id "$edge" "$work/unsafe"
 [[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]]
 for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
 mkdir "$work/flat"
-(cd "$work/flat"; call export --playlist-id "$p"; call record --playlist-id "$p")
+(
+    cd "$work/flat"
+    call export --playlist-id "$p"
+    cp ".playlist-$p.json" "$work/before-record.json"
+    call record --playlist-id "$p"
+)
 for pair in '001 First' '002 Second' '003 Third'; do cmp "$dest/$pair.m4a" "$work/flat/$pair.m4a"; done
 for directory in "$dest" "$work/flat"; do
     sessions=("$directory"/record-session-*.json)
@@ -315,13 +320,35 @@ for directory in "$dest" "$work/flat"; do
     same_audio "$fixture/Second.m4a" "$directory/002 Second.m4a"
     rejected 2 call record --collection-folder --resume "${sessions[0]}"
 done
-# Model an interrupted session with one still-unrecorded track using only our temporary fixture.
+# Rewinding only the journal leaves an inconsistent shared completion.
+# Even a take in the current range must not be replayed over that history.
 journal=("$dest"/record-session-*.json)
 jq '.finished = {} | .rows = [.rows[0]]' "${journal[0]}" > "$work/interrupted.json"
 cat "$work/interrupted.json" > "${journal[0]}"
 mv "$dest/002 Second.m4a" "$work/before-resume.m4a"
+state="$dest/.playlist-$p.json"
+cp "$state" "$work/complete.json"
+for mode in preview run; do
+    args=()
+    if [[ $mode == preview ]]; then args=(--dry-run); fi
+    rejected 1 call record ${args[@]+"${args[@]}"} --resume "${journal[0]}"
+    grep -Fq '002 Second.m4a' "$work/rejected.err"
+    if grep -Fq 'TEST Play' "$work/rejected.err"; then exit 1; fi
+    cmp "$state" "$work/complete.json"
+    cmp "${journal[0]}" "$work/interrupted.json"
+    [[ ! -e "$dest/002 Second.m4a" ]]
+done
+# Model a real interruption before the recording with a production checkpoint
+# from the identical export. Verify that only the missing take differs.
+jq -e '(.completed | keys)==["001","003"]' "$work/before-record.json" >/dev/null
+diff -u <(jq -S 'del(.checksum,.completed["002"])' "$state") <(jq -S 'del(.checksum)' "$work/before-record.json")
+cp "$work/before-record.json" "$state"
+call record --dry-run --resume "${journal[0]}" > "$proof/interrupted-dry.txt"
+cmp "$state" "$work/before-record.json"
+[[ ! -e "$dest/002 Second.m4a" ]]
 call record --resume "${journal[0]}"
 cmp "$work/before-resume.m4a" "$dest/002 Second.m4a"
+diff -u <(jq -S . "$work/complete.json") <(jq -S . "$state")
 jq -e '.finished["002"].sample == false' "${journal[0]}" >/dev/null
 pass "8/8 path confinement, overwrite protection, default flat output and resume"
 
