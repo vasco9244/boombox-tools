@@ -42,6 +42,10 @@ Check the original movie layout before trimming. For supported M4A and MP3 files
 
 For each newly encoded MP3, including device-constrained re-encoding, normalize the encoder's compilation fields in its temporary ID3v2.3 tag before the peak check. Store one `TCMP=1` for unambiguous affirmative values (`1`, `yes`, `true`, ignoring case). Leave absent flags absent. Inactive, invalid or conflicting values produce one `TCMP=0`. Preserve unrelated frames and audio. Do not edit passthrough files.
 
+Playlist export sets a single native flag (`cpil` for full and trimmed ALAC/AAC, `COMPILATION=1` for FLAC). Remove equivalent free-form iTunes items and Vorbis comments, matching `TCMP` and `compilation` without regard to case or surrounding whitespace. Keep unrelated items. Before resuming, inspect the saved tags even when the receipt hash matches. Reject conflicts without editing earlier outputs or receipts.
+
+For ordinary MP3 re-encoding, read all ID3v2.3/v2.4 `TCMP` frames and equivalent `TXXX` entries from the frozen source before FFmpeg can collapse them. Use the same key and value rules for every encoding attempt. A negative or invalid value takes precedence over any positive value in either order.
+
 `.playlist.lock` serializes first naming and updates in the directory. The format 2 `.playlist-<ID>.json` includes the ordered plan signature, fixed compilation fields, filenames and SHA-256 by occurrence, and a checksum. It is distinct from the order report and pending `.playlist-<ID>.copies.json`. Foreign IDs, incompatible order or bounds, corrupt or legacy records and file swaps are not trusted. Check errors and start in an empty directory. Old M3U8 files cannot establish completion.
 
 Only private staged data is tagged. The writer checks the container again and compares the resulting bytes before recording completion. Unsupported structures and required tag failures are errors. Existing and completed outputs are retained. Missing artwork alone is a warning. `playlist_count` and `playlist_ordinals` refer to verified completions. A partial or empty result does not imply full coverage.

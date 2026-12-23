@@ -152,37 +152,45 @@ echo 'PASS mdta before trim, intact custom tag, matching legacy receipt refused'
 # Insert two distinct keys into the trailing moov of a synthetic ALAC.
 ff -f lavfi -i 'sine=frequency=550:duration=3' -c:a alac -metadata title=Song -metadata artist=Singer \
     -metadata comment=Keep -metadata album=Source bare.m4a
+ff -i bare.m4a -c:a aac lossy.m4a
+ff -i bare.m4a -c:a flac -metadata ' tCmP =0' -metadata ' custom_note =Keep' -metadata FAKE=0 fixtures/alias.flac
 swift - <<'SWIFT'
 import Foundation
-var data = try Data(contentsOf:URL(fileURLWithPath:"bare.m4a"))
 func size(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).bigEndian) { Data($0) } }
 func box(_ key:String, _ body:Data) -> Data { size(8+body.count) + Data(key.utf8) + body }
-var items = Data()
-for (name,value) in [("custom_note","PreserveMe"),("second_field","Two")] {
+func field(_ name: String, _ value: String) -> Data {
     let domain = box("mean",size(0) + Data("com.apple.iTunes".utf8))
     let key = box("name",size(0) + Data(name.utf8))
     let field = box("data",size(1) + size(0) + Data(value.utf8))
-    items += box("----",domain + key + field)
+    return box("----",domain + key + field)
 }
-var p = 0, end = data.count
-for type in ["moov","udta","meta","ilst"] {
-    while true {
-        precondition(p+8 <= end)
-        let n = data[p..<p+4].reduce(0) { $0*256 + Int($1) }
-        precondition(n>=8 && p+n<=end)
-        if data[p+4..<p+8].elementsEqual(type.utf8) {
-            end = p+n
-            if type == "moov" { precondition(end == data.count) }
-            data.replaceSubrange(p..<p+4,with:size(n+items.count))
-            p += type == "meta" ? 12 : 8
-            break
-        }
-        p += n
-    }
-}
-data.insert(contentsOf:items,at:end)
-try data.write(to:URL(fileURLWithPath:"fixtures/custom.m4a"),options:.withoutOverwriting)
+let items = field("custom_note","PreserveMe") + field("second_field","Two")
 try items.write(to:URL(fileURLWithPath:"items"),options:.withoutOverwriting)
+func insert(_ input: String, _ items: Data, _ result: String) throws {
+    var data = try Data(contentsOf:URL(fileURLWithPath:input))
+    var p = 0, end = data.count
+    for type in ["moov","udta","meta","ilst"] {
+        while true {
+            precondition(p+8 <= end)
+            let n = data[p..<p+4].reduce(0) { $0*256 + Int($1) }
+            precondition(n>=8 && p+n<=end)
+            if data[p+4..<p+8].elementsEqual(type.utf8) {
+                end = p+n
+                if type == "moov" { precondition(end == data.count) }
+                data.replaceSubrange(p..<p+4,with:size(n+items.count))
+                p += type == "meta" ? 12 : 8
+                break
+            }
+            p += n
+        }
+    }
+    data.insert(contentsOf:items,at:end)
+    try data.write(to:URL(fileURLWithPath:"fixtures/"+result+".m4a"),options:.withoutOverwriting)
+}
+try insert("bare.m4a",items,"custom")
+let legacy = items + field("FAKE","0") + field(" tCmP ","0") + field(" Compilation ","no")
+try insert("bare.m4a",legacy,"alac")
+try insert("lossy.m4a",legacy,"aac")
 SWIFT
 shasum -a 256 fixtures/custom.m4a > custom.before
 for mode in whole cut; do
@@ -206,8 +214,63 @@ for path in CommandLine.arguments.dropFirst() {
     guard try bytes(path).range(of:items) != nil else { exit(1) }
 }' whole/*.m4a cut/*.m4a
 shasum -a 256 -c custom.before
-cp layouts.json fixtures/catalog.json
 echo 'PASS full and trimmed ALAC preserve both free-form atoms byte-for-byte'
+
+# Removed aliases must stay absent even after restoring tags on a trim.
+shasum -a 256 fixtures/{alac.m4a,aac.m4a,alias.flac} > aliases.before
+jq -n '[{id:"AB",kind:"playlist",name:"NewMix",tracks:([
+    ("alac","aac") as $f | ({}, {start:0.5,stop:2.5}) as $range |
+    {id:$f,title:$f,file:($f+".m4a"),seconds:3}+$range
+] + [{id:"F",title:"FLAC",file:"alias.flac",seconds:3}])}]' > fixtures/catalog.json
+run export aliases
+cfg --playlist-album-artist Other
+"$bin/boombox-record" --self-test-catalog "$work/fixtures" --playlist-id AB --output aliases --dry-run 2>matched
+grep -Fq TestDJ matched
+cfg --playlist-album-artist TestDJ
+for i in {1..5}; do
+    ffprobe -v error -show_entries format_tags -of json aliases/00"$i"* |
+        jq -e --arg i "$i" '.format.tags|with_entries(.key|=ascii_downcase)|
+         .album=="NewMix" and .album_artist=="TestDJ" and .artist=="Singer" and .track==$i+"/5" and
+         .compilation=="1" and .fake=="0" and (.custom_note=="PreserveMe" or .[" custom_note "]=="Keep") and
+         ([keys[]|select(test("^ *(tcmp|compilation) *$"))]==["compilation"])' >/dev/null
+done
+shasum -a 256 -c aliases.before
+
+# Restore a stale alias without changing lengths. Both the file digest and
+# the journal checksum match, so only inspecting the tags can reject it.
+for n in 001 004 005; do
+    dir=stale-$n
+    cp -R aliases "$dir"
+    paths=("$dir/$n"*)
+    path=${paths[0]}
+    swift - "$path" <<'SWIFT'
+import Foundation
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+var data = try Data(contentsOf:url)
+let key = Data("FAKE".utf8)
+guard let pos = data.range(of:key), data[pos.upperBound...].range(of:key) == nil else { exit(1) }
+data.replaceSubrange(pos,with:"TCMP".utf8)
+try data.write(to:url)
+SWIFT
+    sha=$(shasum -a 256 < "$path" | awk '{print $1}')
+    jq -cS --arg n "$n" --arg sha "$sha" 'del(.checksum)|.completed[$n].sha256=$sha' aliases/.playlist-AB.json > unsigned
+    checksum=$(tr -d '\n' < unsigned | shasum -a 256 | awk '{print $1}')
+    jq --arg checksum "$checksum" '.checksum=$checksum' unsigned > "$dir/.playlist-AB.json"
+    cp -R "$dir" "intact-$n"
+    for kind in export record; do
+        for mode in --dry-run execute; do
+            args=(--language en --self-test-catalog "$work/fixtures" --playlist-id AB --output "$dir")
+            if [[ $mode == --dry-run ]]; then args+=(--dry-run); fi
+            rc=0
+            "$bin/boombox-$kind" "${args[@]}" 2>legacy.err || rc=$?
+            [[ $rc == 1 ]]
+            grep -Fq 'Cannot save and verify compilation tags' legacy.err
+            diff -qr "intact-$n" "$dir"
+        done
+    done
+done
+echo 'PASS playlist aliases removed and contradictory M4A and FLAC receipts refused'
+cp layouts.json fixtures/catalog.json
 
 # An independent reader reporting a conflicting album must stop publication.
 mkdir probe

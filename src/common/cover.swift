@@ -188,6 +188,44 @@ enum Cover {
         else { throw Issue.unsupported }
         return (moov, try single("ilst", in: children).map { $0.lowerBound+8..<$0.upperBound })
     }
+    // FFmpeg exposes an iTunes free-form item by its name, regardless of
+    // domain. Inspect only the item's immediate children, never its artwork.
+    private static func movieFlagAlias(_ data: Data, _ item: Atom) throws -> Bool? {
+        guard item.type == "----" else { return nil }
+        let fields = try atoms(data, item.range.lowerBound+8..<item.range.upperBound)
+        let names = fields.filter { $0.type == "name" }
+        guard let name = names.first, names.count == 1, name.range.count >= 12,
+              let key = String(data: data[name.range.lowerBound+12..<name.range.upperBound], encoding: .utf8)
+        else { throw Issue.invalid }
+        guard CompilationFlag.matches(key) else { return nil }
+        let values = fields.filter { $0.type == "data" }
+        return !values.isEmpty && values.allSatisfy {
+            let range = $0.range
+            guard range.count > 16,
+                  let text = String(data: data[range.lowerBound+16..<range.upperBound], encoding: .utf8)
+            else { return false }
+            return CompilationFlag.active(text)
+        }
+    }
+
+    // A demuxer can hide duplicate fields. Inspect saved playlist items
+    // directly, including copies recovered from an older development build.
+    static func verifyMovieFlag(_ data: Data, items: Range<Int>?) throws {
+        guard let items else { throw Issue.invalid }
+        var found = false
+        for item in try atoms(data, items) {
+            if item.type == "cpil" {
+                let values = try atoms(data, item.range.lowerBound+8..<item.range.upperBound)
+                guard !found, values.count == 1, let value = values.first, value.type == "data",
+                      value.range.count == 17, data[value.range.upperBound-1] == 1 else { throw Issue.invalid }
+                found = true
+            } else if try movieFlagAlias(data, item) == false {
+                throw Issue.invalid
+            }
+        }
+        guard found else { throw Issue.invalid }
+    }
+
     static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil,
                       originalItems: Data? = nil) throws -> Data? {
         let moov = try movieMetadata(data).moov
@@ -211,13 +249,15 @@ enum Cover {
                     for item in try atoms(originalItems,0..<originalItems.count) {
                         if item.type == "covr" && !covers.isEmpty { continue }
                         let key = originalItems.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
-                        if fields[key] == nil { items += originalItems[item.range] }
+                        if fields[key] == nil, try movieFlagAlias(originalItems, item) == nil {
+                            items += originalItems[item.range]
+                        }
                     }
                     for cover in covers { items += data[cover.range] }
                 } else {
                     for item in current {
                         let key = data.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
-                        if fields[key] == nil { items += data[item.range] }
+                        if fields[key] == nil, try movieFlagAlias(data, item) == nil { items += data[item.range] }
                     }
                 }
                 for key in fields.keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {

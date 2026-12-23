@@ -35,15 +35,48 @@ for command in export record; do
     "$bin/boombox-$command" --self-test-catalog "$PWD/src" --playlist-id AB --output out
 done
 cp out/002*.mp3 limited/
+# Put opposing native and free-form flags in both orders. A demuxer can
+# report only the first one. Keep a second input for the byte-copy path.
+mkdir passthrough
+ff -f lavfi -i sine=duration=1 -c:a libmp3lame -id3v2_version 0 clean.mp3
+swift - <<'SWIFT'
+import Foundation
+let audio = try Data(contentsOf: URL(fileURLWithPath: "clean.mp3"))
+precondition(!audio.starts(with: "ID3".utf8))
+func frame(_ key: String, _ value: String) -> Data {
+    let body = Data([0]) + Data(value.utf8)
+    return Data(key.utf8) + Data([0,0,0,UInt8(body.count),0,0]) + body
+}
+for version: UInt8 in [3,4] {
+    let yes = frame("TCMP","1"), no = frame("TCMP","0")
+    let on = frame("TXXX","compilation\0" + "1"), off = frame("TXXX","compilation\0" + "0")
+    let cases = ["off-a":yes+off, "off-b":off+yes, "off-c":no+on, "off-d":on+no,
+                 "off-space":yes+frame("TXXX"," tCmp \0no"), "off-single":no,
+                 "on-single":yes, "unset":Data()]
+    for (name, flags) in cases {
+        let tag = flags + frame("TXXX","custom_note\0Keep")
+        precondition(tag.count < 128) // identical frame sizes under v2.3 and v2.4
+        let header = Data("ID3".utf8) + Data([version,0,0,0,0,0,UInt8(tag.count)])
+        try (header + tag + audio).write(to: URL(fileURLWithPath:"limited/\(name)-\(version).mp3"))
+    }
+}
+SWIFT
+cp limited/*.mp3 passthrough/
 song 220 flac ordinary/unset.flac
 for value in 0 invalid; do song 220 flac "ordinary/$value.flac" -metadata compilation="$value"; done
 ff -i src/c.flac -i cover.jpg -map 0:a -map 1:v -c copy -disposition:v attached_pic \
     -metadata compilation=1 -metadata TCMP=1 ordinary/duplicate.flac
 ff -i src/c.flac -c copy -metadata compilation=0 -metadata TCMP=1 ordinary/conflict.flac
-shasum -a 256 out/*.* limited/* ordinary/* >>before
-for dir in out ordinary; do (cd "$dir"; "$bin/boombox-convert" --format mp3); done
+shasum -a 256 out/*.* limited/* ordinary/* passthrough/* >>before
+for dir in out ordinary passthrough; do (cd "$dir"; "$bin/boombox-convert" --format mp3); done
 (cd limited; "$bin/boombox-convert" --format mp3 --max-sample-rate 32000)
 cmp out/002*.mp3 out/converted/002*.mp3
+for path in limited/*.mp3; do
+    name=${path##*/}
+    cmp "$path" "passthrough/converted/$name"
+    ffprobe -v error -show_entries stream=sample_rate:format_tags -of json "limited/converted/$name" |
+        jq -e '.streams[0].sample_rate=="32000" and .format.tags.custom_note=="Keep"' >/dev/null
+done
 [[ $(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 limited/converted/002*.mp3) == 32000 ]]
 ff -i ordinary/converted/duplicate.mp3 -map 0:v -c copy -frames:v 1 -f image2pipe - | cmp - cover.jpg
 for path in out/converted/003* limited/converted/002* ordinary/converted/duplicate.mp3; do
@@ -64,7 +97,7 @@ import Foundation
 func number(_ data: Data, bits: Int) -> Int { data.reduce(0) { ($0 << bits) + Int($1) } }
 let encodings: [String.Encoding] = [.isoLatin1, .utf16, .utf16BigEndian, .utf8]
 let paths = CommandLine.arguments.dropFirst()
-guard paths.count == 11 else { exit(1) }
+guard paths.count == 11 + 16 else { exit(1) }
 for path in paths {
     let url = URL(fileURLWithPath: path)
     let data = try Data(contentsOf: url)
@@ -80,14 +113,17 @@ for path in paths {
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
             if id == "TCMP" { flags.append(text) }
             else if let key = text.components(separatedBy: "\0").first,
-                    ["compilation", "tcmp"].contains(key.lowercased()) { aliases.append(key) }
+                    ["compilation", "tcmp"].contains(key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) { aliases.append(key) }
         }
         offset += 10 + size
     }
     let metadata = try await AVURLAsset(url: url).loadMetadata(for: .id3Metadata)
     let found = metadata.filter { $0.identifier?.rawValue == "id3/TCMP" }.count
-    let expected = ["unset.mp3": [], "0.mp3": ["0"], "invalid.mp3": ["0"],
-                    "conflict.mp3": ["0"]][url.lastPathComponent] ?? ["1"]
+    let name = url.lastPathComponent
+    let expected: [String]
+    if name == "unset.mp3" || name.hasPrefix("unset-") { expected = [] }
+    else if ["0.mp3", "invalid.mp3", "conflict.mp3"].contains(name) || name.hasPrefix("off-") { expected = ["0"] }
+    else { expected = ["1"] }
     print(path, "TCMP", flags, "aliases", aliases, "AVFoundation", found)
     guard flags == expected, aliases.isEmpty, found == expected.count else { exit(1) }
 }

@@ -308,6 +308,7 @@ encode_audio() {
         cmd+=(-c:a libmp3lame)
         if (( bitrate )); then cmd+=(-b:a "${bitrate}k"); else cmd+=(-q:a 0); fi
         cmd+=(-id3v2_version 3)
+        if [[ $input_flag != unset ]]; then cmd+=(-metadata "compilation=$input_flag"); fi
     else
         local sample16=s16 sample32=s32
         if [[ $format == ALAC ]]; then sample16=s16p; sample32=s32p; fi
@@ -356,7 +357,7 @@ convert_audio() {
     local input=$1 copy=$2 token=$3 expected=0 gain=1 attempt stats samples over peak attenuation next declared first=
     local label probe_info kind original_rate rate channels frames=0 encoded=0
     label=$(describe "$input")
-    local action reason source_channels depth bits cover decoder bitrate
+    local action reason source_channels depth bits cover decoder bitrate input_flag=unset
     probe_info=$(audio_plan "$copy") && [[ $probe_info == "${plans[i]}" ]] || return 1
     read -r action reason kind original_rate source_channels depth declared format suffix rate channels bits cover bitrate <<< "$probe_info"
     [[ $bb_mode != quiet ]] && printf 'PLAN %s [%s] %s %s → %s (%s Hz / %s ch)\n' "$label" "$reason" "$action" "$kind" "$format" "$rate" "$channels" >&2
@@ -367,6 +368,11 @@ convert_audio() {
         return 1
     fi
     if [[ $action == copy ]]; then ready=$copy; save=save-copy; fi
+    # Read all flags once from the same frozen input used by every retry.
+    if [[ $save == save-conversion && $kind == MP3 && $format == MP3 ]]; then
+        input_flag=$("$native" mp3-input-flag "$copy") || return 1
+        case $input_flag in 0|1|unset) ;; *) return 1 ;; esac
+    fi
     if [[ $kind == FLAC || $kind == ALAC ]]; then expected=$declared; fi
     case "$format" in
         MP3) decoder=mp3float ;;

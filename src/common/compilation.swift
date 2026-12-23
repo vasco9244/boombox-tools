@@ -46,7 +46,8 @@ struct Compilation: Codable, Equatable {
     }
 
     @discardableResult
-    func checkLayout(_ file: URL, preserveItems: Bool = false, input: FileHandle? = nil) throws -> Data? {
+    func checkLayout(_ file: URL, preserveItems: Bool = false, input: FileHandle? = nil,
+                     requireCompilation: Bool = false) throws -> Data? {
         guard ["mp4", "m4a", "alac"].contains(file.pathExtension.lowercased()) else { return nil }
         let bytes: Data
         if let input {
@@ -55,16 +56,19 @@ struct Compilation: Codable, Equatable {
         } else {
             bytes = try Data(contentsOf: file, options: .mappedIfSafe)
         }
-        do {
-            let layout = try Cover.movieMetadata(bytes)
-            guard preserveItems, let items = layout.items else { return nil }
-            return bytes.subdata(in: items)
-        }
+        let items: Range<Int>?
+        do { items = try Cover.movieMetadata(bytes).items }
         catch { throw unsupportedMovie(file) }
+        if requireCompilation {
+            do { try Cover.verifyMovieFlag(bytes, items: items) }
+            catch { throw Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
+        }
+        guard preserveItems, let items else { return nil }
+        return bytes.subdata(in: items)
     }
 
     func verifyRecording(_ file: URL, ordinal: Int) throws {
-        try checkLayout(file)
+        try checkLayout(file, requireCompilation: true)
         do { try verifyTags(file, ordinal, demuxer: "mov") }
         catch {
             try cancellation.check()
@@ -92,43 +96,9 @@ struct Compilation: Codable, Equatable {
         else { throw Cover.Issue.invalid }
     }
 
-    // FFmpeg can serialize a field as a user-defined text frame (for
-    // example TXXX:TCMP). It can then mask the native frame on readback.
-    // Inspect only the description. Preserve unrelated frames byte for byte.
-    private static func userText(_ payload: Data) throws -> (name: String, value: Data, codec: String.Encoding) {
-        guard let encoding = payload.first else { throw Cover.Issue.invalid }
-        let codec: String.Encoding
-        let width: Int
-        switch encoding {
-        case 0: codec = .isoLatin1; width = 1
-        case 1: codec = .utf16; width = 2
-        case 2: codec = .utf16BigEndian; width = 2
-        case 3: codec = .utf8; width = 1
-        default: throw Cover.Issue.unsupported
-        }
-        let start = payload.startIndex + 1
-        var end = start
-        while end + width <= payload.endIndex {
-            if payload[end] == 0 && (width == 1 || payload[end + 1] == 0) {
-                guard let name = String(data: payload[start..<end], encoding: codec) else {
-                    throw Cover.Issue.invalid
-                }
-                let value = payload[(end + width)...]
-                // Some v2.3 writers place the byte order mark on the
-                // description only. Respect the same byte order for its value.
-                let inheritLE = encoding == 1 && payload[start..<end].starts(with: [255,254]) &&
-                    !value.starts(with: [255,254]) && !value.starts(with: [254,255])
-                return (name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
-                        value, inheritLE ? .utf16LittleEndian : codec)
-            }
-            end += width
-        }
-        throw Cover.Issue.invalid
-    }
-
     private func id3(_ data:Data, _ position:Int, checkingLegacy: Bool = false) throws -> Data {
         let tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
-        let aliases: Set<String> = ["ALBUM","ALBUM ARTIST","ALBUMARTIST","ALBUM_ARTIST","COMPILATION",
+        let aliases: Set<String> = ["ALBUM","ALBUM ARTIST","ALBUMARTIST","ALBUM_ARTIST",
                                     "TRACK","TRACKNUMBER","TRACKTOTAL","TOTALTRACKS",
                                     "DISC","DISCNUMBER","DISCTOTAL","TOTALDISCS"]
         let present = data.starts(with:"ID3".utf8)
@@ -147,11 +117,11 @@ struct Compilation: Codable, Equatable {
             var replace = tags[key] != nil
             if key == "TXXX" {
                 guard data[offset+9] == 0 else { throw Cover.Issue.unsupported }
-                let field = try Self.userText(data[offset+10..<next])
-                replace = tags[field.name] != nil || aliases.contains(field.name)
+                let field = try CompilationFlag.userText(data[offset+10..<next])
+                replace = tags[field.name] != nil || aliases.contains(field.name) || CompilationFlag.matches(field.name)
                 // Previous builds could leave a second, matching "1".
                 // Accept that on recovery, but never emit it in a new file.
-                if checkingLegacy && ["TCMP","COMPILATION"].contains(field.name),
+                if checkingLegacy && CompilationFlag.matches(field.name),
                    let text = String(data:field.value, encoding:field.codec),
                    text.trimmingCharacters(in:CharacterSet(charactersIn:"\0")) == "1" {
                     replace = false
@@ -195,7 +165,7 @@ struct Compilation: Codable, Equatable {
         return result
     }
 
-    private func flac(_ data:Data,_ ordinal:Int) throws -> Data {
+    private func flac(_ data:Data,_ ordinal:Int, checkingLegacy: Bool = false) throws -> Data {
         guard data.starts(with:"fLaC".utf8) else { throw Cover.Issue.invalid }
         let tags = ["ALBUM":album, "ALBUMARTIST":artist, "COMPILATION":"1", "TRACKNUMBER":"\(ordinal)/\(count)",
                     "TRACKTOTAL":"\(count)", "DISCNUMBER":"1/1", "DISCTOTAL":"1"]
@@ -223,7 +193,14 @@ struct Compilation: Codable, Equatable {
                     for _ in 0..<n {
                         let item = try field()
                         let key = String(decoding:item.prefix(while:{$0 != 61}),as:UTF8.self).uppercased()
-                        if !replace.contains(key) { values.append(item) }
+                        if CompilationFlag.matches(key) {
+                            // Retain only a matching legacy alias during read-only
+                            // verification. New exports always have one standard field.
+                            if checkingLegacy, key != "COMPILATION", let split = item.firstIndex(of:61),
+                               CompilationFlag.active(String(decoding:item[(split+1)...],as:UTF8.self)) {
+                                values.append(item)
+                            }
+                        } else if !replace.contains(key) { values.append(item) }
                     }
                     guard cursor == end else { throw Cover.Issue.invalid }
                 } else {
@@ -237,7 +214,13 @@ struct Compilation: Codable, Equatable {
                 output.append(last ? 132 : 4)
                 output += try Self.bytes(body.count,3) + body
             } else { output += data[pos..<end] }
-            if last && end < data.count { return output + data[end...] }
+            if last && end < data.count {
+                if checkingLegacy {
+                    guard output == data.prefix(end) else { throw Cover.Issue.invalid }
+                    return data
+                }
+                return output + data[end...]
+            }
             pos = end
         }
         throw Cover.Issue.invalid
@@ -314,7 +297,7 @@ struct Compilation: Codable, Equatable {
     func verifyCopy(_ file:URL, ordinal:Int) throws {
         let ext = file.pathExtension.lowercased()
         do {
-            if ["mp3","mp4","m4a","alac"].contains(ext) {
+            if ["mp3","mp4","m4a","alac","flac"].contains(ext) {
                 try verifyCompleted(file, ordinal: ordinal)
             } else {
                 let bytes = try Data(contentsOf:file, options:.uncached)
@@ -330,10 +313,14 @@ struct Compilation: Codable, Equatable {
     // is correct but whose album, artist or compilation flag is not.
     func verifyCompleted(_ file: URL, ordinal: Int) throws {
         let ext = file.pathExtension.lowercased()
-        guard ["mp3","m4a","mp4","alac"].contains(ext) else { return }
-        try checkLayout(file)
+        guard ["mp3","m4a","mp4","alac","flac"].contains(ext) else { return }
+        try checkLayout(file, requireCompilation: true)
         do {
             if ext == "mp3" { try verifyMP3(file, ordinal: ordinal) }
+            else if ext == "flac" {
+                let bytes = try Data(contentsOf:file, options:.mappedIfSafe)
+                _ = try flac(bytes, ordinal, checkingLegacy:true)
+            }
             else { try verifyTags(file, ordinal, demuxer: "mov") }
         }
         catch {

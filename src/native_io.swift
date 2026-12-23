@@ -194,54 +194,76 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
     return completeMP3(fd, first: first, last: last, end: end, count: count)
 }
 
-// Only the converter's private, newly encoded ID3v2.3 file is edited. FFmpeg
-// maps even a native compilation flag to TXXX. Keep every unrelated frame
-// verbatim and pad to the original tag size so no audio or Xing bytes move.
-private func normalizeCompilation(_ path: String) throws {
+// Read only the leading ID3 tag of the frozen input. FFmpeg can collapse
+// TCMP and TXXX:compilation into one key before the encoder sees them.
+// The same scanner also removes aliases from the new, private ID3v2.3 tag.
+private func compilationFlags(_ file: FileHandle, rewrite: Bool) throws -> Bool? {
     let invalid = CocoaError(.fileReadCorruptFile)
-    let fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
-    guard fd >= 0 else { throw invalid }
-    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    defer { try? file.close() }
     var info = stat()
-    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-          let head = try file.read(upToCount: 10), head.count == 10,
-          head.starts(with: [73,68,51,3,0,0]), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
+    guard fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_nlink == 1, let head = try file.read(upToCount: 10), head.count == 10 else { throw invalid }
+    if !rewrite && (!head.starts(with: "ID3".utf8) || head[3] == 2) { return nil }
+    let version = head[3], flags = head[5]
+    guard head.starts(with: "ID3".utf8), [3,4].contains(version),
+          !rewrite || (version == 3 && flags == 0), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
     let length = head[6...].reduce(0) { ($0 << 7) | Int($1) }
-    guard length + 10 < info.st_size, let data = try file.read(upToCount: length),
-          data.count == length else { throw invalid }
+    guard length + 10 < info.st_size else { throw invalid }
+    if length == 0 && !rewrite { return nil }
+    guard var data = try file.read(upToCount: length), data.count == length else { throw invalid }
 
-    func flag(_ id: String, _ payload: Data) throws -> Bool? {
-        guard id == "TXXX" || id == "TCMP" else { return nil }
-        let codecs: [String.Encoding] = [.isoLatin1, .utf16, .utf16BigEndian, .utf8]
-        guard let code = payload.first, code < 4,
-              var text = String(data: payload.dropFirst(), encoding: codecs[Int(code)]) else { throw invalid }
-        if id == "TXXX" {
-            guard let split = text.firstIndex(of: "\0") else { throw invalid }
-            let key = text[..<split].trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            guard key == "COMPILATION" || key == "TCMP" else { return nil }
-            text = String(text[text.index(after: split)...])
+    func decoded(_ bytes: Data) -> Data {
+        var result = Data()
+        var previous: UInt8 = 0
+        for byte in bytes {
+            defer { previous = byte }
+            if byte == 0 && previous == 0xff { continue }
+            result.append(byte)
         }
-        let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0\u{feff}"))
-        return ["1","true","yes"].contains(text.trimmingCharacters(in: padding).lowercased())
+        return result
+    }
+    // Unsynchronisation is applied to the entire tag in v2.3 and to
+    // individual frames in v2.4. Extended header lengths also differ.
+    if version == 3 && flags & 128 != 0 { data = decoded(data) }
+    func size(at index: Int) throws -> Int {
+        guard index + 4 <= data.count else { throw invalid }
+        var n = 0
+        for b in data[index..<index+4] {
+            guard version == 3 || b < 128 else { throw invalid }
+            n = (n << (version == 3 ? 8 : 7)) | Int(b)
+        }
+        return n
     }
     var offset = 0, body = Data(), enabled: Bool?
-    while offset < length && data[offset] != 0 {
-        guard offset + 10 <= length, data[offset+8] == 0, data[offset+9] == 0 else { throw invalid }
-        let size = data[offset+4..<offset+8].reduce(0) { ($0 << 8) | Int($1) }
-        let end = offset + 10 + size
-        guard size > 0, end <= length else { throw invalid }
+    if flags & 64 != 0 {
+        offset = try size(at: 0) + (version == 3 ? 4 : 0)
+        guard offset >= 6, offset <= data.count else { throw invalid }
+    }
+    while offset < data.count && data[offset] != 0 {
+        let n = try size(at: offset + 4)
+        let end = offset + 10 + n
+        guard n > 0, end <= data.count else { throw invalid }
         let id = String(decoding: data[offset..<offset+4], as: UTF8.self)
-        if let value = try flag(id, data[offset+10..<end]) {
-            // Never promote an ambiguous or disabled flag to an active one.
+        var value: Bool?
+        if id == "TCMP" || id == "TXXX" {
+            let format = data[offset+9]
+            var payload = data[offset+10..<end]
+            if version == 4 && (format & 2 != 0 || flags & 128 != 0) { payload = decoded(payload) }
+            // Never infer a positive value from unreadable text.
+            guard format & (version == 3 ? 0xc0 : 0x0c) == 0 else { throw invalid }
+            if format & (version == 3 ? 0x20 : 0x40) != 0 { payload = payload.dropFirst() }
+            if version == 4 && format & 1 != 0 { payload = payload.dropFirst(4) }
+            value = try CompilationFlag.id3Value(id, payload)
+        }
+        if let value {
             enabled = (enabled ?? true) && value
-        } else {
+        } else if rewrite {
             body.append(data[offset..<end])
         }
         offset = end
     }
-    guard let enabled else { return }
+    guard rewrite, let enabled else { return enabled }
     guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
+    // Preserve the original tag size, all unrelated frames and all MPEG bytes.
     body.append(contentsOf: "TCMP".utf8)
     body.append(contentsOf: [0,0,0,2,0,0,0,enabled ? 49 : 48])
     guard body.count <= length else { throw invalid }
@@ -250,6 +272,7 @@ private func normalizeCompilation(_ path: String) throws {
     try file.write(contentsOf: body)
     try file.seek(toOffset: 10)
     guard try file.read(upToCount: length) == body else { throw invalid }
+    return enabled
 }
 
 // Metadata-only changes (including ctime) are harmless. Recheck the SHA-256 at publication.
@@ -387,9 +410,16 @@ for sig in [SIGINT, SIGTERM] {
     if sigaction(sig, nil, &action) == 0 { action.sa_flags &= ~Int32(SA_RESTART); _ = sigaction(sig, &action, nil) }
 }
 let args = Array(CommandLine.arguments.dropFirst())
-if args.count == 2 && args[0] == "mp3-compilation" {
-    do { try normalizeCompilation(args[1]) }
-    catch { note("ERROR ID3v2.3 TCMP"); exit(1) }
+if args.count == 2 && ["mp3-input-flag", "mp3-compilation"].contains(args[0]) {
+    let rewrite = args[0] == "mp3-compilation"
+    do {
+        let fd = open(args[1], (rewrite ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        let value = try compilationFlags(file, rewrite: rewrite)
+        if !rewrite { print(value.map { $0 ? "1" : "0" } ?? "unset") }
+    } catch { note("ERROR ID3 TCMP"); exit(1) }
     exit(interrupted == 0 ? 0 : 128 + interrupted)
 }
 if args.count == 3 && args[0] == "check-packets" && ["AAC", "ALAC", "MP3"].contains(args[1]) {
