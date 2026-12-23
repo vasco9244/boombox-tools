@@ -120,8 +120,9 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                 if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
                 try validateBounds(plan.track)
+                var originalItems: Data?
                 if plan.track.needsTrim {
-                    try playlist?.compilation.checkLayout(source)
+                    originalItems = try playlist?.compilation.checkLayout(source, preserveItems:true)
                     try trimCopy(plan.track, source: source, destination: staged,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
                     reason = plan.track.trimDescription
@@ -131,7 +132,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                     return Cover.library(plan.track.mediaItem,id:plan.track.id)
                 }, log:report, warning:{ stream?.coverWarning($0) })
                 if let playlist {
-                    entry = try playlist.compilation.apply(staged,ext:destination.pathExtension,ordinal:Int(plan.number)!,expected:entry)
+                    entry = try playlist.compilation.apply(staged,ext:destination.pathExtension,ordinal:Int(plan.number)!,expected:entry,originalItems:originalItems)
                 }
                 if source.pathExtension.lowercased() == "mp4" {
                     guard try readAssetProtection(staged) == .unflagged, try isSurroundALAC(staged) else {
@@ -652,8 +653,17 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
         }
     }
     let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: playlistName, tracks: tracks, output: output) }
+    var validate: PlaylistOutput.Validation?
+    if let playlist {
+        // The copier reports collisions at its own destinations per item
+        // without overwriting them. It must not overlook an earlier recording.
+        let destinations = Set(plans.filter { $0.source != nil }.map(\.filename))
+        validate = { saved, completed in
+            try playlist.checkUnclaimedAudio(completed, accountedFor: destinations, requireSession: saved == nil)
+        }
+    }
     if dryRun {
-        try playlist?.preview()
+        try playlist?.preview(validate: validate)
         report(ui("INFO コピーは行いません。番号は選択した対象全体の通し番号です。"))
         for plan in plans {
             if let e = Events.active {
@@ -667,7 +677,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
         }
         return
     }
-    try withPlaylist(playlist) {
+    try withPlaylist(playlist, validate: validate) {
         let counts = try copyPlans(plans, to: output, playlist: playlist)
         report(ui("SUMMARY コピー \(counts.0)曲 / スキップ \(counts.1)曲 / コピー失敗 \(counts.2)曲"))
         if counts.2 > 0 { throw Failure(message: ui("コピー失敗の詳細は上記のログを確認してください")) }

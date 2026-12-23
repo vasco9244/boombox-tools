@@ -660,6 +660,8 @@
   "INFO 未完了・試し録音と関連ログを保存: {0}": "INFO Incomplete takes, samples and logs retained at {0}",
   "再開情報のファイル名が不正です": "Invalid session filename.",
   "完成済み録音が欠落・変更されています: {0}": "Completed recording missing or changed. {0}",
+  "完成記録と照合できない音源があります: {0}。元の .playlist-{1}.json を復元するか、別の空の保存先を指定してください": "Audio file has no matching completion record: {0}. Restore the original .playlist-{1}.json or choose another empty folder.",
+  "録音済み音源のコンピレーションタグを確認できません: {0}。元の音源と記録を復元するか、別の空の保存先を指定してください": "Cannot verify the compilation tags of {0}. Restore the original audio and records or choose another empty folder.",
   "録音モードは1つだけ指定してください": "Choose one recording mode.",
   "オプションの値がありません": "Missing option value.",
   "--resume は1つだけ指定してください": "Specify --resume once.",

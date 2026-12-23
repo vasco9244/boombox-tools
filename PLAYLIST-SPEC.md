@@ -26,7 +26,11 @@ Preview checks for another playlist's state and orphaned copy records without cr
 
 M4A files with unsupported metadata layouts, including `mdta`, cannot be saved as compilation tracks. The operation reports an error and keeps the original intact.
 
+Before trimming an iTunes M4A, read the original `mdir/ilst`. Preserve unrelated items, including repeated free-form `----` entries, byte for byte. Apply the prepared cover and the five compilation fields separately. Refuse an unsupported layout or a failed rewrite before publishing the track.
+
 Recheck every completion and published pending copy, including exports and other recording ranges, before resuming. Check again under the recording and playlist locks before saving any state. A sample alone in an otherwise unused folder may start a compilation on resume. A missing shared record alongside numbered tracks cannot. An unverified destination must remain untouched.
+
+During preview and again under lock, check numbered audio across the entire playlist, even on a normal start with a valid but empty checkpoint. Ignore unrelated filenames and non-audio sidecars. The exporter handles its own destination collisions individually. A recording checks the other step’s files even without a shared record. For an export, a surviving shared record or recording session for this playlist identifies a previously used folder. If both records have been lost, use a new folder. When a session precedes a shared checkpoint update, verify the digest, layout and actual album, album artist, compilation flag, track and disc of each staged or published recording against the original plan before accepting it.
 
 Check the original movie layout before trimming. For supported M4A files, ffprobe must independently read the new album, album artist, compilation flag, track position and total, and disc 1/1 before publication. Existing keyed movies with matching hashes can still contain stale values. Reject them without replacing files.
 

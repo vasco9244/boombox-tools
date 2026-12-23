@@ -166,7 +166,7 @@ enum Cover {
     }
     // A keyed mdta list cannot be updated by appending iTunes FourCCs.
     // Inspect the original container before a trim can discard that evidence.
-    static func movieMetadata(_ data: Data) throws -> Atom {
+    static func movieMetadata(_ data: Data) throws -> (moov: Atom, items: Range<Int>?) {
         func single(_ name: String, in list: [Atom]) throws -> Range<Int>? {
             let matches = list.filter { $0.type == name }
             guard matches.count <= 1 else { throw Issue.unsupported }
@@ -179,18 +179,18 @@ enum Cover {
         guard !movie.contains(where: { $0.type == "meta" }) else { throw Issue.unsupported }
         guard let user = try single("udta", in: movie),
               let meta = try single("meta", in: atoms(data, user.lowerBound+8..<user.upperBound))
-        else { return moov }
+        else { return (moov, nil) }
         guard meta.count >= 12, try read(data, meta.lowerBound+8) == 0 else { throw Issue.unsupported }
         let children = try atoms(data, meta.lowerBound+12..<meta.upperBound)
         guard !children.contains(where: { $0.type == "keys" }),
               let handler = try single("hdlr", in: children), handler.count >= 20,
               data[handler.lowerBound+16..<handler.lowerBound+20].elementsEqual("mdir".utf8)
         else { throw Issue.unsupported }
-        _ = try single("ilst", in: children)
-        return moov
+        return (moov, try single("ilst", in: children).map { $0.lowerBound+8..<$0.upperBound })
     }
-    static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil) throws -> Data? {
-        let moov = try movieMetadata(data)
+    static func movie(_ data:Data,_ prepare:Prepare, fields: [Data:Data]? = nil,
+                      originalItems: Data? = nil) throws -> Data? {
+        let moov = try movieMetadata(data).moov
         func rewrite(_ region:Range<Int>,_ names:ArraySlice<String>) throws -> Data? {
             let name = names.first!
             let list = try atoms(data,region)
@@ -202,9 +202,23 @@ enum Cover {
                 // FourCCs such as ©alb use single-byte Mac Roman, not UTF-8.
                 let start = old.isEmpty ? old.upperBound : old.lowerBound + 8
                 var items = Data()
-                for item in try atoms(data,start..<old.upperBound) {
-                    let key = data.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
-                    if fields[key] == nil { items += data[item.range] }
+                let current = try atoms(data,start..<old.upperBound)
+                if let originalItems {
+                    // Stream copy may drop or reinterpret arbitrary iTunes
+                    // items (including repeated ---- keys). Restore them from
+                    // the source, except for fields we own and prepared art.
+                    let covers = current.filter { $0.type == "covr" }
+                    for item in try atoms(originalItems,0..<originalItems.count) {
+                        if item.type == "covr" && !covers.isEmpty { continue }
+                        let key = originalItems.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
+                        if fields[key] == nil { items += originalItems[item.range] }
+                    }
+                    for cover in covers { items += data[cover.range] }
+                } else {
+                    for item in current {
+                        let key = data.subdata(in:item.range.lowerBound+4..<item.range.lowerBound+8)
+                        if fields[key] == nil { items += data[item.range] }
+                    }
                 }
                 for key in fields.keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
                     let entry = try atom("data",fields[key]!)

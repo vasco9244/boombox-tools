@@ -16,7 +16,13 @@ run_suite() {
     # Includes initial native app builds and codesigning.
     if [[ "$1" == test_native_apps || "$1" == test_events || "$1" == test_event_review || "$1" == test_event_media ]]; then limit=900; fi
     printf '\n=== %s (timeout %ss) ===\n' "$1" "$limit"
-    "$supervisor_dir/native-io" run "$limit" /bin/bash "$root/tests/$1.sh" || code=$?
+    if [[ $1 == test_playlist_output ]]; then
+        # Exercise the documented mobile kit command from an English shell.
+        LC_ALL=en_US.UTF-8 "$supervisor_dir/native-io" run "$limit" /bin/bash "$root/tests/$1.sh" \
+            --evidence "$supervisor_dir/mobile" || code=$?
+    else
+        "$supervisor_dir/native-io" run "$limit" /bin/bash "$root/tests/$1.sh" || code=$?
+    fi
     case "$code" in
         0) printf 'SUITE PASS %s\n' "$1" ;;
         130|143) exit "$code" ;;

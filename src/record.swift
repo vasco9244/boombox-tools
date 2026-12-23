@@ -2309,26 +2309,20 @@ func run() throws {
                 throw Failure(message: ui("録音セッションが更新されました。再度 --resume を実行してください"), eventCode: "resume.mismatch")
             }
             if session.playlistSignature != nil {
-                let canStart: Bool
-                if sampleOnly, saved == nil, let playlist {
-                    // A test take alone can start fresh. Never orphan a prior
-                    // export or another recording range after loss of state.
-                    canStart = try !playlist.hasUnclaimedTracks()
-                } else {
-                    canStart = saved != nil && (sampleOnly || saved == session.compilation)
-                }
-                guard canStart else {
+                guard sampleOnly || (saved != nil && saved == session.compilation) else {
                     throw Failure(message: ui("初回のアルバム情報を確認できません。元の .playlist-\(session.playlistID).json を復元するか、別の空の保存先で新規録音を開始してください"), eventCode: "resume.mismatch")
                 }
             }
+            var recovered = Set<String>()
             for song in eligible {
                 try cancellation.check()
                 let number = prefix(song), name = "\(number) \(safeTitle(song.title)).m4a"
                 let file: FinishedRecording
+                var staged: URL?
                 if let pending = session.pending, pending.number == number {
                     file = pending.file
                     try file.verifyRange(for: song, required: session.playlistSignature != nil)
-                    _ = try checkPendingRecording(pending, expectedName: name, layout: layout)
+                    staged = try checkPendingRecording(pending, expectedName: name, layout: layout)
                 } else if let done = session.finished[number], !done.sample {
                     file = done
                     try file.verifyRange(for: song, required: session.playlistSignature != nil)
@@ -2339,10 +2333,22 @@ func run() throws {
                 }
                 // A crash may have left the playlist one checkpoint behind.
                 // Never replace an existing, conflicting receipt on resume.
-                if let entry = completed[number], entry.filename != name || entry.sha256 != file.sha256 {
-                    throw Failure(message: ui("完成済み録音が欠落・変更されています: \(name)"), eventCode: "resume.mismatch")
+                if let entry = completed[number] {
+                    guard entry.filename == name, entry.sha256 == file.sha256 else {
+                        throw Failure(message: ui("完成済み録音が欠落・変更されています: \(name)"), eventCode: "resume.mismatch")
+                    }
+                } else if let saved {
+                    // A session hash authenticates bytes, not the tags written
+                    // by an older recorder. Check either side of publication.
+                    try saved.verifyRecording(staged ?? layout.audio.appendingPathComponent(name), ordinal: song.ordinal)
+                    if staged == nil { recovered.insert(name) }
                 }
             }
+            try playlist?.checkUnclaimedAudio(completed, accountedFor: recovered)
+        }
+    } else if let playlist, options.seconds == nil, recordableCount > 0 {
+        validate = { _, completed in
+            try playlist.checkUnclaimedAudio(completed)
         }
     }
     if options.dryRun {

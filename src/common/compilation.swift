@@ -24,7 +24,7 @@ struct Compilation: Codable, Equatable {
         }
         return n
     }
-    private func movie(_ input:Data, _ ordinal:Int) throws -> Data {
+    private func movie(_ input:Data, _ ordinal:Int, originalItems:Data?) throws -> Data {
         func text(_ value:String) throws -> Data { try Self.bytes(1) + Self.bytes(0) + Data(value.utf8) }
         func pair(_ pos:Int,_ total:Int) throws -> Data {
             try Data(repeating:0,count:10) + Self.bytes(pos,2) + Self.bytes(total,2)
@@ -35,7 +35,7 @@ struct Compilation: Codable, Equatable {
             Data("trkn".utf8):pair(ordinal,count) + Self.bytes(0,2),
             Data("disk".utf8):pair(1,1)
         ]
-        guard let result = try Cover.movie(input,{ _ in throw Cover.Issue.invalid },fields:fields) else {
+        guard let result = try Cover.movie(input,{ _ in throw Cover.Issue.invalid },fields:fields,originalItems:originalItems) else {
             throw Cover.Issue.unsupported
         }
         return result
@@ -45,11 +45,25 @@ struct Compilation: Codable, Equatable {
         return Failure(message:ui("M4Aのメタデータ形式（mdtaなど）には対応していないため、コンピレーションタグを保存できません: \(file.lastPathComponent)"))
     }
 
-    func checkLayout(_ file: URL) throws {
-        guard ["mp4", "m4a", "alac"].contains(file.pathExtension.lowercased()) else { return }
+    @discardableResult
+    func checkLayout(_ file: URL, preserveItems: Bool = false) throws -> Data? {
+        guard ["mp4", "m4a", "alac"].contains(file.pathExtension.lowercased()) else { return nil }
         let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
-        do { _ = try Cover.movieMetadata(bytes) }
+        do {
+            let layout = try Cover.movieMetadata(bytes)
+            guard preserveItems, let items = layout.items else { return nil }
+            return bytes.subdata(in: items)
+        }
         catch { throw unsupportedMovie(file) }
+    }
+
+    func verifyRecording(_ file: URL, ordinal: Int) throws {
+        try checkLayout(file)
+        do { try verifyMovie(file, ordinal) }
+        catch {
+            try cancellation.check()
+            throw Failure(message:ui("録音済み音源のコンピレーションタグを確認できません: \(file.lastPathComponent)。元の音源と記録を復元するか、別の空の保存先を指定してください"))
+        }
     }
 
     // Rewriting twice cannot detect a second source of metadata. Check what an
@@ -217,11 +231,11 @@ struct Compilation: Codable, Equatable {
         return result
     }
 
-    func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil) throws -> stat {
+    func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil, originalItems:Data? = nil) throws -> stat {
         func failure() -> Failure { Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
         let isMovie = ["mp4","m4a","alac"].contains(ext.lowercased())
-        func rewrite(_ data:Data) throws -> Data {
-            if isMovie { return try movie(data,ordinal) }
+        func rewrite(_ data:Data, restoring:Data? = nil) throws -> Data {
+            if isMovie { return try movie(data,ordinal,originalItems:restoring) }
             switch ext.lowercased() {
             case "caf": return try caf(data,ordinal)
             case "flac": return try flac(data,ordinal)
@@ -246,7 +260,7 @@ struct Compilation: Codable, Equatable {
         let before = try Data(contentsOf:file,options:.uncached)
         let tagged:Data
         do {
-            tagged = try rewrite(before)
+            tagged = try rewrite(before, restoring:originalItems)
             // A second parse must find a complete, stable set of fields.
             guard try rewrite(tagged) == tagged else { throw failure() }
         } catch Cover.Issue.unsupported where isMovie {

@@ -40,7 +40,11 @@ Use separate, previously ungranted test environments with macOS in Japanese and 
 
 Run `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/test_playlist_output.sh --evidence /absolute/new/location` for two three-track sets. Run `tests/test_compilation.sh` via Bash for five alternating tracks. Compare both producer orders, repeats, changed settings, pending resume and failures. Validate track/total, disc, compilation flag, track artist, album artist, cover and audio after conversion. Preexisting M3U8 and original bytes must be unchanged.
 
+Run the example from an English or Japanese shell with a new directory each time. Only the test script selects Japanese for its message checks. Verify both sets of three files with ffprobe, including each title and artist. The application still follows its own language settings.
+
 Check standard and mdta M4A with and without previous album tags. Use ffprobe to verify the standard outputs. For mdta, check that the error names the layout, no file or completion is published for that position, and previous completions are unchanged.
+
+Compare two free-form tags in a three-second ALAC original, full export and 0.5–2.5 second excerpt. Check bytes and decoded values. Test missing and stale shared records, including recording first. For session-only completions and pending saves on either side of publication, use matching hashes with wrong tags or `mdta`. Preview and execution must stop before playback and leave the destination unchanged. Restore matching files and verify recovery.
 
 Run `test_native_apps.sh` in both locales. Check the three Music error codes and routing restoration messages in each language. Use the synthetic playlist recovery test to change or remove the first export or a take from another range before resuming. Check that both preview and execution stop before Play and leave all files intact. Compare a test take alone with one beside a prior export after loss of the shared state. For trimmed mdta, verify the original custom tag and the absence of a trim log or new completion.
 

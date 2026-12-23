@@ -55,6 +55,8 @@ boombox-record --playlist "Mix"
 
 The playlist title becomes the album. The chosen compiler (default `Various Artists`) becomes album artist. Each file is marked as a compilation, disc 1 of 1 and its position out of the original count. Track artists, titles and artwork stay with each track. Original files stay untouched. Tagging does not re-encode audio. Keep the same directory and hidden state for the second step. Names stay fixed for this job. Use a fresh destination for changed order or playback bounds. No M3U8 is generated or updated. Existing lists are left alone.
 
+Keep `.playlist-<ID>.json` with its audio, even after a sample. If a numbered track cannot be matched to its record, restore the matching audio and records together or start in an empty folder.
+
 See [verified occurrences and recovery](PLAYLIST-SPEC.md).
 
 ## Record playback

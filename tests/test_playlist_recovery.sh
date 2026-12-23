@@ -191,9 +191,101 @@ mv combined/.playlist-AB.json combined-state
 artist DJ_B
 reject combined record --dry-run --resume "$journal"
 reject combined record --resume "$journal"
+reject combined record --dry-run --playlist-id AB --output combined
+grep -Fq '001 One.m4a' err
+reject combined record --playlist-id AB --output combined
+grep -Fq '.playlist-AB.json' err
 [[ ! -e combined/.playlist-AB.json && ! -e 'combined/002 Two.m4a' ]]
 mv combined-state combined/.playlist-AB.json
 call record --resume "$journal" > out 2> err
 [[ $(grep 'TEST Play' err) == 'TEST Play 002' ]]
 jq -e '.compilation.artist=="DJ_A" and (.completed|keys)==["001","002"]' combined/.playlist-AB.json >/dev/null
 echo 'PASS sample resume preserves prior export and its original compilation'
+
+# An authentic empty checkpoint can predate an export. Do not adopt an
+# unaccounted audio file, including a different extension on the same stem.
+jq '.[0].tracks |= .[:2]' fixture/catalog.json > edit
+mv edit fixture/catalog.json
+mv fixture/B.m4a saved-B.m4a
+rc=0
+call record --playlist-id AB --output stale > out 2> err || rc=$?
+state=stale/.playlist-AB.json
+journal=$(echo stale/record-session-*.json)
+[[ $rc == 1 && -f $journal ]]
+jq -e '.completed=={}' "$state" >/dev/null
+cp "$state" empty-state
+call export --playlist-id AB --output stale
+mv "$state" export-state
+cp empty-state "$state"
+mv 'stale/001 One.m4a' saved-A.m4a
+mv saved-B.m4a fixture/B.m4a
+for name in '001 One.m4a' '001 One.FLAC'; do
+    cp fixture/B.m4a "stale/$name"
+    reject stale record --dry-run --resume "$journal"
+    grep -Fq "$name" err
+    reject stale record --resume "$journal"
+    grep -Fq '.playlist-AB.json' err
+    reject stale record --playlist-id AB --output stale
+    mv "stale/$name" "held-$name"
+done
+touch 'stale/001 One.txt' 'stale/099 Other.m4a'
+mv saved-A.m4a 'stale/001 One.m4a'
+cp export-state "$state"
+call record --resume "$journal" > out 2> err
+[[ $(grep 'TEST Play' err) == 'TEST Play 002' ]]
+echo 'PASS regular and resumed recording check unclaimed audio despite stale state and ignore unrelated files'
+
+# Rewind the shared state only. A valid session digest can describe the
+# wrong tags or a keyed movie, on either side of exclusive publication.
+cp "$journal" finished
+second='002 Two.m4a'
+stage="stale/.boombox-record-$(jq -r .sidecars.id finished)"
+mv "stale/$second" good.m4a
+cp export-state "$state"
+for bad in mdta standard; do
+    flags=+faststart
+    if [[ $bad == mdta ]]; then flags=+use_metadata_tags; fi
+    ffmpeg -nostdin -v error -n -i good.m4a -c copy -metadata album=Wrong -movflags "$flags" "bad-$bad.m4a"
+    cp "bad-$bad.m4a" "stale/$second"
+    hash=$(shasum -a 256 < "stale/$second" | awk '{print $1}')
+    jq --arg hash "$hash" '.finished["002"].sha256=$hash' finished > "$journal"
+    for phase in finished pending renamed; do
+        if [[ $phase == pending ]]; then
+            mkdir -p "$stage"
+            mv "stale/$second" "$stage/"
+            jq --argjson inode "$(stat -f %i "$stage/$second")" \
+              '.pending={number:"002",file:.finished["002"],inode:$inode} | .finished={}' "$journal" > edit
+            mv edit "$journal"
+        elif [[ $phase == renamed ]]; then
+            mv "$stage/$second" stale/
+        fi
+        reject stale record --dry-run --resume "$journal"
+        if [[ $bad == mdta ]]; then grep -Fq mdta err; else grep -Fq 'compilation tags' err; fi
+        reject stale record --resume "$journal"
+        cmp export-state "$state"
+    done
+    mv "stale/$second" "held-$bad.m4a"
+done
+mv good.m4a "stale/$second"
+cp finished "$journal"
+call record --dry-run --resume "$journal" > out 2> err
+cmp export-state "$state"
+call record --resume "$journal" > out 2> err
+if grep -Fq 'TEST Play' err; then exit 1; fi
+jq -e '(.completed|keys)==["001","002"]' "$state" >/dev/null
+echo 'PASS session-only finished, staged and published recordings require valid iTunes layout and actual compilation tags'
+
+# The reverse order must not orphan a prior recording either. An intact
+# checkpoint must still let the exporter finish under the original artist.
+artist DJ_A
+call record --playlist-id AB --output reverse > out 2> err
+mv reverse/.playlist-AB.json reverse-state
+artist DJ_B
+reject reverse export --dry-run --playlist-id AB --output reverse
+grep -Fq '002 Two.m4a' err
+reject reverse export --playlist-id AB --output reverse
+[[ ! -e 'reverse/001 One.m4a' && ! -e reverse/.playlist-AB.json ]]
+mv reverse-state reverse/.playlist-AB.json
+call export --playlist-id AB --output reverse
+jq -e '.compilation.artist=="DJ_A" and (.completed|keys)==["001","002"]' reverse/.playlist-AB.json >/dev/null
+echo 'PASS reverse order protects unclaimed recordings and permits recovery under the original artist'

@@ -1,6 +1,9 @@
 #!/bin/bash
 # Real packaged commands, synthetic catalog and ALAC fixtures. No Music, capture or SD.
 set -euo pipefail
+# The text assertions below use Japanese, including in the mobile evidence run.
+unset LC_ALL
+export LC_MESSAGES=ja_JP.UTF-8
 bin=$(cd "${BOOMBOX_TEST_PACKAGE:?}/bin" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/playlist-output.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -133,6 +136,11 @@ if [[ -n $evidence ]]; then
     mkdir "$evidence/季節" "$evidence/再登場"
     cp "moved/新しい 場所/"*.m4a "$evidence/季節/"
     cp repeat-mobile/*.m4a "$evidence/再登場/"
+    for album in 季節 再登場; do
+        files=("$evidence/$album/"*.m4a)
+        [[ ${#files[@]} == 3 ]]
+    done
+    pass 'mobile evidence contains two sets of three verified tracks'
 fi
 call export --playlist "繰返" repeated
 long=$(jq -nr '"長"*60')

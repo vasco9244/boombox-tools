@@ -147,6 +147,67 @@ for kind in export record; do
 done
 echo 'PASS mdta before trim, intact custom tag, matching legacy receipt refused'
 
+# FFmpeg's MOV muxer drops free-form iTunes tags with -map_metadata 0.
+# Insert two distinct keys into the trailing moov of a synthetic ALAC.
+ff -f lavfi -i 'sine=frequency=550:duration=3' -c:a alac -metadata title=Song -metadata artist=Singer \
+    -metadata comment=Keep -metadata album=Source bare.m4a
+swift - <<'SWIFT'
+import Foundation
+var data = try Data(contentsOf:URL(fileURLWithPath:"bare.m4a"))
+func size(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).bigEndian) { Data($0) } }
+func box(_ key:String, _ body:Data) -> Data { size(8+body.count) + Data(key.utf8) + body }
+var items = Data()
+for (name,value) in [("custom_note","PreserveMe"),("second_field","Two")] {
+    let domain = box("mean",size(0) + Data("com.apple.iTunes".utf8))
+    let key = box("name",size(0) + Data(name.utf8))
+    let field = box("data",size(1) + size(0) + Data(value.utf8))
+    items += box("----",domain + key + field)
+}
+var p = 0, end = data.count
+for type in ["moov","udta","meta","ilst"] {
+    while true {
+        precondition(p+8 <= end)
+        let n = data[p..<p+4].reduce(0) { $0*256 + Int($1) }
+        precondition(n>=8 && p+n<=end)
+        if data[p+4..<p+8].elementsEqual(type.utf8) {
+            end = p+n
+            if type == "moov" { precondition(end == data.count) }
+            data.replaceSubrange(p..<p+4,with:size(n+items.count))
+            p += type == "meta" ? 12 : 8
+            break
+        }
+        p += n
+    }
+}
+data.insert(contentsOf:items,at:end)
+try data.write(to:URL(fileURLWithPath:"fixtures/custom.m4a"),options:.withoutOverwriting)
+try items.write(to:URL(fileURLWithPath:"items"),options:.withoutOverwriting)
+SWIFT
+shasum -a 256 fixtures/custom.m4a > custom.before
+for mode in whole cut; do
+    jq --arg mode "$mode" '.[0].tracks |= [.[0]+{file:"custom.m4a",seconds:3}+
+        (if $mode=="cut" then {start:0.5,stop:2.5} else {} end)]' layouts.json > fixtures/catalog.json
+    run export "$mode"
+    path="$mode/001 Moon.m4a"
+    ffprobe -v error -show_entries format_tags:format=duration -of json "$path" |
+        jq -e --arg mode "$mode" '(.format.duration|tonumber) as $s |
+        (if $mode=="cut" then $s>1.8 and $s<2.2 else $s==3 end) and
+        (.format.tags | .custom_note=="PreserveMe" and .second_field=="Two" and
+          .title=="Song" and .artist=="Singer" and .comment=="Keep" and
+          .album=="NewMix" and .album_artist=="TestDJ" and .track=="1/1")' >/dev/null
+    jq -e --arg sha "$(shasum -a 256 < "$path" | awk '{print $1}')" \
+        '.completed["001"].sha256==$sha' "$mode/.playlist-AB.json" >/dev/null
+done
+swift -e 'import Foundation
+func bytes(_ name:String) throws -> Data { try Data(contentsOf:URL(fileURLWithPath:name)) }
+let items = try bytes("items")
+for path in CommandLine.arguments.dropFirst() {
+    guard try bytes(path).range(of:items) != nil else { exit(1) }
+}' whole/*.m4a cut/*.m4a
+shasum -a 256 -c custom.before
+cp layouts.json fixtures/catalog.json
+echo 'PASS full and trimmed ALAC preserve both free-form atoms byte-for-byte'
+
 # An independent reader reporting a conflicting album must stop publication.
 mkdir probe
 cat > probe/ffprobe <<'SH'

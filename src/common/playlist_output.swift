@@ -116,8 +116,8 @@ final class PlaylistOutput {
         }
     }
 
-    // Check the whole shared playlist on resume, not just the slice owned by
-    // the current recording session. No publishing, repair or journal cleanup.
+    // Check the whole shared playlist, including other production steps.
+    // No publishing, repair or journal cleanup.
     private func preflight(_ state: State, saved: Bool, validate: Validation?) throws {
         let (copies, _) = try readCopies()
         var completed = state.completed
@@ -160,10 +160,40 @@ final class PlaylistOutput {
         }
     }
 
-    func hasUnclaimedTracks() throws -> Bool {
-        let names = Set(stems)
-        return try FileManager.default.contentsOfDirectory(atPath: directory.path).contains {
-            names.contains(($0 as NSString).deletingPathExtension)
+    // A first export handles unrelated name collisions per item. A recording
+    // journal for this playlist proves the folder was already used even if
+    // the shared file was lost. Never reconstruct a completion from it here.
+    private func hasRecordingSession(in contents: [String]) throws -> Bool {
+        struct Owner: Decodable { let playlistID: String }
+        let prefix = "record-session-", suffix = ".json"
+        return try contents.contains { name in
+            guard name.hasPrefix(prefix), name.hasSuffix(suffix),
+                  UUID(uuidString:String(name.dropFirst(prefix.count).dropLast(suffix.count))) != nil,
+                  let journal = try read(directory.appendingPathComponent(name), keepBytes:true)
+            else { return false }
+            return try JSONDecoder().decode(Owner.self, from:journal.bytes).playlistID == id
+        }
+    }
+
+    // Check all occurrences, including the exporter's tracks and other ranges.
+    // A valid but older (even empty) checkpoint cannot account for later files.
+    func checkUnclaimedAudio(_ completed: [String: Entry], accountedFor: Set<String> = [],
+                             requireSession: Bool = false) throws {
+        var folder = stat()
+        if lstat(directory.path, &folder) != 0 {
+            if errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let known = accountedFor.union(completed.values.map(\.filename))
+        let names = Set(stems.map { $0.lowercased() })
+        let audio: Set<String> = ["m4a","mp4","mp3","aac","wav","aif","aiff","aifc","caf","flac","alac"]
+        let contents = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        for name in contents where !known.contains(name) {
+            let path = name as NSString
+            if audio.contains(path.pathExtension.lowercased()), names.contains(path.deletingPathExtension.lowercased()) {
+                if requireSession, try !hasRecordingSession(in: contents) { return }
+                throw Failure(message: ui("完成記録と照合できない音源があります: \(clean(name))。元の .playlist-\(id).json を復元するか、別の空の保存先を指定してください"))
+            }
         }
     }
 
