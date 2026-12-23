@@ -96,6 +96,7 @@ jq -e '.subject.release_notes | split("## 日本語") |
     all(.[]; contains("brew install") and contains("brew upgrade") and contains("brew test") and contains("boombox-tools-v1.3.0.tar.gz"))' \
     "input-$product-1.3.0-a/stage/review.json" >/dev/null
 echo 'PASS English and Japanese changes, install, upgrade, compatibility, erasure and source'
+(source "$root/tests/release-boundaries.sh")
 fixture "$product" 2.0.0
 stage=input-$product-2.0.0-a/stage
 jq -e '.subject | .release_notes |
@@ -207,6 +208,7 @@ jq -es --arg first "$first" --arg doc "$doc_tip" '
 [[ $(find "$release" -type f | wc -l | tr -d ' ') == 3 && ! -e $stage/assets/publication-results ]] || exit 1
 cmp "tap/Formula/$product.rb" "$stage/verified/$product.rb"
 fixture "$product" 2.0.1
+git --git-dir=service/tap.git tag -a v2.0.1 -m 'Product tag' "$doc_tip"
 approve "$product" 2.0.1
 next="input-$product-2.0.1-a"
 # Even an ancestor in the public history cannot stand in for the source commit.

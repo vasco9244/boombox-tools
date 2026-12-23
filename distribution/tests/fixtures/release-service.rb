@@ -21,6 +21,24 @@ def run(*cmd, input: "")
   out.strip
 end
 git = ["git", "--git-dir=#{state}/tap.git"]
+# Faults are confined to the temporary bare repository and synthetic decision.
+def boundary(state, git, step)
+  return unless File.exist?("#{state}/fault")
+  which, event = File.read("#{state}/fault").split
+  return unless which == step
+  case event
+  when "retag"
+    run(*git, "update-ref", "refs/tags/v1.3.0", File.read("#{state}/other").strip)
+  when "remove"
+    path = File.read("#{state}/decision").strip
+    abort unless path.start_with?(File.dirname(state) + "/input-boombox-tools-1.3.0-a/stage/export-decisions/")
+    File.rename(path, path + ".held")
+  when "tomorrow"
+    File.write("#{state}/tomorrow", "1")
+  else abort "unknown fault"
+  end
+  File.delete("#{state}/fault")
+end
 File.open("#{state}/calls", "a") { |f| f.puts File.basename($PROGRAM_NAME) }
 if File.basename($PROGRAM_NAME) == "curl"
   abort "credential or proxy in anonymous client" unless (ENV.keys - %w[HOME PATH __CF_USER_TEXT_ENCODING]).empty?
@@ -28,7 +46,7 @@ if File.basename($PROGRAM_NAME) == "curl"
   if (source = ARGV.last.match(%r{\Ahttps://github\.com/vasco9244/boombox-tools/archive/refs/tags/(boombox-tools-)?(v[\d.]+)\.tar\.gz\z}))
     entry = database["boombox-tools-#{source[2]}"]
     abort if source[1] && (!entry || entry["draft"] || File.exist?("#{state}/source-unavailable"))
-    target = entry ? entry.fetch("target_commitish") : run(*git, "rev-parse", "main")
+    target = source[1] ? entry.fetch("target_commitish") : run(*git, "rev-parse", "refs/tags/#{source[2]}^{commit}")
     args = ["archive", "--format=tar.gz", "--prefix=project/", "--output=#{option(ARGV, "--output")}", target]
     args << "README.md" if source[1] && File.exist?("#{state}/source-short")
     run(*git, *args)
@@ -53,6 +71,8 @@ if ARGV.first == "release"
   abort unless release.fetch("draft") && !File.exist?(dest) && !ARGV.include?("--clobber")
   abort if File.exist?("#{state}/pause-#{name}")
   FileUtils.cp(file, dest)
+  File.open("#{state}/uploads", "a") { |f| f.puts name }
+  boundary(state, git, name.end_with?("-arm64.tar.gz") ? "raw" : name == "SHA256SUMS" ? "sums" : "bottle")
   exit
 end
 abort unless ARGV.shift(3) == %w[api --hostname github.com]
@@ -69,6 +89,7 @@ when ["GET", ""]
 when ["GET", "/git/ref/heads/main"]
   {object: {type: "commit", sha: run(*git, "rev-parse", "main")}}
 when ["GET", "/immutable-releases"]
+  boundary(state, git, "immutable")
   {enabled: !File.exist?("#{state}/mutable")}
 when ["GET", "/releases?per_page=100"]
   abort unless ARGV.include?("--paginate") && ARGV.include?("--slurp")
@@ -85,6 +106,7 @@ when ["POST", "/releases"]
      "target_commitish" => field(ARGV, "target_commitish"), "prerelease" => false,
      "name" => field(ARGV, "name"), "body" => field(ARGV, "body").force_encoding("UTF-8") }
 when ["POST", "/git/trees"]
+  File.write("#{state}/sent-tree", "1")
   abort unless body["tree"].size == 1
   entry = body["tree"].first
   abort unless entry["mode"] == "100644" && entry["type"] == "blob" && entry["path"].match?(%r{\AFormula/boombox-tools\.rb\z})
@@ -96,6 +118,7 @@ when ["POST", "/git/trees"]
     {sha: run(*git, "write-tree")}
   end
 when ["POST", "/git/commits"]
+  boundary(state, git, "commit")
   abort unless body["parents"].size == 1
   %w[AUTHOR COMMITTER].each do |role|
     ENV["GIT_#{role}_NAME"] = body.fetch(role.downcase).fetch("name")
@@ -112,7 +135,16 @@ when ["PATCH", "/git/refs/heads/main"]
   abort if File.exist?("#{state}/lost-ack")
   {object: {sha: new_sha}}
 else
-  if method == "GET" && path.start_with?("/git/matching-refs/tags/")
+  if method == "GET" && path.start_with?("/git/ref/tags/")
+    abort if File.exist?("#{state}/no-tag-api")
+    ref = path.delete_prefix("/git/").sub("ref/", "refs/")
+    point = run(*git, "rev-parse", "--verify", ref)
+    {ref: ref, object: {type: run(*git, "cat-file", "-t", point), sha: point}}
+  elsif method == "GET" && path.start_with?("/git/tags/")
+    sha = path.split("/").last
+    text = run(*git, "cat-file", "tag", sha)
+    {sha: sha, tag: text[/^tag (.+)$/,1], object: {type: text[/^type (.+)$/,1], sha: text[/^object (.+)$/,1]}}
+  elsif method == "GET" && path.start_with?("/git/matching-refs/tags/")
     tag = path.split("/").last
     entry = database[tag]
     if entry && !entry["draft"]

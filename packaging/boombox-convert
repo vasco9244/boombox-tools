@@ -376,7 +376,10 @@ convert_audio() {
     esac
     for ((attempt=1; attempt<=4; attempt++)); do
         if (( attempt > 1 )); then "$native" check-input "$input" "$token" || return 1; fi
-        if [[ $save == save-conversion ]]; then encode_audio "$copy" "$gain" || return 1; fi
+        if [[ $save == save-conversion ]]; then
+            encode_audio "$copy" "$gain" || return 1
+            if [[ $format == MP3 ]]; then "$native" mp3-compilation "$ready" || return 1; fi
+        fi
         local pcm=(ffmpeg -nostdin -v error -xerror -c:a "$decoder" -i "$ready" -map 0:a:0 -c:a pcm_f32le)
         if [[ $save == save-copy ]]; then
             # Source durations may include priming and end padding (AAC) or

@@ -336,3 +336,4 @@ cmp fixtures/1.m4a fixtures/source.m4a
 echo 'PASS trim short write leaves neither snapshot nor output'
 
 /bin/bash "$here/playlist_mp3_cases.sh"
+/bin/bash "$here/converted_mp3.sh"

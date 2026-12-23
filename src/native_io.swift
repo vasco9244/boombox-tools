@@ -194,6 +194,64 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
     return completeMP3(fd, first: first, last: last, end: end, count: count)
 }
 
+// Only the converter's private, newly encoded ID3v2.3 file is edited. FFmpeg
+// maps even a native compilation flag to TXXX. Keep every unrelated frame
+// verbatim and pad to the original tag size so no audio or Xing bytes move.
+private func normalizeCompilation(_ path: String) throws {
+    let invalid = CocoaError(.fileReadCorruptFile)
+    let fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { throw invalid }
+    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? file.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+          let head = try file.read(upToCount: 10), head.count == 10,
+          head.starts(with: [73,68,51,3,0,0]), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
+    let length = head[6...].reduce(0) { ($0 << 7) | Int($1) }
+    guard length + 10 < info.st_size, let data = try file.read(upToCount: length),
+          data.count == length else { throw invalid }
+
+    func flag(_ id: String, _ payload: Data) throws -> Bool? {
+        guard id == "TXXX" || id == "TCMP" else { return nil }
+        let codecs: [String.Encoding] = [.isoLatin1, .utf16, .utf16BigEndian, .utf8]
+        guard let code = payload.first, code < 4,
+              var text = String(data: payload.dropFirst(), encoding: codecs[Int(code)]) else { throw invalid }
+        if id == "TXXX" {
+            guard let split = text.firstIndex(of: "\0") else { throw invalid }
+            let key = text[..<split].trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard key == "COMPILATION" || key == "TCMP" else { return nil }
+            text = String(text[text.index(after: split)...])
+        }
+        let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0\u{feff}"))
+        return ["1","true","yes"].contains(text.trimmingCharacters(in: padding).lowercased())
+    }
+    var offset = 0, body = Data(), enabled: Bool?
+    while offset < length && data[offset] != 0 {
+        guard offset + 10 <= length, data[offset+8] == 0, data[offset+9] == 0 else { throw invalid }
+        let size = data[offset+4..<offset+8].reduce(0) { ($0 << 8) | Int($1) }
+        let end = offset + 10 + size
+        guard size > 0, end <= length else { throw invalid }
+        let id = String(decoding: data[offset..<offset+4], as: UTF8.self)
+        if let value = try flag(id, data[offset+10..<end]) {
+            // Never promote an ambiguous or disabled flag to an active one.
+            enabled = (enabled ?? true) && value
+        } else {
+            body.append(data[offset..<end])
+        }
+        offset = end
+    }
+    guard let enabled else { return }
+    guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
+    body.append(contentsOf: "TCMP".utf8)
+    body.append(contentsOf: [0,0,0,2,0,0,0,enabled ? 49 : 48])
+    guard body.count <= length else { throw invalid }
+    body.append(Data(repeating: 0, count: length - body.count))
+    try file.seek(toOffset: 10)
+    try file.write(contentsOf: body)
+    try file.seek(toOffset: 10)
+    guard try file.read(upToCount: length) == body else { throw invalid }
+}
+
 // Metadata-only changes (including ctime) are harmless. Recheck the SHA-256 at publication.
 private func fileKey(_ s: stat) -> String {
     "\(s.st_dev):\(s.st_ino):\(s.st_size):\(s.st_mtimespec.tv_sec):\(s.st_mtimespec.tv_nsec)"
@@ -329,6 +387,11 @@ for sig in [SIGINT, SIGTERM] {
     if sigaction(sig, nil, &action) == 0 { action.sa_flags &= ~Int32(SA_RESTART); _ = sigaction(sig, &action, nil) }
 }
 let args = Array(CommandLine.arguments.dropFirst())
+if args.count == 2 && args[0] == "mp3-compilation" {
+    do { try normalizeCompilation(args[1]) }
+    catch { note("ERROR ID3v2.3 TCMP"); exit(1) }
+    exit(interrupted == 0 ? 0 : 128 + interrupted)
+}
 if args.count == 3 && args[0] == "check-packets" && ["AAC", "ALAC", "MP3"].contains(args[1]) {
     exit(completePackets(args[2], mp3: args[1] == "MP3") ? 0 : 1)
 }

@@ -50,6 +50,8 @@ For a clean local development package, run the same builder with the verified `V
 
 ## Export review
 
+From 1.3.0, verify the remote product tag `v<version>` after the source push, on publication and on retry. Resolve annotated tags to the approved full commit SHA. Matching trees alone are insufficient. Keep the separate anonymous file comparison. Recheck the tag and the current UTC day's decision bound to the approval immediately before creating the draft, uploading **each** attachment, publishing the release and writing each Formula update. On failure stop before the next transfer. After reassessment and approval, verify existing assets and upload only missing files.
+
 For every official release from 1.3.0, finish this review before sending any source, tags, drafts or attachments. Development findings are provisional. Do not push directly. The scripts cannot intercept independent manual transfers.
 
 1. Use a new private release directory outside Git. Set `PRIVATE` to its absolute path with mode 700 and `STAGE` to a new absolute child path. Use the previous product tag, verified numeric CI directory and final candidate. Existing authorizations for local main, product tag and acceptance still apply.

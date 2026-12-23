@@ -92,5 +92,5 @@ git -C leak commit -qm 'Removal'
 )
 [[ ! -s service/calls ]]
 push_source
-[[ $(cat service/calls) == push && $(git --git-dir=service/tap.git rev-parse v2.0.0) == "$initial" ]]
+[[ $(cat service/calls) == $'push\ngh' && $(git --git-dir=service/tap.git rev-parse v2.0.0) == "$initial" ]]
 echo 'PASS pre-transfer export controls: binding, missing evidence, dates, required actions, private files and original approvals'

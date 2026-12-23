@@ -146,16 +146,36 @@ tags_for_release() {
     api "$api_root/git/matching-refs/tags/$release_tag" | jq -ce --arg tag "refs/tags/$release_tag" '[.[]|select(.ref==$tag)]'
 }
 check_tag_target() {
-    local tags=$1 type point
-    jq -e 'length==1' <<<"$tags" >/dev/null || fail 'expected one release tag'
-    type=$(jq -er '.[0].object.type' <<<"$tags")
-    point=$(jq -er '.[0].object.sha' <<<"$tags"); sha "$point"
-    if [[ $type == tag ]]; then
-        point=$(api "$api_root/git/tags/$point" | jq -er --arg tag "$release_tag" 'select(.tag==$tag and .object.type=="commit") | .object.sha')
-    elif [[ $type != commit ]]; then
-        fail 'release tag does not refer to a commit'
-    fi
-    [[ $point == "$release_target" ]] || fail 'unexpected published tag target'
+    local tags=$1 name=${2:-$release_tag} object point depth=0
+    object=$(jq -es --arg ref "refs/tags/$name" '
+        select(length==1 and (.[0]|length)==1 and .[0][0].ref==$ref) | .[0][0].object' <<<"$tags") ||
+        fail "missing or ambiguous tag $name"
+    # An annotated tag names another Git object, possibly itself a tag.
+    while :; do
+        point=$(jq -er '.sha' <<<"$object"); sha "$point"
+        case $(jq -er '.type' <<<"$object") in
+            commit) break ;;
+            tag)
+                (( depth < 16 )) || fail 'excessive tag indirection'
+                object=$(api "$api_root/git/tags/$point" | jq -es --arg id "$point" --arg name "$name" --argjson depth "$depth" '
+                    select(length==1 and .[0].sha==$id and ($depth>0 or .[0].tag==$name)) | .[0].object') ||
+                    fail "cannot resolve tag $name"
+                depth=$((depth+1)) ;;
+            *) fail "tag does not resolve to a commit: $name" ;;
+        esac
+    done
+    [[ $point == "$release_target" ]] || fail "unexpected published tag target: $name"
+}
+check_product_tag() {
+    local refs
+    refs=$(api "$api_root/git/ref/tags/$tag" | jq -esc '.') || fail "cannot fetch product tag $tag"
+    check_tag_target "$refs" "$tag"
+}
+before_transfer() {
+    [[ $required == true ]] || return 0
+    check_product_tag
+    # Validate the private record last, after any potentially slow API reads.
+    check_control
 }
 asset_snapshot() {
     api "$api_root/releases/$release_id/assets?per_page=100" --paginate --slurp |
@@ -213,11 +233,14 @@ update_formula() {
     jq -n --arg tree "$tree" --arg path "$recipe" --rawfile formula "$verified/$product.rb" \
         '{base_tree:$tree,tree:[{path:$path,mode:"100644",type:"blob",content:$formula}]}' > "$work/tree.json"
     cmp "$verified/$product.rb" <(jq -jr '.tree[0].content' "$work/tree.json") || fail 'Formula bytes changed in the API request'
+    before_transfer
     tree=$(api "$api_root/git/trees" -X POST --input "$work/tree.json" | jq -er .sha); sha "$tree"
     jq -n --arg tree "$tree" --arg parent "$head" --arg message "$release_tag" \
         '{tree:$tree,parents:[$parent],message:$message,author:{name:"Homebrew Tap",email:"tap@example.invalid"},
           committer:{name:"Homebrew Tap",email:"tap@example.invalid"}}' > "$work/commit.json"
+    before_transfer
     commit=$(api "$api_root/git/commits" -X POST --input "$work/commit.json" | jq -er .sha); sha "$commit"
+    before_transfer
     api "$api_root/git/refs/heads/main" -X PATCH -f sha="$commit" -F force=false |
        jq -e --arg commit "$commit" '.object.sha==$commit' >/dev/null
     formula_commit=$commit; observed_main=$commit; formula_action=advanced
@@ -330,6 +353,7 @@ publish() {
         check_control
         git -C "$tap" -c push.followTags=false push --atomic --no-follow-tags --recurse-submodules=no origin \
             "$tip:refs/heads/main" "$tag_object:refs/tags/$tag"
+        check_product_tag
         return
     fi
     api "$api_root" | jq -e --arg repo "$repository" \
@@ -338,6 +362,7 @@ publish() {
     check_formula "$tip"
     [[ $base == "$tip" || $same_formula == true ]] || fail 'new main requires explicit Formula base review'
     if [[ $required == true ]]; then
+        check_product_tag
         anonymous_source "$tag"
         check_control
     fi
@@ -350,6 +375,7 @@ publish() {
         [[ $same_formula == false && $(jq length <<<"$tags") == 0 ]] || fail 'unbound existing tag or Formula'
         # Creating a release is permitted only if every required preflight passed.
         api "$api_root/immutable-releases" | jq -e '.enabled==true' >/dev/null || fail 'repository release immutability is required'
+        before_transfer
         release=$(api "$api_root/releases" -X POST -f tag_name="$release_tag" -f target_commitish="$release_target" \
             -f name="$release_tag" -f body="$notes" -F draft=true -F prerelease=false -f make_latest=false)
     fi
@@ -363,6 +389,7 @@ publish() {
         asset_checks partial "$rows"
         for file in "${expected_names[@]}"; do
             if ! jq -e --arg file "$file" 'any(.[]; .name==$file)' <<<"$rows" >/dev/null; then
+                before_transfer
                 (cd "$assets" && gh release upload "$release_tag" "$file" --repo "github.com/$repository")
             fi
         done
@@ -375,7 +402,7 @@ publish() {
         tags=$(tags_for_release)
         if [[ $(jq length <<<"$tags") != 0 ]]; then check_tag_target "$tags"; fi
         [[ $(remote_head) == "$tip" ]] || fail 'tap changed during upload; review before publishing draft'
-        check_control
+        before_transfer
         release=$(api "$api_root/releases/$release_id" -X PATCH -F draft=false -f make_latest=true)
     fi
     check_release "$release"
@@ -397,7 +424,7 @@ publish() {
     if [[ $required == true ]]; then
         echo passed > "$result/assets-verified"
         anonymous_source "$release_tag"
-        check_control
+        before_transfer
         save_postcheck
     fi
     update_formula "$tip"

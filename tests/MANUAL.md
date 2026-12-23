@@ -6,6 +6,8 @@ Use approved dedicated data. Actual Music writes, recording and device erasure r
 
 ## Integration tests
 
+Run `bash tests/test_compilation.sh` with the expanded package specified below. Check native ID3 frames and AVFoundation on a mixed playlist and on MP3 re-encoding at 32 kHz. Require a single `TCMP=1`, no equivalent TXXX, intact artwork and custom tags, and byte-identical passthrough. Ordinary albums must not gain an active flag. Run `bash distribution/tests/release.sh` offline to check same-tree tag substitution, missing decisions and a UTC date change between uploads. Resume with renewed fictional records and verify that each file was sent once.
+
 Use the [operation matrix](../EVENTS.md), schemas, exact expanded package and a fresh evidence directory.
 
 ```bash
