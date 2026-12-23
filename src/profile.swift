@@ -457,9 +457,15 @@ func run(_ args:[String]) throws {
             }
         }
         print(try json(m))
-    case "invalid" where args.count == 2:
+    case "invalid" where (2...3).contains(args.count):
         Events.start(args[1],"invalid")
-        Events.active?.issue("usage.invalid",ui("--events は先頭に1回だけ指定してください"))
+        let message: String
+        switch args.dropFirst(2).first {
+        case "language": message = ui("--language は auto、ja、en のいずれかで1回だけ指定してください")
+        case "detail": message = ui("--quiet と --verbose はどちらかを1回だけ指定してください")
+        default: message = ui("--events は先頭に1回だけ指定してください")
+        }
+        Events.active?.issue("usage.invalid",message)
         Events.active?.finish(2)
         exit(2)
     case "missing":

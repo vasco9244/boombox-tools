@@ -4,6 +4,8 @@
 
 Start a command with an argument array. Query `--capabilities` alone for command, version, commit, schemas and supported events. This needs no settings writes, permission checks, media, application launch or network. Do not guess earlier capabilities.
 
+For a supported command with `--events` first, invalid or duplicate `--language` and conflicting or repeated `--quiet` / `--verbose` still produce `started`, `error` and exactly one `result`. The operation is `invalid`, the code and reason are `usage.invalid` and the exit status is 2.
+
 ## Supported operations
 
 Prefix names with `boombox-`. Each command supports help and version. Only the operations below stream. Check [permissions](ENVIRONMENT.md) before live work.

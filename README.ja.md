@@ -88,6 +88,8 @@ boombox-record --playlist "Mix"
 
 同じ新規作業フォルダで実行します。録音から始めても構いません。アルバム名はプレイリスト名、アルバムアーティストは選曲者（未設定なら `Various Artists`）。コンピレーションを有効にし、ディスク1/1、トラックは元の位置/総曲数にします。曲ごとのアーティスト、曲名、表紙を残します。選曲・再生範囲が変わった場合は新しい保存先を使ってください。同じ作業では初回に確定した名前を使います。原本は変更せず、タグのために再エンコードしません。M3U8は自動作成・更新せず、既存ファイルにも触れません。[詳細](PLAYLIST-SPEC.ja.md)を参照してください。
 
+タグが `mdta` 方式のM4Aは、区間指定の有無にかかわらずコンピレーションに書き出せません。原本と完成分は残ります。録音を再開する前に、書き出し分を含む完成音源と `.playlist-<ID>.json` をそろえてください。記録が失われたときは同じ作業のバックアップを復元するか、空の別フォルダでやり直します。
+
 ### 1. 曲順と書き出せる曲を確認する
 
 「ラジカセ用」を「ミュージック」で作ったプレイリスト名に置き換えます。
@@ -145,28 +147,24 @@ boombox-convert
 
 ### AACで保存したいとき
 
-同じ作業フォルダで `boombox-convert --aac` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
+`boombox-config --new Stereo` で形式 `aac`、ビットレート上限なし、無変換の追加形式なし、無変換のみ `n`、順序 `ascending`、実際の媒体名（例 `STEREO`）を設定します。既定の機器に192 kbpsの上限があると、フォルダを変えただけでは上限が残るため、機器ごとに設定を指定します。`boombox-convert --profile Stereo --dry-run` で確認し、`boombox-convert --profile Stereo` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
 
 どちらのモードでも無変換コピーではタグ・ジャケットも含めて元の内容を保ちます。復号ピークが0 dBFSを超えても警告だけで、音量は変えません。WAV・AIFFは対象外です。[形式別の処理と注意点](SD-CARD.ja.md)を参照してください。
 
 ### 機器に合わせる
 
-設定がない場合はMP3 VBR V0、媒体名 `SCR-B2`、昇順・階層維持です。例として、FLAC対応機でAAC・MP3もそのまま聴く場合は次のようにします。
-
-```sh
-boombox-convert --flac --passthrough aac,mp3
-(cd converted && boombox-writesd --volume MUSIC --flac --passthrough aac,mp3 --dry-run)
-```
+設定がない場合はMP3 VBR V0、媒体名 `SCR-B2`、昇順・階層維持です。機器ごとに別の作業フォルダを用意してください。
 
 AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `converted/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
 
-繰り返し使うときは `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。機器の説明書に合わせて上限を指定します。`HiRes` は設定の名前です。
+FLAC対応機の例では `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。例では上限を96 kHz・24 bit、順序を `ascending`、無変換のみを `n` にします。実際は機器の説明書に合わせてください。`HiRes` は設定の名前です。
 
 ```sh
 boombox-config --show HiRes
 boombox-config --register HiRes
+boombox-convert --profile HiRes --dry-run
 boombox-convert --profile HiRes
-(cd converted && boombox-writesd --profile HiRes --dry-run)
+(cd converted && boombox-writesd --profile HiRes --ascending --dry-run)
 ```
 
 `boombox-config --path` で保存先を確認できます。初回保存時に `~/.config/boombox-tools/config.json` を作ります。絶対パスの `XDG_CONFIG_HOME` があればその下の `boombox-tools/config.json` を使います。更新・削除・再導入でも設定は残ります。初期化は `boombox-config --reset` で確認後に行います。移行には[設定の書き出しと取り込み](CLI-SPEC.ja.md#個人設定)を使い、媒体は再確認してください。
@@ -182,30 +180,35 @@ boombox-convert --profile HiRes
 | デジタルオーディオプレーヤー（DAP）にSDカードを入れる | FLACは96 kHz・24 bitまで、AACとMP3にも対応 | 形式 `flac`、周波数上限96000、深度上限24、無変換に `aac,mp3` |
 | コンポでUSBメモリーを再生 | AAC-LCのM4A、アルバムごとにフォルダ分け | 形式 `aac`、順序 `ascending`。元のフォルダ構成を維持 |
 
-カーオーディオの例では、`boombox-config --new Car` を実行し、表の値とUSBメモリーの実際のボリューム名を入力します。無変換の追加形式は `-`、無変換のみは `n`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
+カーオーディオの例では、`boombox-config --new Car` を実行し、表の値とUSBメモリーの実際のボリューム名（例 `CAR`）を入力します。無変換の追加形式は `-`、無変換のみは `n`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
 
 ```sh
 boombox-config --show Car
 boombox-config --register Car
+boombox-convert --profile Car --dry-run
 boombox-convert --profile Car
-(cd converted && boombox-writesd --profile Car --dry-run)
+(cd converted && boombox-writesd --profile Car --ascending --dry-run)
 ```
 
 MP3の目標だけを192にすると、すでにある320 kbpsのMP3は無変換です。再生機器の制限が192なら上限も設定します。新規AACの目標は256 kbpsです。これより低い上限では別形式を選ぶか、条件を満たす既存音源だけを扱う無変換モードを使います。変換後の実測値が書き込み条件から外れた曲は失敗として保存しません。
 
 ### 3. SDカード・USBメモリーに書き込む
 
-**消去を承認するとSDカード・USBメモリー上の利用者データが隠し項目も含めて削除されます。** 必要なデータを退避し、専用のカードを用意してください。未設定なら書き込み先は `/Volumes/SCR-B2` です。先に `boombox-writesd --dry-run` で曲順と消去範囲を確認してください。
+**消去を承認するとSDカード・USBメモリー上の利用者データが隠し項目も含めて削除されます。** 必要なデータを退避し、専用のカードを用意してください。未設定なら書き込み先は `/Volumes/SCR-B2` です。下表の「計画確認」で、対象の媒体名、曲順と消去範囲を確認してください。
 
-先ほど表示された作業フォルダの `converted` をターミナルで開き、以下のどれか1つを実行します。すでにMP3がそろっていれば、そのフォルダから始められます。親から実行すると、元音源・旧 `work/`・`converted/` が一緒に選ばれることがあります。
+先ほど表示された作業フォルダの `converted` をターミナルで開き、機器と順序に合う行を1つ選びます。書き込み時は同じコマンドから `--dry-run` だけを外します。すでにMP3がそろっていれば、そのフォルダから始められます。親から実行すると、元音源・旧 `work/`・`converted/` が一緒に選ばれることがあります。
 
 0曲の場合は媒体を識別した後、媒体の内容を調べず終了します。コピー元に音源があるか、形式・上限・プロファイルが合っているか確認してください。対象がある場合は書き込み先の検査が始まります。既存の曲数が多いと時間がかかります。
 
-| 聴きたい順序 | 実行するコマンド | カード上の配置 |
+| 機器と形式 | 計画確認 | 確認後に書き込む |
 | --- | --- | --- |
-| 曲番号順 | `boombox-writesd` | フォルダごとに名前の昇順 |
-| 逆順 | `boombox-writesd --descending` | フォルダごとに名前の降順 |
-| 全曲シャッフル | `boombox-writesd --shuffle` | 全フォルダの曲に連番を付けてカード直下に集約 |
+| Car · MP3 | `boombox-writesd --profile Car --ascending --dry-run` | `boombox-writesd --profile Car --ascending` |
+| Car · MP3 | `boombox-writesd --profile Car --descending --dry-run` | `boombox-writesd --profile Car --descending` |
+| Car · MP3 | `boombox-writesd --profile Car --shuffle --dry-run` | `boombox-writesd --profile Car --shuffle` |
+| HiRes · FLAC + AAC/MP3 | `boombox-writesd --profile HiRes --ascending --dry-run` | `boombox-writesd --profile HiRes --ascending` |
+| Stereo · AAC | `boombox-writesd --profile Stereo --ascending --dry-run` | `boombox-writesd --profile Stereo --ascending` |
+
+`--ascending` はフォルダごとに昇順、`--descending` は降順です。`--shuffle` は全曲に連番を付けて媒体直下に置きます。実行のたびに並びが変わる場合があります。
 
 コピー元、コピー先、曲数、合計容量を確認してください。何も入力せずにReturnを押すと取り消せます。**毎回、表示された媒体名（既定は `SCR-B2`）を入力すると、再確認後に消去が始まります。** 処理が終わるまで媒体やコピー元の内容を変更・移動したり、媒体を抜いたりしないでください。承認後の追加や差し替えを検出したら停止します。途中で中断しても消去済みのデータは戻りません。再生順はお使いのラジカセでも確認してください。
 

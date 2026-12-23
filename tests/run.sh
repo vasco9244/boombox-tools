@@ -23,7 +23,7 @@ run_suite() {
         *) printf 'SUITE FAIL %s (exit %s)\n' "$1" "$code" >&2; failed=$((failed + 1)) ;;
     esac
 }
-for name in audio_conversion profiles cover audio_media import_foundation music_bridge file_import video_swift video_download video_lifecycle supervisor generation commands save sd_commands recursive_conversion mp3_peak mp3_peak_failures mp3_input aac conversion_integrity native_apps record_audio flat_output compilation playlist_output orphan_references orphan_tree orphans album_reconciliation collection_workflow source_format package_audio package language public_archive public_release events event_review event_media; do
+for name in audio_conversion profiles cover audio_media import_foundation music_bridge file_import video_swift video_download video_lifecycle supervisor generation commands save sd_commands recursive_conversion mp3_peak mp3_peak_failures mp3_input aac conversion_integrity native_apps record_audio flat_output compilation playlist_output playlist_recovery readme_profiles orphan_references orphan_tree orphans album_reconciliation collection_workflow source_format package_audio package language public_archive public_release events event_review event_media; do
     run_suite "test_$name"
 done
 if [[ "$failed" != 0 ]]; then

@@ -68,23 +68,26 @@ boombox-record --playlist "Mix"
 
 The playlist title becomes the album. The chosen compiler (default `Various Artists`) becomes album artist. Each file is marked as a compilation, disc 1 of 1 and its position out of the original count. Track artists, titles and artwork stay with each track. Original files stay untouched. Tagging does not re-encode audio. Keep the same directory and hidden state for the second step. Names stay fixed for this job. Use a fresh destination for changed order or playback bounds. No M3U8 is generated or updated. Existing lists are left alone.
 
+M4A with `mdta` tags cannot be exported to a compilation, even with a playback range. Original files and completed tracks remain intact. To resume, keep every completed track, including exports, with the original `.playlist-<ID>.json`. If the record is missing, restore the matching backup or start again in another empty folder.
+
 Skip recording if unnecessary. Otherwise [check the route](LIBRARY.md#record-playback), try `boombox-record --test --playlist "Mix"` and review the result before recording. Keep completed songs, session JSON, logs, hidden working files and completion records together. After interruption check `boombox-record --dry-run --resume "$session"` before `boombox-record --resume "$session"`, using the exact session path printed. Do not empty this directory between tasks. Only tracks exceeding the 24-bit range receive common attenuation. This cannot repair existing distortion.
 
 Export and recording try the same track for missing cover art. JPEG stays intact. PNG/WebP are converted to JPEG on white. Artwork failure alone warns and keeps audio. A changed staged file stops saving that track. Unchanged copies never repair missing pictures. Check access and repeat the producers in a fresh directory if necessary.
 
 ### Choose a device and convert
 
-Built-in settings use MP3 VBR V0, volume `SCR-B2` and ascending folders. Read the device manual for capacity, filesystem, folder depth, track limits, channel count, rates and formats. For a hypothetical MP3 player with a hard 192 kbps limit, use `boombox-config --new Car`, enter the actual volume name, MP3, 192 for both target and maximum, `-` for extra passthrough, n for copy only and ascending order. A target alone leaves existing 320 kbps MP3 untouched.
+Built-in settings use MP3 VBR V0, volume `SCR-B2` and ascending folders. Read the device manual for capacity, filesystem, folder depth, track limits, channel count, rates and formats. For a hypothetical MP3 player with a hard 192 kbps limit, use `boombox-config --new Car`, enter the actual volume name (for example `CAR`), MP3, 192 for both target and maximum, 48000 Hz as the limit, stereo, `-` for extra passthrough, n for copy only and ascending order. A target alone leaves existing 320 kbps MP3 untouched.
 
 ```bash
 boombox-config --show Car
-boombox-config --use Car
-boombox-convert --dry-run --profile Car
+boombox-convert --profile Car --dry-run
 boombox-convert --profile Car
-(cd ./converted && boombox-writesd --dry-run --profile Car)
+(cd ./converted && boombox-writesd --profile Car --ascending --dry-run)
 ```
 
-A player supporting 24-bit/96 kHz FLAC plus AAC and MP3 might use `boombox-convert --flac --max-bit-depth 24 --max-sample-rate 96000 --passthrough aac,mp3`. For AAC use `boombox-convert --aac` in a separate job. New AAC targets 256 kbps. Existing eligible AAC or MP3 of the requested kind is copied byte for byte. No MP3 to AAC or lossy to lossless conversion. New lossy encodes are decoded in full. Overshoots trigger retries from the original. Unchanged copies warn without attenuation.
+For a 24-bit/96 kHz player, create `boombox-config --new HiRes` with FLAC, limits of 24 bits and 96000 Hz, passthrough `aac,mp3` and the actual volume name (for example `MUSIC`). For an AAC player, create `boombox-config --new Stereo` with AAC, no bitrate cap, no extra passthrough and its own volume (for example `STEREO`). Choose ascending order and allow conversion. Use a separate working folder for each device. A different folder alone still inherits the default profile, including any 192 kbps cap.
+
+Preview with `boombox-convert --profile HiRes --dry-run` or `boombox-convert --profile Stereo --dry-run`. Use `boombox-convert --profile HiRes` or `boombox-convert --profile Stereo` for the corresponding device. New AAC targets 256 kbps. Existing eligible AAC or MP3 of the requested kind is copied byte for byte. No MP3 to AAC or lossy to lossless conversion. New lossy encodes are decoded in full. Overshoots trigger retries from the original. Unchanged copies warn without attenuation.
 
 Conversion scans M4A, MP3 and FLAC recursively and preserves relative paths under `converted/`. Existing outputs are skipped. Exclusion means a known incompatibility. Damaged input or a resulting file outside the limits is a failure. Inspect saved results and errors before writing. Top-level `work/` and `converted/` are skipped by conversion. Writing scans both if called from the parent.
 
@@ -92,7 +95,7 @@ Conversion scans M4A, MP3 and FLAC recursively and preserves relative paths unde
 
 ### Before a real write
 
-Use a dedicated, backed-up volume. Check the source, destination, order, count, capacity and erase scope. For mixed user data, bind the device by UUID using `boombox-config --register Car` first. Registration does not erase data. Only after checking, run `(cd ./converted && boombox-writesd --profile Car)`. **Typing the exact displayed volume name on each run authorizes erasure of all user data including hidden items**, except preserved top-level macOS directories. Press Return without typing to cancel. Never change inputs or swap media during a job. After a partial failure inspect the medium and backup. Automatic rollback is unavailable. See [card checks](SD-CARD.md).
+Use a dedicated, backed-up volume. Check the source, destination, order, count, capacity and erase scope. For mixed user data, bind the device by UUID using `boombox-config --register Car` first. Registration does not erase data. For other devices, substitute the matching profile when registering. **Typing the exact displayed volume name on each run authorizes erasure of all user data including hidden items**, except preserved top-level macOS directories. Press Return without typing to cancel. Never change inputs or swap media during a job. After a partial failure inspect the medium and backup. Automatic rollback is unavailable. See [card checks](SD-CARD.md).
 
 ## Commands
 
@@ -119,6 +122,14 @@ Report successes and problems in [GitHub Issues](https://github.com/vasco9244/bo
 
 [GPL-3.0-or-later](LICENSE) · [Acknowledgements](THIRD_PARTY_NOTICES.md)
 
-### Alternative write previews
+### Preview and write from `converted/`
 
-From inside converted/ use `boombox-writesd --dry-run --volume MUSIC --descending` to check reverse order on a dedicated medium named MUSIC. Use `--shuffle` instead of `--descending` to inspect a flat numbered plan. A new shuffle may have a different order. Always check the actual destination, selection and erasure warning again.
+Choose **one row** for your device. Run the preview first. Check the displayed volume and order, then run the command in the last column only if you intend to erase and replace the contents. Keep the same options and remove only `--dry-run`. Ascending and descending keep folders. Shuffle numbers all tracks in the root and can produce a different sequence on each run.
+
+| Device and format | Preview | Write after confirmation |
+| --- | --- | --- |
+| Car · MP3 | `boombox-writesd --profile Car --ascending --dry-run` | `boombox-writesd --profile Car --ascending` |
+| Car · MP3 | `boombox-writesd --profile Car --descending --dry-run` | `boombox-writesd --profile Car --descending` |
+| Car · MP3 | `boombox-writesd --profile Car --shuffle --dry-run` | `boombox-writesd --profile Car --shuffle` |
+| HiRes · FLAC + AAC/MP3 | `boombox-writesd --profile HiRes --ascending --dry-run` | `boombox-writesd --profile HiRes --ascending` |
+| Stereo · AAC | `boombox-writesd --profile Stereo --ascending --dry-run` | `boombox-writesd --profile Stereo --ascending` |

@@ -132,7 +132,8 @@ bb_translate() {
         'SUMMARY コピー完了: %s曲\n') bb_format='SUMMARY Copies verified %s\n' ;;
         'ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n') bb_format='ERROR Stopped at line %s. Removed and copied items are not rolled back. Recheck the medium.\n' ;;
         'ERROR 消去前に処理を中止しました。\n') bb_format='ERROR Stopped before erasure.\n' ;;
-        'INFO 旧 work/ はそのまま残ります。書き込み前に converted/ 内の既存音源も確認してください。\n') bb_format='INFO Old work/ remains. Review existing audio in converted/ before writing.\n' ;;
+        'INFO 旧 work/ はそのまま残ります。\n') bb_format='INFO Old work/ remains.\n' ;;
+        'INFO 書き込み前に converted/ 内の既存音源も確認してください。\n') bb_format='INFO Review existing audio in converted/ before writing.\n' ;;
         'INFO 媒体は変更していません。\n') bb_format='INFO Medium unchanged.\n' ;;
         'INFO %s / プロファイル %s / 形式 %s\n') bb_format='INFO %s / profile %s / format %s\n' ;;
         '事前確認') bb_format='Preview' ;;

@@ -46,6 +46,37 @@ LC_ALL=fr_FR.UTF-8 "$cfg" --help | cmp - japanese
 "$cfg" --clear-language
 reject "$cfg" --language xx
 reject "$cfg" --verbose --quiet --help
+# A leading --events commits the launcher to a complete failure stream,
+# including when it cannot parse the requested language or detail level.
+common_failure() {
+    local entry=$1 lang=$2 option=$3
+    shift 3
+    reject "$entry" --events "$@"
+    [[ $(wc -l <out) -eq 3 ]]
+    jq -es --arg command "${entry##*/}" --arg lang "$lang" --arg option "$option" '
+        .[0].run_id as $id |
+        ($id|length)>0 and all(.[]; .command==$command and .schema_version=="2.0" and .run_id==$id)
+        and map(.seq)==[1,2,3] and map(.type)==["started","error","result"]
+        and .[0].data.operation=="invalid"
+        and (.[1].data | .code=="usage.invalid" and .retryable==false
+             and (.message|contains($option)) and ((.message|test("[ぁ-んァ-ヶ一-龯]"))==($lang=="ja")))
+        and (.[-1].data | .status=="failed" and .reason=="usage.invalid" and .exit_code==2
+             and .artifacts==[] and .counts=={})' out >/dev/null
+}
+for entry in "$bin"/boombox-{config,convert,export,record,tracks,writesd}; do
+    for lang in ja en; do
+        if [[ $lang == en ]]; then locale=en_US.UTF-8; else locale=ja_JP.UTF-8; fi
+        LC_ALL=$locale common_failure "$entry" "$lang" --language --language xx --dry-run
+        LC_ALL=$locale common_failure "$entry" "$lang" --quiet --quiet --verbose --dry-run
+    done
+    reject "$entry" --language xx --dry-run
+    [[ ! -s out && $(cat err) == 'ERROR --language auto / ja / en' ]]
+    reject "$entry" --quiet --verbose --dry-run
+    [[ ! -s out && $(cat err) == 'ERROR --quiet / --verbose' ]]
+done
+common_failure "$cfg" ja --language --language
+common_failure "$cfg" en --language --language en --language ja
+common_failure "$cfg" en --verbose --language en --verbose --verbose
 # A missing translation falls back to Japanese without hiding the failure.
 cp -Rp "$pkg" limited
 mv limited/Resources/messages.en.json messages-en
@@ -81,6 +112,12 @@ for lang in ja en; do
         run >empty 2>empty.err
         [[ ! -s empty ]]
         grep 'SUMMARY 0' empty.err
+        if [[ $lang == en ]]; then
+            names='Check names' legacy='Old work/ remains' existing='Review existing audio in converted/'
+        else
+            names=保存名確認 legacy='旧 work/ はそのまま残ります' existing='converted/ 内の既存音源も確認'
+        fi
+        if grep -Fq "$legacy" empty.err; then exit 1; fi
         ffmpeg -v error -nostdin -f lavfi -i 'sine=duration=0.15' -c:a flac '1.flac'
         mkdir converted
         echo keep >converted/1.mp3
@@ -96,6 +133,30 @@ for lang in ja en; do
         if grep -q '^INFO \[' quiet; then exit 1; fi
         grep '^SUMMARY ' quiet
         ffmpeg -v error -nostdin -i 'converted/2 日本 "語".mp3' -map 0:a -c copy -f hash -hash sha256 - >audio
+        # Both names must be checked, even when only one output is new.
+        cp 1.flac converted/1.flac
+        run --flac >out 2>names.log
+        [[ ! -s out && $(grep -Fxc "INFO [2/2] $names" names.log) == 1 ]]
+        [[ $(grep -c '^INFO \[1/1\]' names.log) == 2 ]]
+        grep '^SUMMARY .*1.*1.*0' names.log
+        grep -Fq "$existing" names.log
+        if grep -Fq "$legacy" names.log || grep -Eq $'\033|\r' names.log; then exit 1; fi
+        mkdir WoRk
+        /usr/bin/script -q tty.log /bin/bash -c 'test -t 2 && "$1" --language "$2" --flac --dry-run' \
+            _ "$bin/boombox-convert" "$lang" </dev/null >/dev/null
+        [[ $(grep -Fc "INFO [2/2] $names" tty.log) == 1 && $(grep -Fc "$legacy" tty.log) == 1 ]]
+        "$bin/boombox-convert" --events --language "$lang" --quiet --flac --dry-run >events 2>diagnostics
+        if grep -Fq "$names" diagnostics; then exit 1; fi
+        jq -es '[.[] | select(.type=="progress" and .data.stage=="names") | [.data.completed,.data.total]]
+                 == [[0,2],[2,2]] and .[-1].type=="result" and .[-1].data.exit_code==0' events >/dev/null
+        # All excluded: the start and end of name checking coincide.
+        mkdir excluded
+        cp 'converted/2 日本 "語".mp3' excluded/only.mp3
+        cd excluded
+        "$bin/boombox-convert" --events --language "$lang" --flac --dry-run >events 2>diagnostics
+        [[ $(grep -Fxc "INFO [0/0] $names" diagnostics) == 1 ]]
+        jq -es '[.[] | select(.type=="progress" and .data.stage=="names") | [.data.completed,.data.total]]
+                 == [[0,0]] and .[-1].data.reason=="all_excluded"' events >/dev/null
     )
 done
 cmp config-en config-ja

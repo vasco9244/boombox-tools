@@ -39,7 +39,15 @@ case $(/usr/bin/jq -r .dry_run <<< "$settings") in
     false) dry=0 ;;
     *) notify reject config.invalid "$(bb_text '保存の有無を確認できません')"; exit 2 ;;
 esac
-bb_print 'INFO 旧 work/ はそのまま残ります。書き込み前に converted/ 内の既存音源も確認してください。\n' >&2
+for legacy in ./[Ww][Oo][Rr][Kk]; do
+    if [[ ! -L $legacy && -d $legacy ]]; then
+        bb_print 'INFO 旧 work/ はそのまま残ります。\n' >&2
+        break
+    fi
+done
+if [[ ! -L ./converted && -d ./converted ]]; then
+    bb_print 'INFO 書き込み前に converted/ 内の既存音源も確認してください。\n' >&2
+fi
 bb_settings "$settings" >&2
 # Only replay validated selection options. Never run the suggested command.
 show_next_step() {
@@ -465,7 +473,6 @@ verify_transfer() {
     bb_progress verify "$verified" "$targets" >&2
     notify progress verify "$verified" "$targets" tracks
 }
-notify progress names "$count" "$count" items
 converted=0 skipped=0 verified=0 targets=0
 # Freeze the amount of new work after name and permission checks. A late
 # conflict must not turn a skip into a newly saved track or inflate progress.
@@ -482,6 +489,10 @@ for ((i=0; i<count; i++)); do
         targets=$((targets+1))
     fi
 done
+if (( count > 0 )); then
+    bb_progress names "$count" "$count" >&2
+    notify progress names "$count" "$count" items
+fi
 if (( ! dry )); then
     notify progress convert 0 "$targets" tracks
     notify progress verify 0 "$targets" tracks

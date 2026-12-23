@@ -7,21 +7,31 @@ name=${entry##*/}
 # leading options. In particular, a track title or a value is never rewritten.
 locale_hint=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
 BOOMBOX_DETAIL=normal
-requested= saved= event_prefix=0
+requested= saved= common_error= event_prefix=0
 if [[ ${1:-} == --events ]]; then event_prefix=1; shift; fi
 while (( $# )); do
     case $1 in
         --language)
-            if [[ -n $requested || $# -lt 2 ]]; then echo 'ERROR --language auto / ja / en' >&2; exit 2; fi
-            case $2 in auto|ja|en) requested=$2 ;; *) echo 'ERROR --language auto / ja / en' >&2; exit 2 ;; esac
+            if [[ -n $requested || $# -lt 2 ]]; then common_error=language; break; fi
+            case $2 in auto|ja|en) requested=$2 ;; *) common_error=language; break ;; esac
             shift 2 ;;
         --verbose|--quiet)
-            if [[ $BOOMBOX_DETAIL != normal ]]; then echo 'ERROR --quiet / --verbose' >&2; exit 2; fi
+            if [[ $BOOMBOX_DETAIL != normal ]]; then common_error=detail; break; fi
             BOOMBOX_DETAIL=${1#--}; shift ;;
         *) break ;;
     esac
 done
-if (( event_prefix )); then set -- --events "$@"; fi
+# Keep ordinary usage errors on stderr. For events, resolve the language
+# and use the same stream writer as other invalid invocations.
+if (( event_prefix )); then
+    set -- --events "$@"
+elif [[ -n $common_error ]]; then
+    case $common_error in
+        language) echo 'ERROR --language auto / ja / en' >&2 ;;
+        detail) echo 'ERROR --quiet / --verbose' >&2 ;;
+    esac
+    exit 2
+fi
 base=${XDG_CONFIG_HOME:-}
 [[ $base == /* ]] || base=${HOME:-}/.config
 config="$base/boombox-tools/config.json"
@@ -69,7 +79,9 @@ done
 if (( events )); then
     case $name in
         boombox-tracks|boombox-record|boombox-export|boombox-config|boombox-convert|boombox-writesd)
-            if (( invalid )); then exec "$package/libexec/boombox-config" invalid "${name#boombox-}"; fi
+            if [[ -n $common_error ]] || (( invalid )); then
+                exec "$package/libexec/boombox-config" invalid "${name#boombox-}" "$common_error"
+            fi
             set -- --events "$@" ;;
         *) failure 'この操作は逐次出力に未対応です' 'Events are unavailable for this operation.'; exit 2 ;;
     esac
