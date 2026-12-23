@@ -124,13 +124,15 @@ final class PlaylistOutput {
     private func preflight(_ state: State, saved: Bool, validate: Validation?) throws {
         let (copies, _) = try readCopies()
         var completed = state.completed
+        var checkedPending = Set<String>()
         for (number, pending) in copies.pending {
             let file = directory.appendingPathComponent(pending.filename)
             guard let stamp = try read(file)?.stamp else { continue } // not published
             try checkPending(pending, number: number, stamp: stamp, prior: completed[number])
+            checkedPending.insert(number)
             completed[number] = pending.entry
         }
-        for entry in completed.values {
+        for (number, entry) in completed {
             try cancellation.check()
             let file = directory.appendingPathComponent(entry.filename)
             if validate != nil {
@@ -138,10 +140,10 @@ final class PlaylistOutput {
                     throw Failure(message: ui("完成済み録音が欠落・変更されています: \(entry.filename)"))
                 }
             }
-            // Prior development builds could hash a movie containing both
-            // indexed mdta values and newly appended iTunes tags.
-            if let attrs = try info(file), attrs.st_size > 0 {
-                try compilation.checkLayout(file)
+            // Pending copies have already passed checkPending above.
+            if !checkedPending.contains(number), let attrs = try info(file), attrs.st_size > 0,
+               let ordinal = Int(number) {
+                try compilation.verifyCompleted(file, ordinal: ordinal)
             }
         }
         try validate?(saved ? state.compilation : nil, completed)
@@ -207,17 +209,17 @@ final class PlaylistOutput {
 
     // Check all occurrences, including the exporter's tracks and other ranges.
     // A valid but older (even empty) checkpoint cannot account for later files.
-    func checkUnclaimedAudio(_ completed: [String: Entry], accountedFor: Set<String> = [],
-                             requireHistory: Bool = false) throws {
+    func checkUnclaimedAudio(_ completed: [String: Entry], accountedFor recovered: Set<String> = [],
+                             firstExportDestinations: Set<String>? = nil) throws {
         var folder = stat()
         if lstat(directory.path, &folder) != 0 {
             if errno == ENOENT { return }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        // A first export handles unrelated name conflicts per item. If its
-        // shared state is missing, a known old name is not such a conflict,
-        // even if it is also one of today's proposed destinations.
-        let known = Set(completed.values.map(\.filename)).union(requireHistory ? [] : accountedFor)
+        // Only a first export can treat new destination names as per-item
+        // collisions. On continuation, only verified recordings may augment
+        // the checkpoint, never the filenames proposed for a new export.
+        let known = Set(completed.values.map(\.filename)).union(recovered)
         let names = Set(stems.map { $0.lowercased() })
         let audio: Set<String> = ["m4a","mp4","mp3","aac","wav","aif","aiff","aifc","caf","flac","alac"]
         let contents = try FileManager.default.contentsOfDirectory(atPath: directory.path)
@@ -226,10 +228,10 @@ final class PlaylistOutput {
         }
         guard !unknown.isEmpty else { return }
         let prior = try priorStems(in: contents)
-        if requireHistory && prior.isEmpty { return }
+        if firstExportDestinations != nil && prior.isEmpty { return }
         for name in unknown {
             let stem = (name as NSString).deletingPathExtension.lowercased()
-            if prior.contains(stem) || (names.contains(stem) && !accountedFor.contains(name)) {
+            if prior.contains(stem) || (names.contains(stem) && firstExportDestinations?.contains(name) != true) {
                 throw Failure(message: ui("完成記録と照合できない音源があります: \(clean(name))。元の .playlist-\(id).json を復元するか、別の空の保存先を指定してください"))
             }
         }

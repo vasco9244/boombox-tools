@@ -401,3 +401,56 @@ call record --playlist-id AB --output unrelated >out 2>err
 jq -e '.compilation.artist=="New" and (.completed|keys)==["002"]' unrelated/.playlist-AB.json >/dev/null
 cmp fixture/A.m4a 'unrelated/001 Other.m4a'
 echo 'PASS sample, foreign order sheet and unrelated audio do not establish a compilation after a title change'
+
+# Restore a real empty checkpoint from an earlier run. The stale file is
+# exactly today's export destination, but it was saved under another artist.
+# A per-item collision here would still let the exporter publish track 003.
+jq '.[0].tracks += [{id:"C",title:"Three",file:"C.m4a",seconds:1}]' pair.json > fixture/catalog.json
+dir=rewound
+state="$dir/.playlist-AB.json"
+artist First
+mv fixture/B.m4a hold/B.m4a
+rc=0
+call record --playlist-id AB --output "$dir" >out 2>err || rc=$?
+[[ $rc == 1 && ! -e fixture/C.m4a ]]
+jq -e '.completed=={} and .compilation.artist=="First"' "$state" >/dev/null
+mv "$state" first-empty
+mv hold/B.m4a fixture/B.m4a
+artist Second
+call export --playlist-id AB --output "$dir"
+jq -e '(.completed|keys)==["001"] and .compilation.artist=="Second"' "$state" >/dev/null
+mv "$state" second-current
+cp first-empty "$state"
+cp fixture/A.m4a fixture/C.m4a
+reject "$dir" export --dry-run --playlist-id AB --output "$dir"
+grep -Fq '001 One.m4a' err
+reject "$dir" export --playlist-id AB --output "$dir"
+grep -Fq '.playlist-AB.json' err
+[[ ! -e "$dir/003 Three.m4a" ]]
+cmp "$state" first-empty
+
+# The matching checkpoint permits the next copy, without replacing 001.
+cp second-current "$state"
+artist Third
+shasum -a 256 "$dir/001 One.m4a" > keep-one
+call export --dry-run --playlist-id AB --output "$dir" >out 2>err
+grep -Fq '001 SKIP One' out
+grep -Fq '003 COPY Three' out
+"$bin/boombox-export" --events --language en --self-test-catalog "$fixture" \
+    --playlist-id AB --output "$dir" >out 2>err
+jq -es '.[-1].data | .status=="success" and .counts=={saved:1,skipped:2} and
+    .summary.playlist_ordinals==[1,3] and (.artifacts|length)==1' out >/dev/null
+shasum -a 256 -c keep-one >/dev/null
+jq -e '(.completed|keys)==["001","003"] and .compilation.artist=="Second"' "$state" >/dev/null
+ffprobe -v error -show_entries format_tags=album_artist -of json "$dir/003 Three.m4a" |
+    jq -e '.format.tags.album_artist=="Second"' >/dev/null
+
+# In a fresh destination an unrelated collision is still a per-item error.
+mkdir first-collision
+cp fixture/B.m4a 'first-collision/001 One.m4a'
+rc=0
+call export --playlist-id AB --output first-collision >out 2>err || rc=$?
+[[ $rc == 1 && -s 'first-collision/003 Three.m4a' ]]
+cmp fixture/B.m4a 'first-collision/001 One.m4a'
+jq -e '(.completed|keys)==["003"]' first-collision/.playlist-AB.json >/dev/null
+echo 'PASS stale checkpoint blocks unclaimed export destinations, verified partial export resumes successfully, first-run collisions stay per item'

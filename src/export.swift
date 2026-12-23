@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 import iTunesLibrary
 
 struct Failure: LocalizedError {
@@ -24,38 +25,71 @@ func writeLogRow(_ fields: [String], to handle: FileHandle) throws {
     let line = fields.map(clean).joined(separator: "\t") + "\n"
     try handle.write(contentsOf: Data(line.utf8))
 }
-// The metadata reader and FFmpeg share a seekable open file. Never reopen
-// the selected path to fetch the packets after reading the original tags.
+// An open source descriptor pins the inode, but not its bytes. Feed the tag
+// reader and FFmpeg the same private snapshot, even during an in-place edit.
 private final class TrimInput {
     let url: URL
     let handle: FileHandle
+    private let source: FileHandle
     private let original: stat
-    private let digest: String
+    private let digest: SHA256.Digest
 
-    init(_ url: URL) throws {
+    init(_ url: URL, shouldCancel: () -> Bool) throws {
         self.url = url
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        source = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
         original = info
-        digest = try Events.hash(url.path)
-        try check()
+
+        // Unlink before writing any audio. Only the read-only descriptor
+        // survives initialization. No cleanup path is needed on cancellation.
+        let path = fm.temporaryDirectory.appendingPathComponent(".boombox-trim-" + UUID().uuidString).path
+        let out = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+        guard out >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
+        let reader = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        let removed = unlink(path) == 0
+        guard reader >= 0 else { throw POSIXError(.EIO) }
+        handle = FileHandle(fileDescriptor: reader, closeOnDealloc: true)
+        var a = stat(), b = stat()
+        guard removed, fstat(out, &a) == 0, fstat(reader, &b) == 0, a.st_nlink == 0,
+              a.st_dev == b.st_dev, a.st_ino == b.st_ino else { throw POSIXError(.EIO) }
+        digest = try Self.read(source, size: info.st_size, copyTo: writer, shouldCancel: shouldCancel)
+        try writer.close()
+        guard fstat(reader, &b) == 0, b.st_size == info.st_size else { throw POSIXError(.EIO) }
+        try check(shouldCancel)
     }
 
-    func check(verifyBytes: Bool = false) throws {
+    private static func read(_ file: FileHandle, size: off_t, copyTo writer: FileHandle? = nil,
+                             shouldCancel: () -> Bool) throws -> SHA256.Digest {
+        try file.seek(toOffset: 0)
+        var hash = SHA256(), remaining = size
+        while remaining > 0 {
+            if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+            guard let bytes = try file.read(upToCount: min(Int(remaining), 262144)), !bytes.isEmpty
+            else { throw POSIXError(.ESTALE) }
+            try writer?.write(contentsOf: bytes)
+            hash.update(data: bytes)
+            remaining -= off_t(bytes.count)
+        }
+        return hash.finalize()
+    }
+
+    // Check the pinned original, not a second open of a possibly swapped path.
+    // ctime is not a content version. Even a restored mtime must not hide edits.
+    func check(_ shouldCancel: () -> Bool) throws {
         func matches(_ current: stat) -> Bool {
             current.st_dev == original.st_dev && current.st_ino == original.st_ino &&
             current.st_size == original.st_size &&
             current.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec &&
-            current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec &&
-            current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec &&
-            current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec
+            current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec
         }
         var file = stat(), path = stat()
-        guard fstat(handle.fileDescriptor, &file) == 0, matches(file),
-              !verifyBytes || (try? Events.hash(url.path)) == digest,
+        guard fstat(source.fileDescriptor, &file) == 0, matches(file),
+              try Self.read(source, size: original.st_size, shouldCancel: shouldCancel) == digest,
+              fstat(source.fileDescriptor, &file) == 0, matches(file),
               lstat(url.path, &path) == 0, matches(path) else {
             throw Failure(message: ui("読み取り中にファイルが変わりました: \(url.lastPathComponent)"))
         }
@@ -82,7 +116,6 @@ private func trimCopy(_ track: Track, input: TrimInput, destination: URL, log: U
     process.arguments = args
     let handle = try newExportLog(at: log)
     defer { try? handle.close() }
-    try input.check()
     process.standardInput = input.handle
     process.standardOutput = FileHandle.nullDevice
     process.standardError = handle
@@ -161,12 +194,12 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
                 try validateBounds(plan.track)
                 var originalItems: Data?
-                let input = plan.track.needsTrim ? try TrimInput(source) : nil
+                let input = plan.track.needsTrim ? try TrimInput(source, shouldCancel: shouldCancel) : nil
                 if let input {
                     originalItems = try playlist?.compilation.checkLayout(source, preserveItems:true, input:input.handle)
                     try trimCopy(plan.track, input: input, destination: staged,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
-                    try input.check(verifyBytes: true)
+                    try input.check(shouldCancel)
                     reason = plan.track.trimDescription
                 } else { try fm.copyItem(at: source, to: staged) }
                 entry = try Cover.update(staged, ext:destination.pathExtension, id:plan.track.id, load:{
@@ -185,7 +218,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 // A second export or recorder may have published this name while we copied.
                 func publishAudio() throws {
                     if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
-                    try input?.check()
+                    try input?.check(shouldCancel)
                     var current = stat()
                     guard lstat(staged.path, &current) == 0, current.st_mode & S_IFMT == S_IFREG,
                           current.st_dev == entry.st_dev, current.st_ino == entry.st_ino, current.st_nlink == 1,
@@ -680,33 +713,43 @@ func run() throws {
     try exportTracks(tracks, collection: "\(selected.kind.label): \(selected.name)", playlistID: selected.kind == .playlist ? selected.id : nil, playlistName:selected.name, to: destination, dryRun: dryRun)
 }
 func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, playlistName:String, to output: URL, dryRun: Bool) throws {
-    let plans = try makePlans(tracks)
-    if let e = Events.active {
-        e.progress("inspect",plans.count,plans.count,"tracks")
-        for (i,p) in plans.enumerated() {
-            try cancellation.check()
-            e.trackPlan(i+1,p.track.id,p.track.title,p.source == nil ? "skip":"export",p.reasonCode)
-        }
-    }
-    for plan in plans where plan.source != nil { try validateBounds(plan.track) }
-    report(ui("INFO \(collection) / 対象曲数: \(plans.count)"))
-    if UIMessage.verbose && Events.active == nil {
-        for plan in plans {
-            report("INFO [\(plan.number)] ID \(clean(plan.track.id)) / \(plan.reasonCode) / \(clean(plan.filename))")
-        }
-    }
+    let proposed = try makePlans(tracks)
+    for plan in proposed where plan.source != nil { try validateBounds(plan.track) }
+    report(ui("INFO \(collection) / 対象曲数: \(proposed.count)"))
     let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: playlistName, tracks: tracks, output: output) }
     var validate: PlaylistOutput.Validation?
+    var verified = [String: PlaylistOutput.Entry]()
     if let playlist {
-        // The copier reports collisions at its own destinations per item
-        // without overwriting them. It must not overlook an earlier recording.
-        let destinations = Set(plans.filter { $0.source != nil }.map(\.filename))
+        let destinations = Set(proposed.filter { $0.source != nil }.map(\.filename))
         validate = { saved, completed in
-            try playlist.checkUnclaimedAudio(completed, accountedFor: destinations, requireHistory: saved == nil)
+            try playlist.checkUnclaimedAudio(completed, firstExportDestinations: saved == nil ? destinations : nil)
+            verified = completed
         }
     }
+    func checkedPlans() throws -> [Plan] {
+        // A partial export can continue with the missing copies. An entirely
+        // repeated export retains the existing per-file collision behaviour.
+        let continuing = !verified.isEmpty && proposed.contains { $0.source != nil && verified[$0.number] == nil }
+        var plans = proposed
+        for (index, plan) in proposed.enumerated() {
+            try cancellation.check()
+            if continuing, plan.source != nil, verified[plan.number]?.filename == plan.filename {
+                plans[index] = Plan(number: plan.number, track: plan.track, source: nil,
+                                    filename: plan.filename, reason: ui("照合済み"), protection: plan.protection,
+                                    recordingProtection: plan.recordingProtection, reasonCode: "output.exists")
+            }
+            let p = plans[index]
+            Events.active?.trackPlan(index+1,p.track.id,p.track.title,p.source == nil ? "skip":"export",p.reasonCode)
+            if UIMessage.verbose && Events.active == nil {
+                report("INFO [\(p.number)] ID \(clean(p.track.id)) / \(p.reasonCode) / \(clean(p.filename))")
+            }
+        }
+        return plans
+    }
+    Events.active?.progress("inspect",proposed.count,proposed.count,"tracks")
     if dryRun {
         try playlist?.preview(validate: validate)
+        let plans = try checkedPlans()
         report(ui("INFO コピーは行いません。番号は選択した対象全体の通し番号です。"))
         for plan in plans {
             if let e = Events.active {
@@ -721,7 +764,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
         return
     }
     try withPlaylist(playlist, validate: validate) {
-        let counts = try copyPlans(plans, to: output, playlist: playlist)
+        let counts = try copyPlans(checkedPlans(), to: output, playlist: playlist)
         report(ui("SUMMARY コピー \(counts.0)曲 / スキップ \(counts.1)曲 / コピー失敗 \(counts.2)曲"))
         if counts.2 > 0 { throw Failure(message: ui("コピー失敗の詳細は上記のログを確認してください")) }
     }

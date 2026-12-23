@@ -41,7 +41,7 @@ boombox-export --collection-folder --output "$parent" --album-id "$album_id"
 boombox-record --collection-folder --output "$parent" --album-id "$album_id"
 ```
 
-Choose the same parent and grouping each time. Check the printed directory. Separators and Unicode line breaks are made safe in filenames. New output never clears previous work. Keep numbered songs with playlist-order-*.json, export-log-*.tsv and any per-track trim logs. Name conflicts fail individually. Whole files are copied when no range is set. FFmpeg stream-copy trims configured ranges at packet boundaries, without silence detection. Empty output and unsupported trims fail. FLAC is supported whole only. Protected and .movpkg files are skipped. Missing pictures are sought on the same track. JPEG remains intact and PNG/WebP become JPEG on white. A warning alone keeps audio. Changed staged files cannot become completed outputs. Repeat in a fresh directory if a cover needs repair.
+Choose the same parent and grouping each time. Check the printed directory. Separators and Unicode line breaks are made safe in filenames. New output never clears previous work. Keep numbered songs with playlist-order-*.json, export-log-*.tsv and any per-track trim logs. When a partial playlist still has tracks to export, verified copies with the same names are skipped. Repeating an export with no new copies still reports name conflicts. On the first export, unrelated name conflicts fail individually. During a playlist continuation, an unmatched numbered track stops the export before any new copies. Whole files are copied when no range is set. FFmpeg stream-copy trims configured ranges at packet boundaries, without silence detection. Empty output and unsupported trims fail. FLAC is supported whole only. Protected and .movpkg files are skipped. Missing pictures are sought on the same track. JPEG remains intact and PNG/WebP become JPEG on white. A warning alone keeps audio. Changed staged files cannot become completed outputs. Repeat in a fresh directory if a cover needs repair.
 
 ### Take a playlist with you as one album
 
@@ -55,7 +55,9 @@ boombox-record --playlist "Mix"
 
 The playlist title becomes the album. The chosen compiler (default `Various Artists`) becomes album artist. Each file is marked as a compilation, disc 1 of 1 and its position out of the original count. Track artists, titles and artwork stay with each track. Original files stay untouched. Tagging does not re-encode audio. Keep the same directory and hidden state for the second step. Names stay fixed for this job. Use a fresh destination for changed order or playback bounds. No M3U8 is generated or updated. Existing lists are left alone.
 
-Avoid editing or replacing a source during a trim. A detected change stops that track from being saved. Keep order sheets and sessions so that earlier filenames can be checked after title edits. Keep `.playlist-<ID>.json` with its audio, even after a sample. If a numbered track cannot be matched to its record, restore the matching audio and records together or start in an empty folder.
+Playlist MP3 exports contain one `TCMP=1` compilation flag. Conflicting flags on earlier exports stop continuation and leave those files untouched. MP3 passthrough in the converter still copies the complete file unchanged.
+
+Allow temporary space for one full source track when trimming. Avoid editing or replacing the source. The tag reader and FFmpeg share a private copy. A change to attributes alone triggers a content check. A replacement or a change to the audio file’s bytes or modification time stops that track from being saved. Keep order sheets and sessions so that earlier filenames can be checked after title edits. Keep `.playlist-<ID>.json` with its audio, even after a sample. If a numbered track cannot be matched to its record, restore the matching audio and records together or start in an empty folder.
 
 See [verified occurrences and recovery](PLAYLIST-SPEC.md).
 

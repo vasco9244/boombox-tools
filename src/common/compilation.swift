@@ -65,7 +65,7 @@ struct Compilation: Codable, Equatable {
 
     func verifyRecording(_ file: URL, ordinal: Int) throws {
         try checkLayout(file)
-        do { try verifyMovie(file, ordinal) }
+        do { try verifyTags(file, ordinal, demuxer: "mov") }
         catch {
             try cancellation.check()
             throw Failure(message:ui("録音済み音源のコンピレーションタグを確認できません: \(file.lastPathComponent)。元の音源と記録を復元するか、別の空の保存先を指定してください"))
@@ -74,7 +74,7 @@ struct Compilation: Codable, Equatable {
 
     // Rewriting twice cannot detect a second source of metadata. Check what an
     // independent demuxer actually reads from the unpublished file instead.
-    private func verifyMovie(_ file:URL, _ ordinal:Int) throws {
+    private func verifyTags(_ file:URL, _ ordinal:Int, demuxer:String) throws {
         let name = "ffprobe"
         let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator:":")
         guard let probe = paths.lazy.filter({ $0.hasPrefix("/") })
@@ -83,7 +83,7 @@ struct Compilation: Codable, Equatable {
             throw Failure(message:ui("\(name)が必要です。Homebrew等でFFmpegを導入してください"))
         }
         let output = try ImportProcesses.output(probe, [
-            "-v","quiet","-protocol_whitelist","file","-format_whitelist","mov",
+            "-v","quiet","-protocol_whitelist","file","-format_whitelist",demuxer,
             "-show_entries","format_tags=album,album_artist,compilation,track,disc","-of","json","-i",file.path
         ], timeout:15, cancelled:{ cancellation.requested })
         let expected = ["album":album,"album_artist":artist,"compilation":"1","track":"\(ordinal)/\(count)","disc":"1/1"]
@@ -92,8 +92,45 @@ struct Compilation: Codable, Equatable {
         else { throw Cover.Issue.invalid }
     }
 
-    private func id3(_ data:Data, _ position:Int) throws -> Data {
+    // FFmpeg can serialize a field as a user-defined text frame (for
+    // example TXXX:TCMP). It can then mask the native frame on readback.
+    // Inspect only the description. Preserve unrelated frames byte for byte.
+    private static func userText(_ payload: Data) throws -> (name: String, value: Data, codec: String.Encoding) {
+        guard let encoding = payload.first else { throw Cover.Issue.invalid }
+        let codec: String.Encoding
+        let width: Int
+        switch encoding {
+        case 0: codec = .isoLatin1; width = 1
+        case 1: codec = .utf16; width = 2
+        case 2: codec = .utf16BigEndian; width = 2
+        case 3: codec = .utf8; width = 1
+        default: throw Cover.Issue.unsupported
+        }
+        let start = payload.startIndex + 1
+        var end = start
+        while end + width <= payload.endIndex {
+            if payload[end] == 0 && (width == 1 || payload[end + 1] == 0) {
+                guard let name = String(data: payload[start..<end], encoding: codec) else {
+                    throw Cover.Issue.invalid
+                }
+                let value = payload[(end + width)...]
+                // Some v2.3 writers place the byte order mark on the
+                // description only. Respect the same byte order for its value.
+                let inheritLE = encoding == 1 && payload[start..<end].starts(with: [255,254]) &&
+                    !value.starts(with: [255,254]) && !value.starts(with: [254,255])
+                return (name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+                        value, inheritLE ? .utf16LittleEndian : codec)
+            }
+            end += width
+        }
+        throw Cover.Issue.invalid
+    }
+
+    private func id3(_ data:Data, _ position:Int, checkingLegacy: Bool = false) throws -> Data {
         let tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
+        let aliases: Set<String> = ["ALBUM","ALBUM ARTIST","ALBUMARTIST","ALBUM_ARTIST","COMPILATION",
+                                    "TRACK","TRACKNUMBER","TRACKTOTAL","TOTALTRACKS",
+                                    "DISC","DISCNUMBER","DISCTOTAL","TOTALDISCS"]
         let present = data.starts(with:"ID3".utf8)
         guard !present || data.count >= 10 else { throw Cover.Issue.invalid }
         let version: UInt8 = present ? data[3] : 3
@@ -107,7 +144,20 @@ struct Compilation: Codable, Equatable {
             let next = offset + 10 + size
             guard size > 0, next <= end else { throw Cover.Issue.invalid }
             let key = String(decoding:data[offset..<offset+4],as:UTF8.self)
-            if tags[key] == nil { body += data[offset..<next] }
+            var replace = tags[key] != nil
+            if key == "TXXX" {
+                guard data[offset+9] == 0 else { throw Cover.Issue.unsupported }
+                let field = try Self.userText(data[offset+10..<next])
+                replace = tags[field.name] != nil || aliases.contains(field.name)
+                // Previous builds could leave a second, matching "1".
+                // Accept that on recovery, but never emit it in a new file.
+                if checkingLegacy && ["TCMP","COMPILATION"].contains(field.name),
+                   let text = String(data:field.value, encoding:field.codec),
+                   text.trimmingCharacters(in:CharacterSet(charactersIn:"\0")) == "1" {
+                    replace = false
+                }
+            }
+            if !replace { body += data[offset..<next] }
             offset = next
         }
         guard data[offset..<end].allSatisfy({$0 == 0}) else { throw Cover.Issue.invalid }
@@ -248,14 +298,24 @@ struct Compilation: Codable, Equatable {
         }
     }
 
+    // Old TXXX and native frames may produce duplicate JSON keys. Check
+    // the ID3 header itself as well as the five values exposed by ffprobe.
+    private func verifyMP3(_ file: URL, ordinal: Int) throws {
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        guard bytes.starts(with: "ID3".utf8) else { throw Cover.Issue.invalid }
+        let end = 10 + (try Self.int(bytes, at: 6, sync: true))
+        guard end < bytes.count, try id3(bytes.prefix(end), ordinal, checkingLegacy: true) == bytes.prefix(end)
+        else { throw Cover.Issue.invalid }
+        try verifyTags(file, ordinal, demuxer: "mp3")
+    }
+
     // Recovery cannot trust a hash alone. Check the five fields in the
     // published file, including copies from journals without an owner.
     func verifyCopy(_ file:URL, ordinal:Int) throws {
         let ext = file.pathExtension.lowercased()
         do {
-            if ["mp4","m4a","alac"].contains(ext) {
-                try checkLayout(file)
-                try verifyMovie(file,ordinal)
+            if ["mp3","mp4","m4a","alac"].contains(ext) {
+                try verifyCompleted(file, ordinal: ordinal)
             } else {
                 let bytes = try Data(contentsOf:file, options:.uncached)
                 guard try rewrite(bytes,ext:ext,ordinal:ordinal) == bytes else { throw Cover.Issue.invalid }
@@ -263,6 +323,22 @@ struct Compilation: Codable, Equatable {
         } catch {
             try cancellation.check()
             throw Failure(message:ui("保存待ちのコピーと出力計画が異なります。別の出力先を指定してください"))
+        }
+    }
+
+    // A previous development build could have completed a file whose hash
+    // is correct but whose album, artist or compilation flag is not.
+    func verifyCompleted(_ file: URL, ordinal: Int) throws {
+        let ext = file.pathExtension.lowercased()
+        guard ["mp3","m4a","mp4","alac"].contains(ext) else { return }
+        try checkLayout(file)
+        do {
+            if ext == "mp3" { try verifyMP3(file, ordinal: ordinal) }
+            else { try verifyTags(file, ordinal, demuxer: "mov") }
+        }
+        catch {
+            try cancellation.check()
+            throw Failure(message: ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)"))
         }
     }
 
@@ -295,8 +371,8 @@ struct Compilation: Codable, Equatable {
         try tagged.write(to:stage,options:.withoutOverwriting)
         let own = try inspect(stage)
         defer { if (try? inspect(stage))?.st_ino == own.st_ino { _ = unlink(stage.path) } }
-        if isMovie {
-            do { try verifyMovie(stage,ordinal) }
+        if isMovie || ext.lowercased() == "mp3" {
+            do { try verifyTags(stage, ordinal, demuxer: isMovie ? "mov" : "mp3") }
             catch let error as Failure { throw error }
             catch { throw failure() }
         }

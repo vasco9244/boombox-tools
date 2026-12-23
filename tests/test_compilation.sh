@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exercise both packaged producers, the config file and the actual encoders.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
 bin=$(cd "${BOOMBOX_TEST_PACKAGE:?}/bin" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/compilation.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -239,7 +240,11 @@ cat >change/ffmpeg <<'SH'
 #!/bin/bash
 set -eu
 cd "$LAB_ROOT"
-if [[ $CHANGE == replace ]]; then
+if [[ $CHANGE == restored_time ]]; then
+    # Keep identity, size and mtime while changing bytes inside the source.
+    printf 'abcd' | dd of=fixtures/source.m4a bs=1 seek=20 conv=notrunc 2>/dev/null
+    touch -r fixtures/1.m4a fixtures/source.m4a
+elif [[ $CHANGE == replace ]]; then
     cp fixtures/2.m4a replacement
     mv replacement fixtures/source.m4a
 else
@@ -250,17 +255,84 @@ exec "$REAL_FFMPEG" "$@"
 SH
 chmod +x change/ffmpeg
 jq '.[0].tracks |= .[:1] | .[0].tracks[0] += {file:"source.m4a",start:0.2,stop:0.8}' original >fixtures/catalog.json
-for CHANGE in replace modify; do
+for CHANGE in restored_time replace modify; do
     export CHANGE
-    cp fixtures/1.m4a fixtures/source.m4a
+    cp -p fixtures/1.m4a fixtures/source.m4a
     rc=0
     BOOMBOX_TOOLS_PATH="$PWD/change:$PATH" "$bin/boombox-export" --events --self-test-catalog "$PWD/fixtures" \
         --playlist-id AB --output "$CHANGE" >"$CHANGE.jsonl" 2>err || rc=$?
     [[ -f called-$CHANGE && $rc == 1 ]]
-    cmp fixtures/2.m4a fixtures/source.m4a
+    if [[ $CHANGE == restored_time ]]; then
+        if cmp -s fixtures/1.m4a fixtures/source.m4a; then exit 1; fi
+        [[ $(stat -f '%z %.9Fm' fixtures/1.m4a) == "$(stat -f '%z %.9Fm' fixtures/source.m4a)" ]]
+    else
+        cmp fixtures/2.m4a fixtures/source.m4a
+    fi
     jq -es '.[-1].data | .status=="failed" and .summary.playlist_count==0 and .artifacts==[]' "$CHANGE.jsonl"
     jq -e '.completed=={}' "$CHANGE/.playlist-AB.json"
     [[ ! -e "$CHANGE/.playlist-AB.copies.json" && -z $(find "$CHANGE" -name "*.m4a" -o -name ".boombox-export-*") ]]
     echo "PASS trim source $CHANGE rejected without a saved file or completion"
 done
 cmp fixtures/2.m4a fixtures/source.m4a
+
+# Attribute updates alone must not reject an unchanged source. Also restore
+# bytes and mtime after an in-place edit while FFmpeg is actually running:
+# the resulting audio must still match the tags from the original input.
+cp -p fixtures/1.m4a fixtures/source.m4a
+run export stable
+mkdir metadata scratch
+export TMPDIR="$PWD/scratch"
+cat > metadata/ffmpeg <<'SH'
+#!/bin/bash
+set -eu
+cd "$LAB_ROOT"
+touch "called-$CHANGE"
+[[ -z $(find "$TMPDIR" -name '.boombox-trim-*') ]]
+[[ $(stat -L -f %z /dev/fd/0) == "$(stat -f %z fixtures/1.m4a)" ]]
+if [[ $CHANGE == swapback ]]; then
+    mv fixtures/source.m4a saved
+    cp fixtures/2.m4a fixtures/source.m4a
+    "$REAL_FFMPEG" "$@"
+    mv saved fixtures/source.m4a
+    exit 0
+fi
+if [[ $CHANGE == attributes ]]; then
+    chmod u+x fixtures/source.m4a
+    chmod u-x fixtures/source.m4a
+    exec "$REAL_FFMPEG" "$@"
+fi
+cat fixtures/2.m4a > fixtures/source.m4a
+"$REAL_FFMPEG" "$@"
+cat fixtures/1.m4a > fixtures/source.m4a
+touch -r fixtures/1.m4a fixtures/source.m4a
+SH
+chmod +x metadata/ffmpeg
+for CHANGE in attributes transient swapback; do
+    export CHANGE
+    BOOMBOX_TOOLS_PATH="$PWD/metadata:$PATH" "$bin/boombox-export" --events --self-test-catalog "$PWD/fixtures" \
+        --playlist-id AB --output "$CHANGE" >"$CHANGE.jsonl" 2>err
+    [[ -f called-$CHANGE && ! -e "$CHANGE/.playlist-AB.copies.json" ]]
+    jq -es '.[-1].data | .status=="success" and .summary.playlist_count==1 and (.artifacts|length)==1' "$CHANGE.jsonl"
+    cmp fixtures/1.m4a fixtures/source.m4a
+    cmp stable/*.m4a "$CHANGE"/*.m4a
+    [[ -z $(find "$CHANGE" -name ".boombox-export-*") ]]
+    echo "PASS trim $CHANGE preserves original tags and audio together"
+done
+
+# Force a short write without consuming the host's free space. There must
+# be neither a published file nor a surviving snapshot, even on error.
+[[ $(stat -f %z fixtures/source.m4a) -gt 16384 ]]
+rc=0
+(
+    trap '' XFSZ
+    ulimit -f 16
+    "$bin/boombox-export" --events --self-test-catalog "$PWD/fixtures" --playlist-id AB --output limited
+) >limited.jsonl 2>err || rc=$?
+[[ $rc == 1 && ! -e limited/.playlist-AB.copies.json ]]
+jq -es '.[-1].data | .status=="failed" and .summary.playlist_count==0 and .artifacts==[]' limited.jsonl
+jq -e '.completed=={}' limited/.playlist-AB.json
+[[ -z $(find limited scratch -name '.boombox-*' -o -name '*.m4a' -o -name '*-trim.log') ]]
+cmp fixtures/1.m4a fixtures/source.m4a
+echo 'PASS trim short write leaves neither snapshot nor output'
+
+/bin/bash "$here/playlist_mp3_cases.sh"
