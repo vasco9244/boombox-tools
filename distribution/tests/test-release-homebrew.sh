@@ -247,16 +247,19 @@ if [[ $installed == true ]]; then
     keg=$(/bin/realpath "$(b --prefix "$ref")")
     check_installed_commands "$prefix" "$keg" "$version" "$commit" || fail 'unexpected final installation'
     mkdir "$work/source"
-    /usr/bin/git -C "$root" archive "$commit" tests src/common/cover.swift | /usr/bin/tar -xf - -C "$work/source"
+    /usr/bin/git -C "$root" archive "$commit" tests src/common packaging | /usr/bin/tar -xf - -C "$work/source"
     /usr/bin/shasum -a 256 "$site/assets/$tag/$bottle" > "$work/final-bottle.sha256"
     printf '%s\t%s\t%s\n' "$product" "$version" "$commit" > "$work/final-commit.tsv"
+    if [[ -f $work/source/tests/check-localizations.sh ]]; then
+        client /bin/bash "$work/source/tests/check-localizations.sh" "$keg/libexec" >"$work/localization.log"
+    fi
     for suite in profiles cover mp3_peak mp3_peak_failures mp3_input aac conversion_integrity; do
-        client /usr/bin/env XDG_CONFIG_HOME="$work/test-$suite" BOOMBOX_TEST_PACKAGE="$keg/libexec" /bin/bash "$work/source/tests/test_$suite.sh" \
+        client /usr/bin/env LC_MESSAGES=ja_JP.UTF-8 XDG_CONFIG_HOME="$work/test-$suite" BOOMBOX_TEST_PACKAGE="$keg/libexec" /bin/bash "$work/source/tests/test_$suite.sh" \
             2>&1 | tee "$work/$suite.log"
     done
-    client /bin/bash "$work/source/tests/test_scrb2_image.sh" --collisions "$keg/bin/boombox-writesd" "$work/collisions" \
+    client /usr/bin/env LC_MESSAGES=ja_JP.UTF-8 /bin/bash "$work/source/tests/test_scrb2_image.sh" --collisions "$keg/bin/boombox-writesd" "$work/collisions" \
         2>&1 | tee "$work/collisions.log"
-    client /usr/bin/env XDG_CONFIG_HOME="$work/flat-config" /bin/bash "$work/source/tests/test_flat_output.sh" --installed "$keg" "$work/installed" \
+    client /usr/bin/env LC_MESSAGES=ja_JP.UTF-8 XDG_CONFIG_HOME="$work/flat-config" /bin/bash "$work/source/tests/test_flat_output.sh" --installed "$keg" "$work/installed" \
         2>&1 | tee "$work/installed.log"
     for proof in collisions/result.txt installed/result.txt installed/mp3.sha256 \
                  installed/card/result.txt installed/card/on-card.sha256 installed/card/copy-order.txt; do

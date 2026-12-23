@@ -1,116 +1,43 @@
-# ラジカセ用のSDカードを作る
+[English](SD-CARD.md) / [日本語](SD-CARD.ja.md)
 
-## 再生できる形式でそろえる
+# Prepare audio and removable media
 
-まず `boombox-convert --dry-run` で予定を確認できます。本実行で一時コピーを作るため、入力フォルダ直下に書き込み・検索権限が必要です。事前確認はこの権限を調べ、保存名の検査には入力フォルダ外の一時領域を使用し、出力フォルダや音源は作成しません。全長復号、ピーク、最終ビットレート、実際の保存可否は本実行で確定します。一時領域と保存先で大文字小文字などの区別が異なる場合は競合判定が変わり得ます。
+## Conversion
 
-[逐次出力](EVENTS.md)を使う場合、変換後に `converted/` で `boombox-writesd --events --dry-run` を実行し、パスとSHA-256を照合します。前の音源が余る場合も自動削除しません。媒体、設定、入力、消去対象、保存名や順序が変わったら再確認します。通常の書き込みは新しい計画を作るため、シャッフル順が前回と同じとは限りません。
+Use a new, searchable, writable working directory. Even a preview creates a private temporary workspace. Scan recursively from the current directory, excluding top-level converted and legacy work regardless of case. Keep previous results. Emptying a folder can destroy needed sessions or finished audio. Plan different settings in separate directories.
 
-変換したい音源やアルバムのフォルダをまとめた親フォルダで、引数を付けずに実行します。
-
-```sh
-boombox-convert
+```bash
+boombox-convert --dry-run --mp3
+boombox-convert --mp3
+(cd ./converted && boombox-writesd --dry-run --mp3)
 ```
 
-カレントディレクトリ直下と、すべてのサブフォルダにある通常のM4A・FLAC・MP3を再帰的に調べます。拡張子の大文字・小文字は問いません。直下の `converted/` と旧 `work/`（大文字・小文字不問）、名前がドットで始まるファイル・フォルダ、シンボリックリンクのファイル・フォルダは対象外です。
-
-1.1.1から、変換・無変換コピーの保存先は `./converted/` です。以前の `cd work` は新規変換分では `cd converted` に変わります。旧出力は自動で移動・改名・削除・統合しません。`Album/work/` や `Album/converted/` は通常の入力です。
-
-保存に成功した場合や既存出力をスキップした場合に、同じ選曲条件で予定を確認する例を表示します。例えば `boombox-convert --aac` の後は `(cd ./converted && boombox-writesd --dry-run --aac)` です。全曲除外、入力なし、失敗がある場合は理由を確認してください。前回の出力が残っていても今回の成功には数えません。
-
-未設定時の既定とAAC指定時の例です。`converted` 以下の既存ファイルは残ります。次の一覧のほか、`--flac` と `--alac` でロスレス出力を選べます。ALAC・FLAC間は指定上限内なら元の周波数・ビット深度を維持し、チャンネルもそのままなら復号PCMを照合します。AAC・MP3からロスレスへの変換は除外します。`--passthrough aac,mp3` なら条件に合うAAC・MP3をそのまま併せて保存できます。両コマンドには同じ[機器設定](CLI-SPEC.md#個人設定)を使ってください。
-
-| 入力 | `boombox-convert` | `boombox-convert --aac` |
+| Input | MP3 target | AAC target |
 | --- | --- | --- |
-| ALAC入りM4A、FLAC | MP3 VBR V0 | AAC-LC、目標256 kbpsのM4A |
-| AAC入りM4A | MP3 VBR V0 | M4Aを無変換コピー |
-| MP3 | MP3を無変換コピー | 対象外 |
+| ALAC in M4A or FLAC | VBR V0 by default | AAC-LC M4A, target 256 kbps |
+| AAC in M4A | VBR V0 by default | Unchanged M4A |
+| MP3 | Unchanged MP3 when eligible | Excluded |
 
-新規AACの256 kbpsは音声ストリームの平均ビットレートの目標です。曲やチャンネル数によって変わります。44.1 kHz・48 kHzは元の周波数を維持します。対応外の周波数では元の周波数と上限を超えない、最も近い対応周波数を選びます。既存MP3の再圧縮では、指定された無変換上限を超えないCBRを選びます。新規変換では曲名・アーティスト・アルバムなどのタグや対応するジャケット画像を引き継ぎます。無変換コピーでは元のファイル全体と保存する内容のSHA-256を照合します。
+For lossless output use `--alac` or `--flac`. Preserve rate, bit depth and channels within limits. Compare decoded audio for unchanged lossless parameters. MP3 and AAC are never promoted to lossless. Use `--passthrough aac,mp3` when the player also supports these formats. `--copy-only` forbids conversion. Choose stereo explicitly for a compatible mix or exclude multichannel tracks. Check [profile constraints](CLI-SPEC.md#personal-settings).
 
-必要なフォルダは自動作成し、元のフォルダ構成・ファイル名・曲番号を引き継ぎます。
+Average AAC rate depends on music and channel count. Retain 44.1 and 48 kHz for compatible sources. If conversion needs another rate, choose a supported one within the input and device limits. Do not confuse the encoder target with a transfer ceiling. Existing MP3 outside limits may require a permitted re-encode. Unknown or excessive AAC rate under a cap excludes an unchanged AAC. A completed encode that cannot pass transfer checks fails.
 
-| 元音源 | 作成するMP3 |
-| --- | --- |
-| `001 曲名.m4a` | `converted/001 曲名.mp3` |
-| `アルバムA/002 曲名.m4a` | `converted/アルバムA/002 曲名.mp3` |
-| `アルバムB/Disc 2/003 曲名.flac` | `converted/アルバムB/Disc 2/003 曲名.mp3` |
+Output mirrors relative directories under `converted/`. Same basenames in separate folders remain distinct. Existing regular destinations are skipped without revalidation. Two inputs mapping to one new name conflict, even with different extensions. Avoid aliases, links and unsupported filesystem names. Keep inputs stationary through staging, decoding, peak retries and exclusive save. A replaced file or parent, nonregular target, read failure or collision cannot authorize overwrite. Check failed items before repeating. Preview cannot guarantee the final encode or free space at save time.
 
-元の音源は保持し、別フォルダの同名曲も各フォルダに保存します。`converted` 内の出力先に同名の通常ファイルがすでにある曲は `SKIP` します。`A.mp3` と `A.flac` が同じフォルダにあると、MP3出力では両方が競合します。AAC出力で `A.m4a` と `A.flac` がある場合も同様です。出力先フォルダがシンボリックリンクや通常ファイルの場合はエラーにします。複数アルバムを変換するために、各フォルダへ移動して実行する必要はありません。
+### Peak checks
 
-変換前に対象の一覧を取得し、一覧を取得できなければ変換を始めずに停止します。進捗には親フォルダからの相対パスを表示し、最後にツリー全体の成功・スキップ・失敗件数を出します。
+Check packet boundaries and declared M4A data extents through the last fragment. Decode lossy output end to end with FFmpeg mp3float or aac. Count floating samples over absolute 1 across all channels. This is a decoded sample test, not a true-peak or loudness guarantee. Original passthrough files get warnings only and remain byte-identical.
 
-保存先ごとに一時フォルダを使い、実際のファイルシステムで保存名を区別できるか先に確認します。たとえば `A.m4a` と `A.flac` は同じ `converted/A.mp3` を使うため、どちらも変換せず両方の入力名を表示します。大文字・小文字やUnicodeの表記だけが異なる場合も、同じ保存先を指せば競合します。別のフォルダの同名曲や、無関係な曲は変換できます。
+For new encodes with overshoots, re-encode from source using the same attenuation on all channels and successive margins of 0.1, 0.3 and 0.5 dB. Stop after four attempts including the initial encode. Empty or nonfinite data, decoder errors, changed length or unexpected silence prevent save. AAC frame counts, playback extent and decoded samples must agree. Compare to source count when rates match. For rate conversion allow only floor or ceiling of the scaled length. Other tracks can continue. Any failure produces exit 1. Use verbose output to diagnose a track. Exclusion due to known incompatibility is distinct from failed verification.
 
-`SKIP` は既存の通常ファイルを残したことを示し、音源の一致や品質の証明にはなりません。保存名の競合、出力位置にあるディレクトリやリンク（リンク切れを含む）、デコード失敗は失敗件数に含め、終了コード1を返します。書き込み前に結果を確認してください。
+## Prepare a write
 
-読み取り専用のフォルダでも、保存名に競合がなければ既存の出力をスキップします。新規保存が必要な曲は失敗とし、他の曲の変換を続けます。別の読み取り専用ボリュームで名前の区別を直接試せない場合、同じフォルダ内で同じ実体を指す複数の保存先は安全のため競合として扱います。
+From inside converted/, run `boombox-writesd --dry-run` with the matching profile and selection. The writer walks the actual tree, including any old work/, previous results, converted/ and matching originals below the chosen directory. It ignores conversion history and performs no transcoding. Selecting the parent can mix sources. Check actual file count and exclusion breakdown. If none qualify it identifies the medium but exits 1 without inspecting or erasing its contents. Verify the source and limits before retrying.
 
-FLACに総サンプル数が記録されている場合は、変換結果を保存する前に、元のサンプリング周波数で実際に読み取れたサンプル数と照合します。フレームの境界で途切れたためにデコードエラーが出ない場合も、不一致なら出力は保存しません。総数が未指定のFLACも変換できますが、この場合は完全なフレーム単位での末尾の欠落を数の照合で検出できません。
+Ascending (default) or descending (`--descending`, `--reverse`, `-r`) keeps folders. `--shuffle` or `-s` mixes all selected files once, flattens them to the volume root and prefixes sequence numbers such as `001 Song.mp3`. Distinct names may exceed the device limits once prefixed. A new run can shuffle differently. Player sorting and support for formats, folder depth and indexing vary.
 
-### 変換中の入力の確認
+Use dedicated removable media. Back up elsewhere first. Confirm volume name, identifiers, source, target, order, space and count. Non-audio user files require a registered matching profile. Run `boombox-config --register NAME` and type REGISTER after checking it. Registration has no erase effect. A stale identity stops the operation. Check free space and device allocation unit, per-file cluster rounding, overhead and reserves. A temporary disk image of the matching type (FAT, exFAT, HFS+ or APFS) tests the post-erase namespace including file versus directory and case collisions. A removable old directory can give way to a file. Kept directories and aliases cannot.
 
-新しく変換する曲ごとに、作業フォルダの一時領域へ元音源を1曲だけコピーします。変換中の一時ファイルに加えて、このコピーを置ける空き容量が必要です。初回も補正のための再変換も同じコピーから行います。作業用のコピーは曲ごとに片付けます。
+**Every actual write deletes user data including hidden entries.** The real top-level system directories `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` and their contents are preserved. Do not use a medium containing the only copy of anything. To proceed without `--dry-run`, type the exact displayed label (default `SCR-B2`) and Return. Return alone or a wrong label cancels. Approval cannot be piped. Preview does not authorize execution.
 
-変換・無変換コピーのどちらでも、一時コピーを検査します。M4Aでは再生範囲の指定を外して音声パケットの位置・サイズ・破損フラグを調べ、サンプル表の総数があれば実際に読めた数と照合します。MP3では最終フレームのサイズと、先頭のXing・Infoなどに記録されたフレーム数やバイト数に対する欠落を調べます。編集リスト、符号化の遅延や余白の影響を受ける表示時間、ビットレートからの推定時間は、この比較には使いません。
-
-分割形式を含むM4Aでは、ファイルの先頭から各領域のサイズを読み、音声データ（`mdat`）の宣言範囲がファイル内に収まることも確認します。複数の断片がある場合は最後の断片まで調べます。音声パケットの総数が不明でも、宣言された終端より手前でファイルが途切れていれば保存しません。
-
-総数の記録がないMP3や、M4Aで断片が丸ごと失われた場合など、残った情報に長さの矛盾がなければ、欠落を検出できないことがあります。誤った総数が記録されている曲も不一致なら保存しません。既存の出力は再検査しないため、再確認する場合は元音源のコピーを新しい作業フォルダで処理してください。
-
-アクセス権など状態変更時刻だけの変化は、読み取り可能で内容が同じなら許容します。初回に入力の機器番号、ファイル番号、サイズ、更新時刻と、全内容のSHA-256を記録します。再変換前と保存直前に元のパスから照合し、保存の終了時にもファイル番号や時刻などを確認します。途中で別の曲に置き換わった場合や、上書き、リンクへの変更、読み取り不能を検出した場合は、その曲を失敗に数えます。元音源や既存の出力は上書きしません。
-
-外部アプリの編集を禁止するロックはかけません。照合の間だけ変更され、すべての情報が元に戻ると、変更自体を検出できない場合があります。変換が終わるまで編集や移動は避けてください。
-
-### ピーク検査
-
-MP3やAACへの変換で、元音源にはなかったピークが生じることがあります。保存前にFFmpegの `mp3float` または `aac` で全長を復号し、全チャンネルのサンプルを浮動小数点のまま調べます。画面の「超過」は絶対値が1を超えたサンプル数と総数です。判定には表示用に丸める前の値を使います。ちょうど±1の値や全編無音の曲も、長さが正常ならそのまま保存できます。
-
-無変換コピーでは超過があっても警告だけを出し、音量を変えません。新しくエンコードした曲は超過がなければそのまま保存します。超過時は、直前の超過量に余裕を加えた分だけ減衰量を増やし、元のM4A・FLACから再変換します。曲全体で全チャンネル共通の一定倍率を使います。余裕は順に0.1、0.3、0.5 dBです。再変換のたびに測り直すため、最終ピークは一定ではありません。
-
-初回を含め4回で解消しない曲は保存しません。復号エラー、空のデータ、非有限値、出力の時間情報から求めたサンプル数との不一致、再試行での長さの変化や全編無音への変化も失敗です。他の曲は続け、失敗があれば終了コード1を返します。再実行では完成済みの出力は検査も上書きもせずスキップします。
-
-新規AACは、符号化の直前に数えたフレーム数、M4Aに記録した再生範囲の長さ、出力の全長復号数の一致を要求します。元の周波数を維持した場合は入力の復号数とも一致させます。周波数を変えた場合だけ、周波数比で換算した理論値の切り捨てまたは切り上げを認めます。無変換時は全長を復号し、PCMに渡されたサンプル数と実際に検査した数を照合します。元のAACに記録された時間には先頭と末尾の余白が含まれる場合があり、MP3の時間は推定値の場合もあります。元ファイルそのものを保持します。元の音源にすでに存在する欠落までは保証できません。
-
-これは指定した復号器でのサンプルピーク検査です。サンプル間のピーク（トゥルーピーク）や実際の再生機器での音割れの有無までは判定できません。
-
-## 音源をSDカードに書き込む
-
-`boombox-writesd` は現在のフォルダから再帰的に検索するため、親で実行すると元音源・旧出力・新出力が混ざることがあります。変換結果だけを書き込むときは `converted/` に移動します。形式が合わない場合は、移動してもその曲は選ばれません。
-
-通常実行と `--dry-run` は、設定・媒体の識別後に選曲を集計します。音源がないか全曲が条件外なら、媒体の内容の走査、容量・名前検査、消去確認をせず終了コード1で停止します。1曲以上なら、時間のかかる既存ファイルの検査に入る前に案内します。
-
-`boombox-writesd --dry-run` で現在のコピー元の実ファイルとカードを照合し、消去予定・選択・除外を確認します。履歴は読みません。指定なしの既定はMP3です。`--profile 名前` を使うときは先に `boombox-config --register 名前` で媒体の識別情報を登録してください。毎回の承認は省略できません。
-
-**書き込みを承認すると、カード上の利用者データは隠し項目も含めて消去されます。** 必要なデータは先に別の場所へ保存してください。カード直下にあるmacOS管理用の実ディレクトリ `.Spotlight-V100`、`.Trashes`、`.fseventsd`、`.TemporaryItems`、`.DocumentRevisions-V100` は中身ごと保持します。
-
-1. `--volume` や機器設定を使わない場合は、ボリュームラベルが `SCR-B2` のカードを挿し、`/Volumes/SCR-B2` にマウントされていることを確認します。
-2. Mac上のコピー元フォルダで、下の表から書き込み順を1つ選び、コマンドを実行します。上の変換に続けて書き込む場合は、`cd converted` で生成した音源のルートへ移動します。
-3. 端末に表示されたコピー元・コピー先・順序・曲数・合計バイト数を確認します。消去してよければ、確認欄に表示された媒体名（既定は `SCR-B2`） と入力してReturnを押してください。空のままReturnを押すと取り消せます。
-
-| 書き込み順 | コマンド |
-| --- | --- |
-| 名前の昇順（フォルダ構造を保持） | `boombox-writesd` または `boombox-writesd --ascending` |
-| 名前の降順（フォルダ構造を保持） | `boombox-writesd --descending`（`--reverse`、`-r`） |
-| 全曲シャッフル（SD直下に集約） | `boombox-writesd --shuffle`（`-s`） |
-
-コピー元以下にある、拡張子が `.mp3`・`.m4a`・`.flac`（大文字・小文字不問）の通常ファイルを対象にします。条件に適合する音源だけを選び、シンボリックリンクや `.DS_Store`、`._` で始まる管理用ファイルは除きます。
-
-昇順・降順ではフォルダ構造を保ちます。順序は各フォルダ内で決まり、サブフォルダに来るとその中を先に処理します。`boombox-export` で書き出した曲をプレイリスト順に書き込むには、`001`、`002`、`003` のように桁をそろえた音源を同じフォルダに置き、昇順を選びます。
-
-コピー中も元ファイルの実体・容量・時刻と、作成したコピー先の親フォルダの実体を確認します。差し替えやリンクへの変更を検出すると停止します。時刻の精度は媒体によって異なり、確認と書き込みの間の変更は防げません。処理中はコピー元・カードの内容を変更しないでください。
-
-`--shuffle` はサブフォルダを含む全対象曲を1つの一覧にまとめてシャッフルし、SDカード直下へ1曲ずつ書き込みます。フォルダごとのまとまりは残しません。SD上の名前は `001 元のファイル名.mp3` のように、書き込み順の連番と半角スペースを元のファイル名の前に付けます。連番は最低3桁で、全曲数が1000以上なら桁数を増やします。元の名前に曲番号がある場合もそのまま残します。
-
-| シャッフルで選ばれた順 | Mac側のファイル | SD側のファイル |
-| --- | --- | --- |
-| 1 | `アルバムB/016 同じ曲名.mp3` | `001 016 同じ曲名.mp3` |
-| 2 | `アルバムA/016 同じ曲名.mp3` | `002 016 同じ曲名.mp3` |
-
-連番で別フォルダの同名ファイルも区別できます。Mac側の名前・フォルダ構成・音声データは保持し、SDへは同じ音声データをコピーします。実行ごとにシャッフルし、確認時に決めた順をコピー終了まで使います。連番を付けた保存名がカードで使えない場合は消去前に停止します。実機での再生順はラジカセでも確認してください。
-
-消去確認の前に、音源を読み取れるか、容量が足りるか、カード上で名前が競合しないかを検査します。対象が0曲のときも消去しません。名前の検査にはカードと同じ形式の一時ディスクイメージ（FAT・exFAT・HFS+・APFS）をMac上に作り、予定のファイル名とフォルダ名を試します。たとえば同じフォルダの `Track.mp3` と `track.mp3` がexFATで競合した場合は、表示された入力の一方を改名して再実行してください。消去予定のファイルやフォルダと同じ名前は使えます。
-
-音楽専用と確認できない媒体やリンク・不明なファイルがある場合は停止します。FATでは4 GiB以上の単一ファイルを拒否します。必要量は媒体の割当単位ごとに各曲を切り上げ、フォルダと長い名前の領域・管理用の余裕を加えます。空き容量に加算するのは消去予定の単一リンクの通常ファイルの割当済み領域だけです。割当単位や十分な容量が確認できないときも消去しません。
-
-承認後にコピー元を読み直し、媒体の識別情報・対象一覧・ファイルの実体と内容・容量を再確認します。媒体の確認後、消去直前にコピー元のフォルダと音源の実体、リンクへの変更、音源のサイズ・時刻・読取可否を再確認します。承認したファイルだけを1件ずつ削除し、フォルダは空になってから外します。追加項目は再帰削除しません。削除済みの項目は `REMOVED` で確認できます。変化や削除失敗を検出するとコピーを始めずに停止します。照合と削除は一括で確定できないため、処理中は媒体を変更しないでください。中断やエラーが起きた場合、削除済みのデータは復元されず、書き込み済みの曲はカードに残ります。
+Before erasure the command rechecks the medium, old entries, capacity and sources. A changed or disconnected medium, unreadable input or failed cleanup stops the copy. Do not change sources or volumes during checks. Each copy checks the planned path and contents. After interruption inspect the reported removals, verified copies and the medium itself. Removed files cannot be rolled back. Do not assume an interrupted copy is complete. Preserve the sources and use a fresh preview. Eject normally after verifying results.

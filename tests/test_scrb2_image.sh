@@ -466,7 +466,13 @@ diff -u "$work/expected-mix" "$work/actual-mix"
 for item in A/two.m4a A/four.flac B/one.mp3; do cmp "$input/library/$item" "$card/$item"; done
 [[ ! -e "$card/three.m4a" ]]
 plan --profile Mix
-grep -q '"layout":"flat"' "$out/--profile.log"
+# The preview is human-readable. Verify the resolved layout and every actual target.
+"$cfg" --events --resolve --for writesd --profile Mix | jq -se 'any(.. | objects; .layout?=="flat")' >/dev/null
+grep -Fq 'INFO 配置: SDカード直下' "$out/--profile.log"
+[[ $(grep -c '^PLAN ' "$out/--profile.log") == 3 ]]
+for n in 001 002 003; do
+    grep -F " → $card/$n " "$out/--profile.log" | grep -Eq '/[0-9]{3} [^/]+$'
+done
 file=$("$cfg" --path)
 jq '.profiles.Mix.volume_uuid="00000000-0000-0000-0000-000000000001"' "$file" > "$work/stale"
 cp "$work/stale" "$file"

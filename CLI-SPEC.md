@@ -1,81 +1,76 @@
-# Boombox Tools のCLI
+[English](CLI-SPEC.md) / [日本語](CLI-SPEC.ja.md)
 
-## コマンドの契約
+# Command contract
 
-全コマンドの `--capabilities` と、6コマンドの先頭オプション `--events` は[連携仕様・操作別対応表](EVENTS.md)と[イベントのSchema](CLI-v2.schema.json)で定義します。指定なしの表示と従来の単一JSONは維持します。
+Run any installed command with `--help`, `--version` or `--capabilities` alone. Use argument arrays. Resolve the actual commands and verify the version and build commit before combining jobs. Put options before names. See [events](EVENTS.md) and the shared [JSON](CLI-v1.schema.json) and [JSON Lines](CLI-v2.schema.json) contracts.
 
-10コマンドの使い方は[README](README.md)にまとめています。`--help` と `--version` はライブラリの操作やSDカードへの書き込みを行いません。版の表示は `コマンド名 版 (40桁のコミットSHA)` です。開発用の `bin/` から実行すると、最後に検証が完了したパッケージの同名のコマンドが起動します。
-
-| コマンド | 入力と動作 |
+| Entry | Input, action and side effects |
 | --- | --- |
-| `boombox-import-file` | 作業フォルダ直下のファイルを調べ、元ファイルを残して登録します。`--dry-run` で対象を確認できます。 |
-| `boombox-import-ytdlp` | 対応する動画1件のURLを取ります。`--dry-run` でも登録状況や外部サイトの情報を照会することがあります。 |
-| `boombox-tracks` | `--list` でコレクションを表示します。曲一覧の形式は `--format text`、`tsv`、`json` です。 |
-| `boombox-info` | 「ミュージック」で選択した1曲を読み取ります。引数は不要です。 |
-| `boombox-export` | 対象を選び、コピー可能な音源を曲順に書き出します。`--dry-run` で判定を確認できます。 |
-| `boombox-record` | 録音対象の曲を再生し、音声を取り込みます。`--dry-run` は判定のみ、`--test` は実際に再生・録音します。 |
-| `boombox-config` | 個人用の機器設定を表示・管理します。引数なしで対話します。 |
-| `boombox-convert` | M4A（AAC・ALAC）、FLAC、MP3を調べ、指定形式へ変換または無変換で保存します。 |
-| `boombox-writesd` | 条件に合う音源を昇順、降順、全曲シャッフルのいずれかでコピーします。対象のカードと計画を照合し、ラベル入力後だけ消去を開始します。 |
-| `boombox-orphans` | 保存先の参照を診断します。`--trash` では対話承認後に各項目を再確認し、`--trash --batch` では全体の前後で照合します。後者は途中の登録を移動前に見逃す場合があります。 |
+| `boombox-tracks` | Select a named album or playlist, `--list` candidates, or request text, TSV or JSON. No playback. |
+| `boombox-export` | Preview, copy or trim eligible files to the chosen directory. Saves order and result logs. |
+| `boombox-record` | Inspect devices, preview or capture eligible tracks. Explicit tests really record. Keep sessions for resume. |
+| `boombox-info` | Read exactly one track selected in Music. No arguments. |
+| `boombox-import-file` | Inspect the current directory only. Preview before registering eligible files. |
+| `boombox-import-ytdlp` | One video URL. Even previews may request network metadata. |
+| `boombox-orphans` | Requires a directory. Saves diagnostics. Only interactive `--trash` moves anything. |
+| `boombox-config` | Manage personal defaults and profiles. `--show` reports JSON. |
+| `boombox-convert` | Preview or prepare compatible M4A (AAC/ALAC), FLAC and MP3 under converted/. |
+| `boombox-writesd` | Preview eligible files and erase scope. Each actual write requires explicit terminal confirmation. |
 
-## 出力形式と作業データ
+## Output and work files
 
-- `convert` の保存先は `./converted/`。無変換コピーも共通です。`Album/work/` と `Album/converted/` は通常の入力で、直下の旧出力は移動・削除しません。
-- 変換結果の `INFO` と `SUMMARY` に続き、失敗がなく出力または既存ファイルのスキップがあれば `writesd --dry-run` の例を標準エラーに出します。全件スキップ時は新規保存がない旨も表示します。入力なしと全件除外は終了コード0、失敗は1で、どの場合も実行例を出しません。案内のために媒体へアクセスしません。
-- 案内にはプロファイル・形式・無変換・各上限・チャンネル条件を引き継ぎます。新規エンコード専用の `--bitrate` は渡しません。`writesd` で明示した `--max-bitrate` が保存済みの新規MP3用CBR目標より低い場合は、保存済み目標を転送条件から外し、実ファイルに上限を適用します。保存設定は変更しません。明示した目標との矛盾は引き続きエラーです。
-- `writesd` は新旧の出力も含めて再帰検索します。通常・`--dry-run` とも設定と媒体を確認し、選曲結果が0件なら集計と理由を標準エラーに表示して終了コード1を返します。媒体の内容走査・容量検査・名前検査・消去確認は1件以上の場合に限ります。消去の承認は通常実行だけです。
+Use `--album` or `--playlist` and a name, or one of `--album-id` and `--playlist-id`. Use the IDs from a fresh listing. Ambiguous unattended requests stop. See [library operations](LIBRARY.md). `--format tsv` writes one record per occurrence with headings, ID, action and reason. Totals in seconds go to stderr. `--format json` is noninteractive. Missing values may be null. Keep machine headings, keys, enums and units intact. Parse codes and statuses independently of human diagnostics. See [environment](ENVIRONMENT.md) for private data and recovery.
 
-- `export` と `record` のオプションは名前より前に指定します。`-h` と `--help` は先頭でヘルプを表示して終了します。保存先は末尾か `--output` の片方だけに指定し、`-h` というフォルダには `./-h`、`--` から始まる相対パスには `./` を付けます。値の欠落、空の保存先、名前の後のオプション、`--output -h` は引数エラーで終了コード2です。
-- `record --test` は範囲内の先頭対象1曲を約10秒録音します。`--limit 1`、`--seconds 10` は併用可能です。異なる数値は順序を問わず終了コード2です。複数曲の試聴には `--seconds N --limit M` を使います。
-- `record` は検証済み音源を保存し、変更した設定の復元を試みてから完了を表示します。復元が失敗した場合は項目を示して非0で終了し、先に発生したエラーや中断の終了コードを保ちます。`info` は一部の取得に失敗しても取得済みの値を表示し、取得失敗や応答欠落を非0で知らせます。
-- `convert` は入力ルート直下を作業場所に使うため、`converted/` に書き込める場合も入力ルートの書き込み・検索権限が必要です。`--dry-run` も同じ権限を検査します。権限不足は workspace.permission、一時領域作成失敗は workspace.create で終了1です。
-- `convert` は出力先のフォルダが読み取り専用でも、保存名が競合しない既存の通常ファイルを保持してスキップします。保存名の競合、リンク、ディレクトリ、新規保存の失敗、FLACの宣言と復号サンプル数の不一致は該当曲のエラーです。他の曲を続行し、失敗があれば集計後に終了コード1を返します。
-- `convert` は直下の `converted/` と旧 `work/`（大小文字不問）、隠し項目とリンクを除いて再帰し、`converted/` 以下に元の階層と名前で変換先と許可した形式を保存します。無変換時はファイル全体の同一性を確認し、ピーク超過は `WARN` のみで成功に数えます。入力のパケット欠落、分割M4Aを含む音声データの宣言サイズと実ファイルの矛盾、サンプル数の不一致、復号不能を検出した曲は保存せず、他の曲を続けて終了コード1を返します。検出の範囲は[変換手順](SD-CARD.md#変換中の入力の確認)を参照してください。`writesd` は再変換しません。
-- `convert` は新規エンコードの検査ごとに曲名を含む相対パス、試行回数、復号ピーク、超過数と全チャンネルの合計サンプル数、元音源からの累積減衰量を標準エラーに出します。検査不能または4回目にも超過があれば、その曲は未保存のまま失敗に数えます。
-- `convert` は1曲分の一時コピーを使い、再試行前と保存前に入力の実体と内容を照合します。変更や確認不能の場合も、その曲の出力を残さず理由を標準エラーに出し、他の曲を続けて集計後に終了コード1を返します。
+## Display and personal settings
 
-- [ライブラリ操作](LIBRARY.md)、[プレイリスト](PLAYLIST-SPEC.md)、[参照診断と整理](ORPHANS-SPEC.md)、[変換とカードの作成](SD-CARD.md)に手順と例外を記載しています。
-- `boombox-tracks --format json` で出力する曲一覧では、`command` の値は `boombox-tracks` です。
-- [JSON Schema](CLI-v1.schema.json) はコマンド名ごとにデータの形式を定義しています。スキーマにはCLIが出力しない形式も含みます。JSON出力の可否や対話操作の要否は各コマンドの `--help` で確認してください。
-- 録音の再開情報や登録済みの曲の識別子の扱い、診断ログの保存先は[実行環境](ENVIRONMENT.md)を参照してください。
-
-## 個人設定
-
-`boombox-config --path` は保存先、`--list` は一覧、`--show [名前]` は設定を表示します。初回の保存まで作成しません。`--new 名前` と `--edit 名前` は対話後に保存を確認します。最初の作成時に標準となり、`--use 名前` で切り替えます。`--delete 名前` は確認後に削除します。`--reset` は RESET で全設定を初期化します。破損時は内容を別途退避してから対処してください。
-
-`--export ファイル` はJSON全体を新規保存し、`--import ファイル` は同名を拒否して追加します。移行時は媒体の識別情報を外し、`--register 名前` で改めて実物を照合します。表示内容を確認して REGISTER を入力すると volume_uuid と取得できた disk_uuid を保存します。消去の承認は書き込みごとに別に必要です。
-
-```json
-{"schema_version":1,"default_profile":"HiRes","profiles":{"HiRes":{"format":"flac","passthrough":["aac","mp3"],"max_sample_rate":96000,"max_bit_depth":24,"volume":"MUSIC","order":"ascending","layout":"preserve"}}}
+```bash
+boombox-config --preferences
+boombox-config --set-language en
+boombox-config --playlist-album-artist "DJ Mix"
+boombox-tracks --language ja --playlist "Mix"
+boombox-config --clear-language
+boombox-config --clear-playlist-album-artist
 ```
 
-新規作成・取り込み・新しい名前の検証では `--` で始まる名前を拒否します。以前の該当名は一覧や表示で確認でき、自動変更しません。`--profile` に指定できる名前を使ってください。
+Put common options first. `--language auto|ja|en` applies to one invocation. Otherwise the saved `language` applies across profiles. Auto or no setting uses the first nonempty original `LC_ALL`, `LC_MESSAGES` or `LANG`. English locales use English. Other locales and missing translations use Japanese. macOS independently selects permission dialog languages. `--verbose` adds detail. `--quiet` reduces progress while keeping requested output, warnings, failures and approvals.
 
-`boombox-config --events --resolve --for convert` または `--for writesd` の後に今回の条件を付けると、それぞれの実行時と同じ規則で検査します。対象の省略時や進捗・停止・保存先の判定範囲は[連携仕様](EVENTS.md)を参照してください。
+Run `boombox-config` and choose artist to set `playlist_album_artist` interactively. The initial suggestion is your Mac full name. Type your choice, including a nickname, then confirm with y. Remember that anyone with the file can read its tags. You can leave it unset for `Various Artists`. Give one settings operation per invocation.
 
-保存先は絶対パスの XDG_CONFIG_HOME（既定 ~/.config）の下の boombox-tools/config.json です。UTF-8、1 MiB以下。default_profile は未選択なら空文字。プロファイルの項目は次のとおりです。
+## Personal settings
 
-| キー | 値・対応する指定 |
+The UTF-8 file is `~/.config/boombox-tools/config.json`, with absolute `XDG_CONFIG_HOME` overriding `~/.config`. Limit 1 MiB. `--path` locates it. No creation until save. `--list` lists names, `--show [NAME]` displays a profile. `--new NAME` and `--edit NAME` ask before saving. The first becomes default. `--use NAME` switches, `--delete NAME` confirms deletion. Keep a backup before `--reset` and type RESET only to clear all settings. Back up damaged files before recovery.
+
+`--export FILE` creates a new JSON file including personal settings. Protect it. `--import FILE` adds profiles, refuses duplicates, leaves personal preferences local and drops transferred media identifiers. Confirm `--register NAME` with REGISTER to store volume_uuid and available disk_uuid. Erasure requires fresh authorization. New names beginning with -- are rejected. Existing names stay visible.
+
+```json
+{"schema_version":1,"language":"auto","playlist_album_artist":"DJ Mix","default_profile":"HiRes","profiles":{"HiRes":{"format":"flac","passthrough":["aac","mp3"],"max_sample_rate":96000,"max_bit_depth":24,"volume":"MUSIC","order":"ascending","layout":"preserve"}}}
+```
+
+An empty default_profile selects built-ins. Overlay default or explicit `--profile NAME`, then invocation flags. Do not persist temporary overrides. Validate via `boombox-config --events --resolve --for convert` or `--for writesd`.
+
+| Key | Contract |
 | --- | --- |
-| format | `--format mp3`（既定）、aac、alac、flac。短縮形 `--mp3`・`--aac`・`--alac`・`--flac` も含め形式指定は1回 |
-| passthrough | 追加で無変換を許す形式の配列。既定は空。`--passthrough aac,mp3`、解除は none |
-| copy_only | 真偽値、既定 false。`--copy-only` は全対応形式を対象に上限内だけコピー。ステレオ化や新規符号化設定と併用不可 |
-| quality / bitrate | 新規MP3は V0 または `--bitrate` でCBR（32/40/48/56/64/80/96/112/128/160/192/224/256/320 kbps）。新規AACは目標256 kbps |
-| max_bitrate | `--max-bitrate` MP3・AACの無変換と変換後の転送上限、8〜9999 kbps |
-| max_sample_rate / max_bit_depth | `--max-sample-rate` 8000〜384000 Hz、`--max-bit-depth` 16/24/32 bit。未指定は上限なし |
-| channels | `--channels` 多チャンネルの維持 preserve（既定）、2ch化 stereo、除外 exclude |
-| volume | `--volume` ラベル。既定 SCR-B2 |
-| order / layout | ascending・descending は preserve、shuffle は flat。既定は昇順・階層維持 |
+| format | One `--format` or shorthand. mp3 default, aac, flac, alac. |
+| passthrough | Extra copy formats, initially empty. `--passthrough aac,mp3` or none. |
+| copy_only | Boolean, default false. `--copy-only` permits all compatible originals within limits. No downmix or new encode settings. |
+| quality, bitrate | MP3 V0 or CBR 32/40/48/56/64/80/96/112/128/160/192/224/256/320 kbps. New AAC target 256 kbps. |
+| max_bitrate | 8–9999 kbps, applicable to existing and new MP3/AAC. |
+| max_sample_rate, max_bit_depth | 8000–384000 Hz, 16/24/32 bits. Unset means uncapped. |
+| channels | preserve by default, stereo or exclude for multichannel. |
+| volume, order, layout | writesd only. SCR-B2, ascending or descending preserve folders. shuffle implies flat. |
 
-convert と writesd は組込値、標準または `--profile 名前`、今回の指定の順に適用し、個人設定へ書き戻しません。媒体と順序は writesd 専用です。`--dry-run` は convert の保存前判定にも使えます。無変換の上限を超えた曲は許された変換だけを試みます。設定不正・矛盾・未登録媒体のまま代替設定へ切り替えません。
+Conflicting targets and limits give `config.invalid` on save, transfer or use. A target alone does not cap copied files. Over-limit inputs may only use allowed conversions. Existing AAC with unknown or excessive rate is excluded under an AAC cap. New output failing the same transfer inspection fails before save. Device mismatch gives `media.changed`. Missing allocation unit or insufficient room gives `media.capacity`. See [media](SD-CARD.md).
 
-新規MP3のCBR目標が上限を超える場合や、AACを作る設定で上限が256 kbps未満の場合は保存・取り込み・実行時に config.invalid で停止します。目標だけを指定しても既存音源の上限にはなりません。既存AACでビットレートを確認できないか上限を超え、AACを指定した場合は audio.bitrate で除外します。変換結果は保存前に writesd と同じ条件で実ファイルを照合します。転送不可の場合は変換失敗です。
+### Take a playlist with you as one album
 
-媒体の割当単位は diskutil の VolumeAllocationBlockSize を使用します。取得不能・容量不足は media.capacity。消去の再照合と部分完了の表示は[媒体の手順](SD-CARD.md)に従います。
+In a fresh directory, run either producer first.
 
-## 表紙と処理判定
+```bash
+boombox-config --playlist-album-artist "DJ Mix"
+boombox-export --playlist "Mix"
+boombox-record --playlist "Mix"
+```
 
-export の一時コピーと record のALAC確定前に表紙を確認します。JPEGを再圧縮せず、PNG・WebPは白背景のJPEGにし、欠落時は同じ曲のライブラリ画像、続いて永続IDでミュージックの画像を参照します。裏表紙を代用しません。画像取得や安全な格納ができない場合は曲を特定して警告し、元の音声と画像で続行します。作業音源の同一性を失った場合は audio.changed でその曲の確定を拒否します。既存出力は変更しないため、新しい保存先で再実行してください。
+The playlist title becomes the album. The chosen compiler (default `Various Artists`) becomes album artist. Each file is marked as a compilation, disc 1 of 1 and its position out of the original count. Track artists, titles and artwork stay with each track. Original files stay untouched. Tagging does not re-encode audio. Keep the same directory and hidden state for the second step. Names stay fixed for this job. Use a fresh destination for changed order or playback bounds. No M3U8 is generated or updated. Existing lists are left alone.
 
-内部の設定・判定は表示文から独立しています。設定違反は config.invalid、媒体の相違は media.changed で停止。音声の判定は copy / encode / exclude と入力形式、出力形式、Hz・チャンネル数・bit、理由（audio.compatible、audio.rate、audio.depth、audio.channels、audio.bitrate、convert.lossy_to_lossless、convert.mp3_to_aac など）を渡します。意図した除外は失敗に含めません。無音は数値欄で -inf と表し、表示語を解析しません。artwork.added / artwork.jpeg は補完・変換、artwork.unavailable 等は音声保存を妨げない警告です。逐次出力では無音のピークを null とします。
+See [completion state and artwork](PLAYLIST-SPEC.md).

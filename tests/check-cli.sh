@@ -4,6 +4,7 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
+/usr/bin/osascript -l JavaScript tests/check_docs.js "$PWD"
 target=$(<VERSION)
 [[ $target =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if grep -Eq '^[[:space:]]*version_scheme([[:space:](]|$)' packaging/boombox-tools.rb.in; then
@@ -41,6 +42,7 @@ done
 while IFS= read -r cmd; do
     [[ -L bin/$cmd && -x bin/$cmd && $(readlink "bin/$cmd") == ../packaging/dev-entry.sh ]]
     grep -Fq "\`$cmd\`" README.md
+    grep -Fq "\`$cmd\`" README.ja.md
     install -m 755 packaging/launch.sh "$package/bin/$cmd"
     [[ $("$work/dev/bin/$cmd" --version) == "$cmd $target-dev ($commit)" ]]
     "$work/dev/bin/$cmd" --help > "$work/help"

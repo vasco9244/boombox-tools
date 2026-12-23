@@ -1,12 +1,12 @@
-# Boombox Tools 1.2.0 の実機試験
+[English](MANUAL.md) / [日本語](MANUAL.ja.md)
 
-実機でのライブラリ変更、録音、実媒体の消去は試験対象と操作の承認を得て、専用のデータで実施する。最終候補のbottleでライブラリ操作、変換、カード書き込みを試し、今回の試験で合格した範囲だけを `library`、`convert`、`write-sd` として記録する。
+# Acceptance tests for 1.3.0
 
-実機試験を追加せずに所有者がレビューで受け入れる場合は、[配布手順](../distribution/README.md#受入記録)のレビュー方式を使う。その場合も実機の判定は `manual: "unverified"` のままにする。過去の版や合成試験を今回の実機試験に含めない。
+Use approved dedicated data. Actual Music writes, recording and device erasure require permission covering that test. Use the exact final bottle for any hardware claims about library, convert and write-sd. Never substitute simulations or older releases. For explicitly authorized [acceptance by review](../distribution/README.md#acceptance) leave manual unverified.
 
-## 連携試験
+## Integration tests
 
-[操作対応表](../EVENTS.md)と両版のSchemaを使う。CIでは検証対象の展開物を自動指定する。個別の再試験はリポジトリ直下で実施する。
+Use the [operation matrix](../EVENTS.md), schemas, exact expanded package and a fresh evidence directory.
 
 ```bash
 export BOOMBOX_TEST_PACKAGE="$(cd build/dev-current && pwd -P)"
@@ -18,249 +18,42 @@ bash tests/test_event_review.sh
 bash tests/test_event_media.sh
 ```
 
-- T01〜05、07、12〜15、17、19、20 は `test_events.sh`、`receive.swift` と `event_client.js`。合成201曲、隔離設定、改行や引用符のあるパスを使う。音声のない時間を進捗として加算しない。復元失敗は `test_native_apps.sh` の模擬応答でも確認する。events/ 内の jsonl、rc、stderr を突き合わせる。
-- `test_event_review.sh` は review/ に証跡を保存する。子プロセスのSKIP・STARTと5,001曲中の1,000曲目の明細で同期してSIGINT・SIGTERMを送り、曲別確定の一意性、残数、復元状態、終了理由を確認する。通常完了とも比較する。無音・再生範囲違い、設定の対象別解決、名前、BOMと文字列内の U+FEFF、変換進捗と読み取り専用の保存先を非特権で試す。
-- 受信側の再検査は `osascript -l JavaScript tests/event_client.js "$PWD" "$BOOMBOX_EVIDENCE/review" --review`。末尾2引数を `--mutations copy`（events/）または `--mutations card`（media/）にして各保存先を指定すると、メモリ上で単独・複合の矛盾とキー順を検査できる。実際の仮想媒体計画も同条件の設定照会と照合する。
-- T03、04、06、07、13、17、21 の追加検査は `osascript -l JavaScript tests/event_client.js "$PWD" "$BOOMBOX_EVIDENCE/events" --handoff`。選曲数・対象数・成功理由・コピー形式・出力パスなどをメモリ上の独立した複製で変更する。各行がSchemaを通っても実行全体を結果不明として拒否することを確認する。通常応答は次へ進み、計画・試し録音は進めない。通常の `test_events.sh` では範囲指定、保存待ちを含む再開予定と保存確定後の照合（pendingPreview、onlyMatched）、変換と許可した無変換の混在も実行する。
-- T05、14、15 の追加検査は `test_event_review.sh`。合成AACの入力ルートだけを一時的に読み取り専用とし、書ける converted/ と組み合わせる。両モードの権限拒否、作成失敗の注入、入力ハッシュ、残留物なし、権限の復元を確認する。TMPDIR が出力先を指す場合も計画用の領域を入力ツリー外に置く。review/ の rootPreview、rootRun、tempFailed、previewTempFailed、nestedTemp が該当する。
-- T06、08〜12、20、22 は `test_event_media.sh` から `test_scrb2_image.sh --events` と `event_image_cases.sh`。新規イメージの実体・マウント元を検証し、既存の実媒体は使用しない。媒体名確認は疑似端末で行う。media/ 内の計画、端末ログ、disconnect.state、erase.state（削除項目・確認曲・全曲）、faults.json を比較する。接続断はコピー失敗の注入。実際の抜去はしない。
-- T06、13、16、18、21 は受信側で入替・破損、登録結果、開始位置、遅延・中断を合成して再生する。登録・消去の自動実行は提供しない。出力のない場合や結果不明を正常としない。JXAは両Schemaで使用する制約を検査する専用試験で、任意の外部Schemaの検証器ではない。
-- 画面・ログから操作や成功を推測しない。実機の許可、実際の録音・外部サービス・機器での再生、Homebrewの導入はこの試験に含めない。証跡はローカルに保ち、個人データを公開しない。
+- In events/ compare JSONL, stderr and process status. Test 201 occurrences, isolated settings, IDs, range selection, pending and matched sessions, mixed copy and conversion, quoted and newline paths, missing tools, warnings, termination and restoration failure. Never advance recorded seconds for silence.
+- In review/ synchronize SIGINT and SIGTERM to child SKIP/START and item 1000 of 5001. Verify one final state per track, remaining counts, settings, reasons and uninterrupted controls. Check silence, shifted ranges, profile resolution per target, names, permission failures, BOM, embedded U+FEFF, progress and read-only directories as a nonprivileged user.
+- Run `osascript -l JavaScript tests/event_client.js "$PWD" "$BOOMBOX_EVIDENCE/review" --review`. For mutations use events/ with `--mutations copy` or media/ with `--mutations card`. Also run `--handoff` with events/. Reject single and combined inconsistencies even when individual rows satisfy schema. Compare plan count, success reason, copy format, target, order and digest. Previews and samples do not advance the workflow.
+- In media/ use only generated images. Check identical labels on different media, content mutations, mismatched profiles, plans and exclusions. Include 201 tracks. Inspect progress during blocked discovery and probing. Validate planned versus actual order and every copied byte. Interrupt cleanup and copy independently. Any uncertain outcome requires reinspection. Match all T01–T22 cases to raw evidence.
 
-## 登録済みの音源と作業データの保護
+## Installation and first permissions
 
-- 登録済みの音源・動画を指定しても重複登録されないことを確かめる。別のプロセスから同時に登録や整理を試みたときに、競合する操作が拒否されることを確認する。
-- 保存済みの録音セッションと曲順情報はバックアップのコピーで照合する。既存の出力を上書きせず、同じ作業を引き継げない場合に安全に停止することを確認する。
+Record source, package and bottle hashes. Inspect signed apps and localized resources before and after isolated fresh installation, upgrade and reinstall. Test links, language help and version for all ten commands, settings persistence, brew test and uninstall. Separate anonymous public retrieval from local fixtures. Never substitute a private build for the public byte stream.
 
-## 配布物の受入
+Use separate, previously ungranted test environments with macOS in Japanese and English. Never reset permissions. Set the opposite CLI language and use a synthetic library. Check tracks, export, orphans and record requester, timing and purpose against [environment](../ENVIRONMENT.md). Check Music library access, Automation, direct audio capture and BlackHole input separately. Record actual wording and buttons separately from the ten signed key pairs. If no dialog appears mark it unverified. For each language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
 
-専用のHomebrew環境に最終候補のbottleを導入し、10コマンドの実行パス、版、コミットを確認する。受入結果はコミットと配布物のSHA-256に対応付ける。リポジトリ内での開発確認や合成音源・模擬Musicによる自動試験は別に記録する。
+## Library, recording and export
 
-1. `brew --prefix boombox-tools` と各コマンドの実行パスを記録する。`verification.json` のcommitとsha256を記録し、同じアーカイブで試す。Command Line Tools（CLT）のない別のmacOS 27 arm64環境で10コマンドの `--help` と `--version`、合成音源の変換を実行し、開発ツール導入要求が出ないことを確認する。
-2. 専用のユーザー環境で下記の権限を個別に許可・拒否し、起動元と表示された許可先を記録する。TCCリセットやGatekeeperの無効化は行わない。更新を試す場合は、更新後にも同じ手順で再許可の要否を確認する。
-3. Musicの参照・Apple Events・直接録音と仮想入力・ブラウザCookieの順に、利用者が選んだ試験データで確認する。クラウド同期は観測できた状態のみ記録する。
-4. 実機で受け入れる場合に限り、以下の試験後、手元の `acceptance.json` に `commit`、元アーカイブの `sha256`、実際に導入・受入したbottleの `bottle_sha256`、`tested_at`、実施した項目の配列 `checks`、承認時の `manual: "accepted"` を記録する。資格情報・曲名は記録しない。
+1. Back up the test library, destination and sessions. Record OS, version, audio routes and Music settings. Choose local, cloud, trimmed, protected and inaccessible tracks. Test same names by ID, duplicate numbers, missing disc, all discs zero, mixed numbering, unavailable fields and reordered playlists. Compare identities before output. Reject stale membership and mismatched compilation, paths or timing. Omit only IDs proven absent. Check album selection separately.
+2. Compare source rate, depth and integer/float representation with known 44.1/48/96 kHz, 16/24-bit, 32-bit integer and float fixtures. Compare Music information on the same edition. Record unknowns rather than inferring from a decoder or lossless label. Check table, TSV, JSON, totals, collection directories and flat output.
+3. Verify untouched and trimmed audio with packet hashes and duration, picture recovery, unchanged JPEG, PNG/WebP conversion, missing cover warnings and staged-file replacement. Protected tracks must be skipped by export. Use a permitted short test before real capture. Check channel layout, actual input rate, clipping, common attenuation and complete ALAC samples. Stop with Ctrl+C and check settings restoration and session path. Resume with incomplete, pending and completed files. Compare start, stop and duration at Play. A mismatch must not play or finish. Leave prior files in place.
+4. Check direct capture separately from virtual input and manual routing. Unavailable devices, permission denial, unexpected track changes and silence must not silently succeed. Inspect hidden samples, full-length tracks, order and per-run logs. Simulate restore failure and verify retained output and recovery instructions.
 
-## 録音と書き出し
+## Compilations and mobile playback
 
-### クリッピングの再試験
+Run `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/test_playlist_output.sh --evidence /absolute/new/location` for two three-track sets. Run `tests/test_compilation.sh` via Bash for five alternating tracks. Compare both producer orders, repeats, changed settings, pending resume and failures. Validate track/total, disc, compilation flag, track artist, album artist, cover and audio after conversion. Preexisting M3U8 and original bytes must be unchanged.
 
-1. 旧候補とその検査記録をそのまま残す。修正版のコミット・bottle・10コマンドの起動先を記録し、新しい空フォルダと検査記録を試験ごとに分ける。対象は所有者が選んだピーク超過履歴のある1曲と連続2曲。開始前のMusicの再生設定・標準入力・出力・通知音の設定を控える。
-2. 同じ対象・番号で `--dry-run` による録音予定を確認してから、単曲で `--from N --test` と `--from N --limit 1`、続いて別の連続曲で `--from M --limit 2` を試す。各回で出力先とプレイリストを明示し、工程・理由・終了コード・設定の復元を記録する。異常時は次に進まず、隠し作業フォルダも保存する。
-3. 曲別の詳細ログで入力ピーク・ゲイン・減衰量・全サンプル検証成功を確認する。超過した曲のゲインはピーク絶対値から再計算する。`ffprobe` で24bit、周波数、チャンネル、タグ・画像を確認し、`ffmpeg -v error -xerror -i "$file" -map 0:a:0 -f null -` で全長をデコードする。出力ピークだけで合格にしない。曲ごとの設定復元エラーも見落とさない。
-4. 試聴は隠しフォルダだけ、全長は直下で番号とM3U8の相対パス・行順を照合する。比較用の文字列だけUnicode正規化して、実パスのdevice/inodeも照合する。全長録音のフォルダで `boombox-convert` を実行し、元ファイルのSHA-256不変、MP3の全長デコード、演奏時間・番号・タグ・画像と曲順を確認する。MP3にはALACのPCM一致判定を使わない。
+On iPhone and iPad separately copy audio alone to a fresh foobar2000 mobile location and rescan. Open each album once in the album list without M3U8. Check display, artist and order 001–003. At low volume check 季節 (440, 550, 660 Hz) and 再登場 (440, 550, 440 Hz). Record device, OS, app version and access method separately. Do not substitute Mac inspection or single-file NAS playback for this test.
 
-自動試験は `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/test_record_audio.sh` で再実行できる。合成CAFと模擬応答だけで検査し、実機録音や聴感の合格は記録しない。
+## Import and artwork
 
-### 既存動作の確認
+Test only authorized files, URLs and browser access. Compare thumbnail candidates before Music registration. Inspect effective square, border symmetry, nested or noisy strips, dark edges, text, subtitles and central controls. Compare both download modes and re-extract the embedded JPEG. Verify metadata and audio independently. Check network, authentication and missing-format failures. Never publish signed URLs, cookies or personal images.
 
-- 合成カタログで両コマンドの先頭の `-h` と `--help` が同一表示・終了0になることを確認する。名前の後の `-h` と `--output -h` は再生・保存前に終了2とし、出力先が作られないことを確認する。明示した `./-h` とハイフン入りの名前は通常どおり扱う。
+Use known AAC, ALAC, FLAC, MP3, video, integer PCM, float and 5.1 examples. Verify original bytes, channel order, tagged copies, duration, local location, ordinary playlist, repeated imports and re-registration after an authorized removal in a disposable library. Distinguish local registration, playlist membership and observed cloud state. Test partial failure, replaced copies and unconfirmed references. Never remove an uncertain copy.
 
-- 通常の1曲録音と2曲連続録音で音声・番号・タグ・アートワークを確認。
-- ライブラリの保護フラグが偽の保護付きローカル `.movpkg` がある場合、そのプレイリストで`boombox-export` と `boombox-record`の `--dry-run` を実行する。同じ番号が書き出しでは `SKIP（DRM付き）`、録音では `RECORD` になり、前後の曲番号が保たれることを確認する。結果には曲名や個人のパスを含めない。
-- 別ターミナルで録音を起動し、先行録音を妨げずERRORになることを確認。
-- 混在する3曲以上のプレイリストを用意し、同じ空フォルダから`boombox-export` と `boombox-record`を順に実行する。完成音源が元の番号で直下に各1件あり、書き出し・録音の結果と再開用JSONを同じ階層で確認できること、`boombox-convert` の実行が1回で済むことを確かめる。変換処理では、フォルダ以下のM4A・FLACから元の階層と番号を保って `converted/` 以下にMP3が作られることを確認する。変換したMP3は `converted` をコピー元としてSDへ書き込み、昇順のコピー順と実機の再生順が曲順に一致することを確かめる。元からMP3の曲は元を残して無変換でコピーされる。実媒体の消去・書き込みには個別の承認が必要。合成音源の製品単体試験は `bash tests/test_flat_output.sh`。インストールした10コマンドを使った試験は、[配布試験](../distribution/README.md) の `--installed` で実施する。
-- `boombox-record` の通常録音をCtrl+Cで中断し、端末の `INFO --resume の指定先` に出た `record-session-<実行ID>.json` を `--dry-run --resume`、続いて `--resume` に渡す。完成品の照合と、対象曲の未完了ファイルがあれば隠し作業フォルダ内の `recovery/` への退避を確認する。
-- 試し録音は `録音用の隠しフォルダ` にM4A、指定した出力先直下にJSONが作られることを確認する。そのJSONで再開し、同じ対象を全長で録り直した完成音源が出力先直下に入ることを確認する。
-- 曲順変更・完成ファイル変更時は再開が止まることを確認（テスト用プレイリスト・コピーした録音で行う）。
-- Musicで1曲選択して `boombox-info` を実行する。空欄と実際の取得失敗の区別を確認。
+## Diagnosis and Trash
 
-自動試験で再現できない権限の確認、機器の切り替え、抜き差し、電源断は、実機で確認した項目だけを記録する。
+Run diagnosis only on a controlled tree. Compare counts, all candidates, contents, dependencies and private full logs. Include playlist-only, stale API, cloud, missing, external, shared-path, Unicode, hard-link and symlink cases. For automated moves use synthetic destinations. Retry invalid input, reselect, cancel with EOF before Return, test lock contention, signals, logging errors, replaced ancestors and changed contents. Inject reference changes before, during and after moves. Compare stable strict and batch order and outcomes. Test relative, broken, cyclic and chained links. Benchmark 3,500+ synthetic tracks and 1, 10, 18, 22, 50 and 100 moves. Count two snapshots and four playlist passes after approval in batch. Separate simulated costs from Music timing and UI waits.
 
-## アルバムとプレイリストの選択
+## Conversion and media
 
-- 同名のアルバムとプレイリストを用意し、`boombox-tracks`、`boombox-export`、`boombox-record` の選択画面で候補が一致することを確認する。
-- 2枚組アルバムで通し連番と元のディスク・トラックタグを確認。
-- 番号のない曲・重複番号を含むテスト用アルバムで、出力前に停止することを確認。
-- アルバムとプレイリストのそれぞれで、録音を中断して再開できることを確認する。
-
-## アルバムの曲一覧とMusicの照合（読み取りのみ）
-
-1. `bash tests/test_album_reconciliation.sh` で合成音源、模擬Musicの応答、同名盤と読み取り失敗を検査する。実データを作るための登録や削除は不要。
-2. 開発用の照合では `build/dev-current` の実体と3コマンドの `--version` を確認する。`--list` の候補にはAPIの照合前件数が表示される。対象を一つ選び、別にMusicのライブラリから読み取った同名曲を、APIのアルバムIDと曲IDの対応で区別する。API側だけのIDはライブラリ全体で照会し、0件を確認する。
-3. 同じ候補の `boombox-tracks --format json --album-id ID` で曲ID・元番号・曲順と照合後の2つの件数を確認する。TSVでも同じID順で、除外案内や集計が表に混入しないことを確認する。
-4. `boombox-export --dry-run --album-id ID` と `boombox-record --dry-run --album-id ID` の全行を、通し番号と曲名で照合する。出力先は空の作業用ディレクトリを指定し、実ファイルや録音セッションが作られないことも確認する。実曲名・ID・パスを含む照合資料はコミットしない。
-
-## 動画アートワークの比較（Music登録なし）
-
-1. `bash tests/test_video_download.sh` と `bash tests/test_video_swift.sh` で、無印候補の優先、全候補にボタンがある場合の警告、帯の各辺と切り出し座標、AAC・ALACの埋め込みJPEGと正解画像のバイト一致を確認する。
-2. 実画像の再現には専用の一時ディレクトリでyt-dlpの `--skip-download --write-all-thumbnails` を使う。候補の順序・識別子・寸法・優先度を記録し、URL・Cookie・取得情報全体は保存しない。装飾、内外の帯、字幕の位置を加工前に目視して記録する。
-3. 比較には同じ画像候補を使う。候補URLを手元の画像、音声を合成AACとOpusに置き換え、テスト専用設定でローカルファイルを許可する。`VideoDownload.download` と `VideoAudio.prepare` に通し、採用した入力をバイト照合する。`VideoArtwork.inspect` の全候補の測定値、採用画像の元座標と一辺を記録する。試験側で候補の選別や画像補正をしない。
-4. M4Aから `ffmpeg -v error -i ready.m4a -map 0:v:0 -c:v copy -frames:v 1 -f image2pipe -` で抽出し、生成JPEGと照合する。比較ページには各候補、採用理由、座標、通常モードと `--best` の抽出画像を並べる。帯とボタンの残存、字幕や暗い絵柄の欠落、必須の中央正方形による左右の切れを区別する。実画像・実音源・ライブラリ情報はGitに含めない。
-5. 暗い絵柄に接する帯を検査する。960×540の元画像と、中央の540×540を切り出した比較用JPEGを別々に `VideoArtwork.inspect` に渡す。元画像では上68・下67、左右各120ピクセル、正方形は元画像の (277, 68) から405×405が目安。比較用JPEGでの起点は (67, 68)。本番の切り出しは元候補から一度だけ行う。元画像の境界前後を見比べ、最初と最後の絵柄を残し、明暗の違う枠だけを除去したことを確認する。
-6. 合成例では上下・左右・四辺の暗い模様のほか、黒地の単色図形、局所的な点光、明るい字幕・薄い字幕・暗い有色の字幕を確認する。同じ音声とタグで画像だけを替え、音声パケットと曲情報も照合する。
-
-## 動画からの登録
-
-- `boombox-import-ytdlp --dry-run URL` で選択形式・投稿者・日本時間の日時・登録先を確認する。
-- 1動画を登録し、Musicで再生・曲名・投稿者・JPEGアートワークを確認する。通常モードのAACと、`--best` でOpus等を選んだ場合のALACをそれぞれ確認する。
-- クリッピングする動画を `--best` だけで実行し、中断せず自動減衰して登録まで完了すること、減衰量の表示・登録後の再生を確認する。安全な音源は減衰しないことを確認する。
-- 同じURLを再実行して重複登録されないこと、`--playlist` の再実行でプレイリスト内も重複しないことを確認する。
-- 専用プレイリストのテスト曲をライブラリから削除し、削除直後にリストに残った旧IDの数を記録する。同じURL・同じプレイリストで再登録し、現役の曲IDが1件、旧IDが0件になることを確認する。すでに新旧の2件がある場合は、dry-runで件数が変わらず、本実行で旧項目だけが消え、さらに実行しても曲ID・件数・曲順が変わらないことを確認する。
-- 登録後の保存先がMusicメディアフォルダ内であり、Application Supportの該当動画のセッションフォルダごと削除されていることを確認する。
-- 投稿時刻不明でも投稿日が取得できる動画は、配信元の日付だけを `YYYY-MM-DD` で保存し、時刻なしの案内になることを確認する。日付も不明の場合のみ日付タグを省略する。
-- 自動テストは実ライブラリへの登録・削除を実行しない。上記はユーザーが選んだ動画で行う。
-
-- 動画サイト登録を途中でCtrl+Cで中断し、該当動画の作業フォルダ・履歴が残らず、再実行では未登録なら取得し直すことを確認する。
-
-## ローカルファイルの取り込み
-
-- コピーしたテスト音源だけのディレクトリで、受入対象の最終bottleから導入した `boombox-import-file --dry-run` を実行。Music読み取り権限の許可以外、音源・ライブラリ変更がないことを確認。
-- AAC/ALAC M4A、FLAC、MP3、WAV、AIFF、MP4、浮動小数点音源をテスト用プレイリストに登録。元ファイルのSHA-256、タグ、既存コメント、画像、サンプルレート、チャンネル数、再生、保存先を確認。
-- 同一ファイルと名前だけ変更したコピーを再度取り込み、件数が増えないことを確認する。次にテスト曲1曲だけをライブラリから削除し、ライブラリの旧IDが0件になったことを確認する。旧IDがプレイリストに残った状態で同じファイルを同じプレイリストに再登録し、現役IDが1件、旧IDが0件になること、再実行後も同じ順序と件数であることを確認する。比較用の曲はID・保存先・音源のSHA-256も照合する。
-- Ctrl+C/SIGTERM、登録失敗、プレイリスト失敗、参照不明時の保護、別のインポートとの排他をテスト。未登録コピー・作業フォルダの扱いを確認。
-- ファイル取り込みと動画取り込みは先に起動する側を入れ替えて試す。動画はローカル配信の合成音源の取得中、ファイルは音声のないMP4の解析中で待機させる。後から起動した側は競合を通知して終了コード1になり、先行処理は続くことを確認する。先行処理の中断後・正常終了後の両方で、先ほど競合したコマンドが改めて処理を開始できることを確認する。
-- クラウドライブラリのアップロード状態と他端末の再生を確認。ローカル再生はできるがアップロードに失敗するM4Aがある場合は、そのコピーでも試す。リマックスで全アップロードエラーを解決するとは限らない。
-- 実際のライブラリ・クラウドへの登録は自動テストから行わない。mainへの反映、タグ作成、利用環境への導入は、検証と所有者の承認後に行う。
-- 存在しない通常プレイリスト名を指定し、自動作成・12曲等の所属確認・再実行時の所属曲重複なしを確認する。既存曲へのプレイリスト追加だけの再実行でも、音源が再登録されないことを確認する。プレイリスト作成失敗時はMusicライブラリに曲が残り得るため、再実行前にdry-runで登録状態を確認する。
-
-## 公開用bottleの実機受入
-
-別のApple Silicon Macで開発者の認証情報・キャッシュを引き継がず、公開用最終Formulaとbottleの同じSHAを使う。隔離環境の自動試験で扱えないGatekeeper、隔離属性、TCC、CLTの無い環境、依存の新規取得と上記の製品機能を記録する。利用中の環境の権限を自動承認しない。リリース公開後は、公開URLから認証なしで取得できることを別途確認し、結果を記録する。
-
-## 候補・処理予定・対象名フォルダ
-
-`BOOMBOX_TEST_PACKAGE=/検証済みの展開物 bash tests/test_collection_workflow.sh --evidence /新規の絶対パス` で8項目を試験できます。2枚の同名アルバム、混在プレイリスト、対象外の曲と保護状態が不明な曲を合成し、音源の演奏時間をffprobeで照合します。Musicライブラリの読み取りと実再生・キャプチャを合成入力で置き換え、パッケージ内のコマンドで照会、書き出し、録音ファイルの保存、再開を通します。証跡には版・コミット、各JSON、両コマンドのdry-run、番号付き音源の相対パス・SHA-256が残ります。
-
-NASへの転送や再生機器での再生は、この試験の対象外です。M3U8の動作は別途確認します。
-
-## 元音源と録音経路の照合
-
-`tests/test_source_format.sh` は、合成したALAC・FLAC・AIFF・WAV・AACと、ファイルを読めない項目を同じ曲一覧で比較する。既知の周波数・ビット深度、32-bit整数とfloat、アルバム・プレイリストの順序をTSVとJSONで照合する。
-
-実機では配信曲を含むプレイリストを端末で `boombox-tracks --playlist "名前"` として照会し、`boombox-tracks --format tsv --playlist "名前" > tracks.tsv` で同じ一覧を表として保存する。画面では `分:秒` または `時:分:秒` で表示される時間と末尾の集計、TSVでは見出しと曲数分の行を確認する。`--format` を省略してファイルに書き出した場合も、画面と同じ一覧になることを確かめる。保存済みの録音セッションの曲IDとTSVのIDを対応付け、その曲番号の録音ログにあるTap形式と並べる。周波数・ビット深度・形式それぞれの取得結果を記録する。曲名・ID・保存パス・ライブラリの生データはリポジトリへ保存しない。この確認のために録音を開始する必要はない。
-
-開発時の照合では、検証対象のコミットをクリーンな状態からビルドし、補助実行ファイルのSHA-256と、選んだ代表曲の通常一覧を手元に保存する。ダウンロード済みは実在するパッケージ、未ダウンロードは契約配信の曲で端末に参照先がないものを選ぶ。曲IDでビルドごとの結果とMusic辞書の結果を対応付け、ダウンロード状態や音源が途中で変わっていないことを確かめる。
-
-Musicの「曲の情報」→「ファイル」で、表示された周波数・深度・種類を記録する。種類しか出ない項目は数値比較の母数から外す。通常の一覧で曲順・曲名・演奏時間・元音源の形式・処理予定・集計が揃うことを確認する。同じ対象を `--format json` で照会し、画面とTSVを照合する。2種類の合計時間は曲別の値と再生範囲から独立に集計する。記録をGitHubに残す前に、匿名ケースごとの結果、比較可能な項目数と不明理由だけにまとめる。
-
-## 診断・整理とプレイリスト
-
-検証済み展開先を `BOOMBOX_TEST_PACKAGE` に指定し、パス・manifestの版・Git SHAと10コマンドの `--version` を照合する。私有ログには実パスや曲情報が含まれるためGitへ追加しない。
-
-### 参照診断とゴミ箱移動
-
-合成試験 `bash tests/test_orphan_tree.sh` はAACを収めたM4AとADTS形式の `.aac` を区別する。ADTSの識別に失敗した場合は同じMacとFFmpegで合成入力のSHA-256、AudioFileOpenURLの値、走査結果、AACデコーダー一覧の照会結果とバイト数を試験ログから比較する。実行制限の違いでADTSだけが開けない場合がある。FFmpegで読めても試験を合格にせず、AudioToolboxで確認できない項目は保護する。判定のために音源を移動したりmacOSの保護設定を変更したりしない。
-
-1. Musicの設定「ファイル」で確認したメディアフォルダを `media` に指定する。ライブラリの読み取りと「ミュージック」の操作の許可が必要。実ライブラリの表示確認は `"$BOOMBOX_TEST_PACKAGE/bin/boombox-orphans" "$media"` を1回実行する。画面出力を保存する場合はGit管理外の所有者専用の新規ファイルを使う。Music・対象メディアを変更しない。
-2. 終了値と対象ルートを確認する。画面に集計・保存先・差分・保留理由の概要があり、正常な参照と保持項目が全件列挙されていないことを確かめる。案内された `~/Library/Logs/boombox-tools/orphans/diagnosis-<実行ID>.log` の所有者・権限、実行日時・実行ID・完了状態を確認する。画面と詳細ログの行数・バイト数をそれぞれ記録し、出力量の差を確認する。照会・保存の失敗を成功や候補0件と扱わない。
-3. 詳細ログの `REF` と `KEEP` を使い、現在のプレイリストだけに残る曲や別IDの同じ実体を保持する理由を照合する。共有曲が混在する場合は全曲のIDとファイル曲のID・順序・場所を区別する。API側のみの対象内・対象外・場所不明、現在のMusicから参照のあるルート外の差、同一IDに複数の状態がある例、クラウドの位置不明を確認する。該当例がない項目は合成試験と区別する。
-4. 画面とログで曲ID数・不在パス数・走査項目数・候補の音源数とフォルダ数を個別に比較する。全候補の固定番号・順序・理由・パス・容量と、残るファイル・サブフォルダ・先に移動する音源が一致することを確認する。前回の候補との差があれば参照や実体の変化を調べる。件数は固定しない。
-5. 通常CIでは非TTYの通常診断と、非TTYの `--trash` が照会前に拒否されることを確認する。対話試験（`bash tests/test_orphans.sh`）には合成応答と専用ディレクトリを使い、移動を模擬する。診断ログ保存失敗時は選択前に停止する。
-   - 番号・範囲・カンマ区切りと全候補（`a` / `all`）、前後の空白、大小文字、全角入力を確認する。選択ミスは理由と例を出し、音源の選択不足で対象が0件なら勝手に追加せず選択に戻る。
-   - 確認の誤入力では一覧を繰り返さない。`b` で戻って別の番号を選び、新しい移動予定とフォルダ内容・件数・容量を確認する。再入力中の診断取得と診断ログ保存は各1回で番号は変わらない。
-   - 両段階の空入力、`n`、`no`、`cancel`、EOFで移動せず終了する。`y` / `yes` / `TRASH` で承認した対象だけが移動する。既定方式では承認後でも実行直前の照合で参照や実体の変化を検出すれば保護する。
-   - 疑似端末で入力前・入力途中・再入力中・選び直し後の Ctrl+D を検査する。承認語を入力済みでも Enter より先に Ctrl+D が届けば再入力せず取り消し、診断ログだけを残す。改行で確定した場合と比較する。
-6. 別途、所有者の許可があるときだけ、プロジェクト直下で `bash tests/test_orphans.sh --real-trash` を実行する。引数で実データを指定する機能はない。テスト自身が同名の使い捨てファイル・フォルダを2組作成し、実際のFoundation APIが返した4つのURLと内容を検査する。ゴミ箱に入った合成物は残し、他の項目には触れない。
-7. 個人ライブラリの整理を意図していない受入では実データに `--trash` を使わない。移動の処理記録 `trash-<実行ID>.jsonl` は診断ログと別に確認する。先頭は対象一覧、その後は項目別の経過。`moving` と結果の間で停止した場合は実ファイルとゴミ箱を照合する。自動で再適用しない。
-
-### 参照照合中の変更
-
-1. `bash tests/test_orphan_references.sh` はMusicへの応答を模擬する。通常の取得と移動直前の照合のそれぞれで、ファイル曲のみと共有曲混在について、安定時・2巡目の参照先変更・同じ場所での曲ID差し替えの計12ケースを確認する。安定時だけ `ok`、変更時は `changed` を期待する。直接実行する場合は `/usr/bin/osascript -l JavaScript tests/test_orphan_snapshot_changes.js src/orphan_snapshot.js`。
-2. 共有する曲の場所を1巡目はライブラリで1回、2巡目はライブラリとプレイリストで各1回取得し、2巡目には各 `fileTracks` のIDを場所より先に再確認する。CIでは展開物のJXAがソースと一致することを検査し、その展開物に対して同じテストを実行する。
-3. `bash tests/test_orphans.sh` では厳密方式で2件目の照会中に変更を検出した場合に、1件目の成功だけを記録し、2件目と3件目は移動を試みず、元の内容を保って未処理になることを確認する。
-
-### 承認後の性能と保護条件
-
-リポジトリ直下から実行する。実ライブラリではどちらの移動方式も試さない。承認後はすべて同一媒体内の合成データを使い、試験用ディレクトリへの移動と実際の処理記録の同期を行う。
-
-1. `bash tests/benchmark_orphans.sh` で厳密方式（B）と一括方式（C）をBC、CB、BCの順に各3回測る。Git履歴は不要で、TSVが標準出力に出る。各回3,500曲を再生成し、2リストの重複所属、プレイリストのみ240曲、APIのみ60 IDを含める。音源14件と画像・メモ・空フォルダ等を含むフォルダ8件から1、10、22件を選ぶ。親子4組をまとめた18件、未参照音源を増やした50、100件も測る。すべて同じ参照行数とパス数にする。
-   - 比較用の厳密方式（A）も測る場合だけ `bash tests/benchmark_orphans.sh --baseline "$repo" "$sha"` を使う。順序はABC、BCA、CAB。比較元を指定する試験では、実際にそのコードを実行するため、信頼できるローカルリポジトリのパスと試験に対応したコミットの40桁のSHAを指定する。ブランチ名や短縮SHAは受け付けない。
-2. `tests/test_orphans.sh` の通常実行とCIでは `bash tests/benchmark_orphans.sh --check-batch` でCの全6条件を1回ずつ検査する。時間に固定上限を設けず、重複を除いた移動単位数にかかわらず、全照会2回・全巡回4巡・所属34,040行・実体確認7,028回・索引構築2回を要求する。使用中3,500曲の保持と候補・移動順も検査する。
-   - 試験専用のmacOS標準JavaScriptCoreに合成したMusicのコレクションを渡し、製品の `orphanSnapshot` の2巡とSwiftの `joined`・厳密方式の `validateCurrent` を通す。APIの行は直接注入する。実際のApple Events、iTunesLibrary読み出し、ゴミ箱APIの所要時間は測っていない。
-   - TSVの `queries` は `loads` と `rechecks` の合計。`passes` はJXA内の全巡回、`rows` は各巡回の曲ID列で実際に取得した所属行（重複込み8,510行/巡）。`identities` は参照パスの実体取得回数（3,514パス/全照合）、`indexes` は保護索引の構築回数。Swift計測は一時コピーにのみ挿入する。厳密方式では承認時の対応表準備は実体確認・索引構築に含まない。
-   - `units` と方式別に3回の中央値を比較する。`total_s` は初回診断・対話を除き、移動・同期・集計を含む承認後の秒数。`move_s` と `journal_s` はうち移動と同期書き込みの各累計秒数。実機の短縮率には換算しない。
-3. `bash tests/test_orphans.sh` で承認前警告、選び直し、EOF、排他、再登録・別ID・プレイリスト参照の保護、安定時の両方式の移動順・集計一致を確認する。一括移動中の差し替え、リンク・配下の変更、移動失敗時の親保護、記録失敗・中断も検査する。途中登録が残る場合、最終照合で新しい参照・実体の差異や移動先の差し替えが分かった場合、照合不能の場合は非0で移動済みの復旧情報が出る。途中だけの登録は検出できないことも検証する。
-4. 実機で読み取り照会を行う場合だけ `bash tests/compare_orphan_music.sh --read-only` を実行する。Musicで一覧を変更せず、移動直前に使う照会を2回実行して結果の安定性を確認する。別のコミットと比較する場合は、比較用のコードが読み取り専用であることを確認してから `--read-only --baseline "$repo" "$sha"` を指定し、2つの照会を各1回実行する。曲順・所属・ID・パスの一致と、Unicode正規化だけの表記差を確認する。出力は時間・件数・状態に限る。初回の許可やキャッシュで結果が変わるため、この照会時間を移動全体の実測値として扱わない。
-
-### 一括処理のリンク経路と性能回帰
-
-1. `bash tests/test_orphans.sh` の合成試験で、最初の音源を模擬移動後に、Aでは別名フォルダ、Bでは2段目のリンクだけを次の移動対象に切り替える。途中のdevice/inodeの一致と、移動前後とも参照先が不在であることを確認する。終了コード1、画面とJSONLの異常理由、移動済み全件の移動元と実際の移動先を確認する。相対リンクの展開順、リンクの消失、変更のないリンク切れと正常なリンク、循環、読取拒否と解決中の差し替えも検査する。
-2. `bash tests/benchmark_orphans.sh --compare-links` で試験対象の一括方式（`after`）を3回測る。上記の合成3,500曲のうち3曲を、対象外の場所に用意した1段・2段・3段のリンクから参照する。リンク先が不在のときだけ経路を調べる比較用の実装（`before`）があれば、`bash tests/benchmark_orphans.sh --compare-links "$repo" "$sha"` でそのコミットを指定できる。両方に同じ試験データ生成・計測処理を使う。
-3. 各件数で上記の照会・巡回・行数・実体確認・索引構築回数が一定であることを確認し、比較用の実装も指定した場合は `total_s` の中央値の差を求める。`bindings` は現役IDの参照経路数。`link_checks` は `before` では明示的な `lstat`、`after` では経路検査用の `fstatat` の呼び出し数。`after` では通常パスの実体取得も兼ねるため `identities` と足し合わせない。`links_read` はリンク先の明示的な読み出し回数。経路の深さにより検査回数は変わるが、同じ配置で移動件数を増やしても増えないことを検査する。
-4. `/Volumes` 配下で不在パスに対して行う媒体ルートの追加確認は `volume_checks` に分け、移動済みのAPI側のみの参照数と照合する。内蔵ドライブでの試験でも架空の媒体名の不在パスを照会し、参照先1回と媒体1回を独立に検査する。実際の媒体のマウントや書き込みは不要。
-
-### プレイリストのM3U8
-
-`test_playlist_output` では合成カタログとは独立に再生直前のMusic応答を差し替える。開始・終了・全長のずれ、同じ長さの範囲移動、欠落時に該当曲の再生要求も完成記録もないこと、終了0と曲末の同一視、ミリ秒の丸め、保存待ちの移動前後と完成後の再開を確認する。実ライブラリの設定変更は不要。
-
-`BOOMBOX_TEST_PACKAGE=/検証済みの展開物 bash tests/test_playlist_output.sh --evidence /新規の絶対パス` で合成音源を保存できる。試験はMusicの実再生・録音を行わない。書き出しと録音を入れ替えた結果、BOMなしUTF-8とLF、繰り返し位置、範囲指定・再開、干渉時の保護を照合する。実装が作ったファイルをそのまま使用する。
-
-iPhone・iPadのfoobar2000 mobileで、以下を端末・アクセス経路ごとに確認する。Mac版の導入は不要。
-
-1. 証跡の `季節/` と `再登場/` には、それぞれ実行ファイルが生成したM3U8と合成ALAC 3曲だけが入る。既存のプレイリストや設定を変更せず、新規の場所で各M3U8を開く。ファイル名やM3U8は編集しない。
-2. 日本語・空白・記号を含む相対パスが解決し、3項目が001・002・003の順に並ぶことを確認する。音量に注意して各2秒の合成音を再生し、季節は春→夏→秋（440→550→660 Hz）、再登場は春→夏→春（440→550→440 Hz）となることを確かめる。
-3. 端末、アプリ版、iOS/iPadOS版、端末内フォルダまたはNASの具体的なアクセス方法ごとに、M3U8を開けたか、各相対参照が解決できたか、曲数・曲順・同曲再出現・再生の結果を別々に記録する。NAS上の音源単体の再生やMacでの内容検査で代替しない。利用できない端末・経路は未確認とする。
-
-## フォルダをまたぐ全曲シャッフル
-
-1. 規定CIで検証した成果物の版・コミットを記録する。2つ以上のフォルダにMP3を配置し、別フォルダの同名ファイルも含める。親フォルダから `boombox-writesd --shuffle` を実行する。
-2. 一時exFATイメージによる検証には `tests/test_scrb2_image.sh --collisions` を使う。取消時の既存データの保持、承認後のSD直下への集約、全曲が各1回だけ含まれること、連番とCOPYログの順序、元ファイルとの全バイト一致、macOS管理フォルダの保持を確認する。
-3. 実カードでは表示されたコピー元・先・全曲数を確認してから消去を承認する。SD直下のMP3に最低3桁の連番が付き、入力のフォルダをまたいで並べ替えられていることを確認する。元のMP3は再変換・改名しない。
-4. ラジカセで通常再生した順をSD上の連番と照合する。シャッフルは任意の順列なので、毎回アルバムが交互になることや直前と必ず異なることは合格条件にしない。
-
-## 複数アルバムの再帰変換
-
-1. 規定のCIで検証した `build/dev-current/bin/boombox-convert --version` の版とコミットを記録する。親フォルダ直下、2つのアルバムフォルダ、さらに深い階層に音源がある状態で、親フォルダから引数なしで1回実行する。
-2. 親フォルダの `converted/` 以下に元と同じフォルダ構成・ファイル名・曲番号でMP3ができ、元音源・既存MP3が保持されることを確認する。別フォルダの同名曲も各フォルダに1件ずつ残る。直下の `converted/` と旧 `work/`（大小文字不問）、隠し項目とリンク先の音源は変換対象にしない。同じ保存名に対応するMP3とFLACは、既存ファイルを残して両方ともエラーにする。
-3. 再実行で完成済みMP3がスキップされることを確認する。必要な実音源の変換は1回目だけとし、合成音源による回帰試験は `tests/test_recursive_conversion.sh` を使う。
-   同一出力への複数入力、大小文字、Unicode表記差、改行、出力先ディレクトリ、リンク、途中までデコードできる破損音源を確認する。試験先で別名なら各曲を保存し、同名なら変換開始前に双方を拒否する。`--collisions` の試験では同じ候補の `boombox-convert` で大小文字を区別するイメージにも出力する。
-   `test_recursive_conversion.sh` ではフレーム境界で切断したFLACの宣言値と復号数を比較し、不一致のMP3が残らないこと、総数未指定・極短・96 kHz・M4Aの正常曲は保存されることを確認する。`test_sd_commands.sh` は一般ユーザーで実行し、試験用サブフォルダだけを読み取り専用にする。既存MP3の保持、新規保存だけの失敗、競合の拒否、別フォルダの変換と集計を確認する。
-4. SDへの書き込みは `converted/` をコピー元にして、下記の実機受入手順で確認する。再帰変換だけではカードや再生機での確認を完了扱いにしない。
-
-## AACと無変換コピー
-
-- `bash tests/test_aac.sh` で合成ステレオのALAC・FLACを `--aac` で変換し、AAC-LC、44.1/48 kHz、音声のビットレート、端数フレームを含む長さ、両端の信号、タグ、画像、全長ピーク、再試行、入力差し替え、中断、競合、リンク、切断FLACを確認する。
-- `bash tests/test_conversion_integrity.sh` でAAC・ALACのM4A、Xing・Info付きMP3をパケット境界と末尾1バイトで切断し、無変換・変換の両方で拒否することを確認する。正常な短い曲、XingなしのMP3、既存出力、入力不変、失敗後の続行・後始末も確認する。
-- 同じ試験で、分割M4Aの第40パケット直前と複数断片の後半をそれぞれ切断する。正常な曲と混ぜ、AACコピー・MP3変換の両方で切断曲だけが失敗し、終了1、入力不変、再実行で既存出力を保持することを確認する。通常サイズ、64ビット拡張サイズ、末尾までを表すサイズ0、1バイト超過、過大・過小な宣言、途中で切れたヘッダー、別領域内の疑似ヘッダーも検査する。
-- 44.1／48／96 kHzは元の長さ、176.4／192 kHzは96 kHzへ換算した長さを複数の端数で検査する。同一周波数と変換時の両方で出力の再生範囲や復号結果を1フレーム短縮し、保存されないことを確認する。
-- macOSの `afconvert` が生成したAACの先頭・末尾の余白を考慮し、復号したサンプル数を元のWAVと照合する。既存AACとMP3がそれぞれの出力形式で警告付きでも全バイト一致し、別形式と共存し、再実行で保護されることを確認する。MP3は `--aac` の対象外。設定でSDの対象形式を選ぶ。実際の機器の確認は別途行う。
-- 同じ試験を隔離導入先で行う場合は `BOOMBOX_TEST_PACKAGE` にkegの `libexec` を指定する。
-
-## MP3の復号ピーク
-
-1. `bash tests/test_mp3_peak.sh` と `bash tests/test_mp3_peak_failures.sh` を検証済みのパッケージに対して実行する。合成ノイズは大音量なので再生しない。通常のCIにも両試験を含める。
-2. 48 kHzのALACと片側のみ超過する96 kHzのFLACで、初回V0と保存結果を独立に全長復号し、超過数・長さ・左右の減衰・曲番・タグ・画像を確認する。特定の超過数や補正量を前提にしない。無補正の曲は初回V0と全バイトを照合する。無音、空、非有限値、復号失敗、試行上限、別の曲の続行、再実行時の保護も検査する。
-3. 実曲の受入は所有者が許可した場合に限る。以前の録音で超過の有無が異なったALACのコピーを新しい作業フォルダに用意する。再録音は不要。変換時の標準エラーを記録し、保存済みMP3を `mp3float` で全長復号して全サンプルが有限かつ絶対値1以下であることを独立に確認する。元音源と以前のMP3は上書きしない。聴感と再生機での確認は別途記録する。
-
-## MP3変換中の入力変更
-
-`bash tests/test_mp3_input.sh` は合成ALACだけを使用する。実際のffprobeが一時MP3の長さを取得した直後に入力を一度だけ変更する。補正を要する曲の同尺差し替え、初回で超過のない曲の保存前の差し替え、同一実体の上書き（サイズと更新日時を維持）、同一内容の別ファイルへの置換、リンク化、消失を確認する。変更後の入力と既存MP3を保護し、対象曲の未保存、正常曲の続行、終了1、再実行後の新しいタグとスキップ件数を検査する。合成ノイズは再生しない。
-
-同じ試験で96 MiBの合成ファイルを読み、入力コピーと再照合を行う子プロセスの最大常駐メモリが64 MiB未満であること、コピーが全バイト一致することを確認する。`test_mp3_input.sh` は隔離導入試験の `--installed` でも実行する。
-
-`bash tests/test_save.sh` では保存を途中で待機させて元音源を置き換え、未完成の出力だけが破棄されることも確認する。
-
-## 混在プレイリストからラジカセでの再生まで
-
-書き出し対象と録音対象が交互に現れる既知のプレイリストを使う。最小例は001・003が書き出し、002が録音の3曲。元の曲番号と期待する再生順を先に記録する。
-
-1. 通常の書き出し・録音で作成されたフォルダ配置から始め、利用者向けの標準手順でMP3に変換する。番号ごとの成果物が各1件あり、元音源と録音セッションが保持されていることを確認する。
-2. 生成した `converted/` をコピー元にした既定の昇順で、対象ファイルとコピー順をプレイリストの順と全件照合する。期待する順は001→002→003。手順にない移動や改名が必要になった段階で不合格を記録する。
-3. 消去について利用者が承認したテスト用カードでのみ書き込み、実機で期待順に再生されることを確認する。途中で停止した場合は、最後に確認できた工程と未実施の工程を記録する。
-
-使用アーカイブのSHA-256・コミット・OS・試験日時・結果を記録する。実媒体操作は利用者が明示承認したバックアップ済みカードに限定する。
-
-1. CLT未導入のmacOS 27 arm64でhelp/version、合成M4A・FLACのVBR変換、音質・タグ・カバー、元音源と既存MP3の保持、exFATへの排他的保存を確認する。
-2. SCR-B2の確認画面で元・先・件数・容量、取消で内容が変わらないことを確認する。テストカードにSpotlight索引やゴミ箱がある場合は、承認後もそれらが保持され、カードにあった曲を置き換えてコピーが完了することを確認する。対象ゼロ・別ボリューム・権限不足も確認する。
-3. 承認後だけカードに書き、昇順・降順・シャッフルでラジカセの再生順を確認する。中断や抜去後は部分内容が残り得る。
-4. 更新時の署名・Gatekeeper・媒体権限を確認する。作業中の音源や個人設定の内容は記録に含めない。
-
-排他的保存の回帰試験は、一時的に作成した空のexFATディスクイメージでも実施できる。`BOOMBOX_TEST_PACKAGE` にCIの展開先、`BOOMBOX_TEST_SAVE_VOLUME` にそのイメージのマウント先を指定し、`bash tests/test_save.sh` を実行する。空・非空ファイルの保存、既存出力の保持、書き込み失敗・中断時の後始末、途中で差し替えられた出力の保護を確認する。
-
-## 名前の衝突とコピー順の回帰試験
-
-`bash tests/test_scrb2_image.sh --collisions "$keg/bin/boombox-writesd" "$new_evidence"` を実行する。一時的な大小文字区別ボリュームと専用のランダムなラベルのexFATイメージを作成し、ラベル入力前にイメージとデバイスを照合する。既存の媒体は操作しない。配布用bottleを検査するときは[配布試験](../distribution/README.md)に従う。端末のCOPYログとMP3の全バイト照合を記録する。
-
-`test_sd_commands.sh` では空入力とAAC 77曲＋ALAC 124曲のMP3指定を通常・dry-runで試す。媒体識別後は内容検査の呼び出しも確認入力もなく終了コード1となり、消去後の警告がないこと。MP3を含む場合は検査開始案内と検査呼び出しを確認する。仮想媒体では0件時の旧内容保持、混在時のPLAN・COPY順と全バイト一致を確認する。`test_profiles.sh` と `test_recursive_conversion.sh` では引用、上限、旧出力のみ、新旧共存、階層内の同名フォルダ、再実行、全件除外・失敗時の案内を検査する。
-
-## 1.1.1 機器設定・音源・媒体の確認
-
-- 分離したHOME、XDG_CONFIG_HOME、空の作業先を用意する。10コマンドの起動元、版とコミット、日時、OS、原本・bottleのSHA-256を記録する。公開中の版を置き換えない。
-- profiles・cover・mp3_input・flat_output・playlist_output・sd_commands を確認する。隔離Homebrewで初回導入と1.0.1からの更新を分け、再導入しても個人設定の内容が一致すること、署名、実行版、依存、brew test を確認する。設定を移した機器では再登録する。
-- 楽曲のID・現在の曲順と区間を tracks と両方の dry-run で確認する。再生状態、音量・ミュート、出力、シャッフル・リピート・EQ等を前後に比較する。直接録音の試し録音、全長、連続、中断と再開、エラー時の復帰を分ける。実機で戻せないときは中止する。
-- 購入曲の元ファイルにない表紙を同一曲から補完し、JPEGの復号、音声パケット・再生区間と非画像タグ、変換後の画像、別プレーヤーでの単体表示を確認する。両順序での混在プレイリスト、完成分・再開情報・M3U8の保持、音源のみの変換と書き込み計画を別々に記録する。
-- test_scrb2_image.sh の仮想媒体に限り自動消去する。実媒体は接続・容量・識別情報・既存内容・計画を確認し、バックアップと個別承認を得てから所有者が毎回ラベルを入力する。実機再生、物理媒体、仮想媒体は別判定にする。証跡は非公開とし、未実施を合格に含めない。
-- 仮想媒体では承認後の入力検証中にルート直下と既存フォルダ内へ項目を追加し、同名差し替え・媒体交換も別々に試す。変更時は消去前に停止し、追加した項目と旧内容が残ること。逆に媒体側の照合中にコピー元を同サイズの別ファイルに差し替えた場合と移動した場合も、消去・コピーを開始せず旧内容が残ること。消去途中の新規項目も再帰削除せず停止すること。割当単位ごとの不足判定は合成試験も併用する。
-- 同じ設定で変換した実ファイルを選曲し、成功した曲のビットレートが上限内であること、設定の矛盾・上限超過の入力・生成結果を区別すること。書き出しの通常・区間指定で表紙処理中の音源差し替えが完成記録にもM3U8にも入らないこと。
-- 試し録音・中断後は現在曲が空でも Music の状態が「停止」に戻ったことを確認する。「一時停止」であれば次に進まず記録する。停止イベントは録音終了・後始末・設定復元で重複送信せず、拒否された場合は再試行できることを自己検証する。
+- Use nested albums with repeated names and previous work and converted folders. Check both preview and execution without write access. Preserve originals and previous outputs. Check MP3 V0/CBR, AAC targets, ALAC/FLAC depth and rate, multichannel choices, unsupported conversions, rate limits, unchanged copies and picture preservation. Compare same-format copies byte for byte. Test peaks over 0 dBFS, silence, nonfinite values, truncation, one-frame errors and incomplete retries. Replace input mid-conversion including same-size replacements and parent changes. Fail without saving a different track. Restore only generated fixtures for repeat tests.
+- Check the three-track mixed workflow from export and recording through converted/ on an image. Inspect actual COPY order and compare bytes. Check ascending, descending and global shuffle, duplicate basenames, preserved directories and numbered flat targets. Check capacity including cluster rounding, conflicting file and directory names, aliases, too-long names and replaceable old paths.
+- For device profiles compare registered UUIDs with a swapped same-label image. Check explicit options and conflicting caps. Empty and entirely excluded inputs must skip erasure. Change a source during the final card scan. Check refusal, original contents, interruption boundaries and partial counts. A real card and player require their own authorized test. Record actual playback order separately.

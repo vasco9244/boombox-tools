@@ -1,22 +1,27 @@
-# 実行環境と権限
+[English](ENVIRONMENT.md) / [日本語](ENVIRONMENT.ja.md)
 
-Apple Silicon搭載Mac、macOS 27以降に対応する構成です。パッケージにはビルド済みの実行ファイルと署名済みヘルパーが入ります。FFmpeg（ffprobeを含む）とyt-dlpはHomebrewで別途管理します。ビルド環境は[ビルド手順](BUILD-SPEC.md)を参照してください。
+# Environment and permissions
 
-| 操作 | アクセス先と注意点 |
+Apple Silicon, macOS 27 or later. The package includes prebuilt commands and signed helpers. Homebrew manages FFmpeg (including ffprobe) and yt-dlp. See [building](BUILD-SPEC.md).
+
+## When access is needed
+
+macOS selects the permission language independently of the CLI language or saved preference. Check the requester and purpose. Deny unexpected prompts. Leave system protections enabled. A changed ad-hoc signature may require new consent.
+
+| Operation | Resources and purpose |
 | --- | --- |
-| 選曲・一覧・書き出し | Macの「ミュージック」ライブラリ、オートメーション、元ファイルと作業フォルダ。クラウド上だけの項目や保護付きの曲はファイルのコピー対象外です。 |
-| 取り込み | 選んだファイル、メディアフォルダ、アプリの曲とプレイリスト。動画の取得には外部通信があり、事前確認でも情報を照会する場合があります。ブラウザ指定時はそのログイン状態を利用します。 |
-| 録音 | 再生操作とシステムオーディオの収録。音声経路によっては入力デバイスの権限も必要です。許可画面で要求元と用途を確認します。 |
-| 参照診断 | 対象メディア、ライブラリ、プレイリスト。診断ログは `~/Library/Logs/boombox-tools/orphans` 以下に保存します。ゴミ箱移動は対話での選択・承認後に限ります。 |
-| MP3・AAC・ALAC・FLACの作成 | 変換元フォルダを読み、同じ場所に `converted` と一時ファイルを作ります。 |
-| SDカードの作成 | 書き込み先ボリュームとリムーバブルメディアへのアクセス、同名衝突の検査用ディスクイメージ。消去確認前に中止できます。 |
+| tracks | Library titles and ordering. Apple Events checks current album membership and metadata in Music. |
+| export | Library order, source locations and protection. Music metadata and artwork. Local read and destination write. Cloud-only and protected files cannot simply be copied. |
+| record | Library titles and order. Apple Events starts and stops Music. Direct mode captures Music audio. BlackHole requires microphone permission for the virtual input. |
+| imports | Input, media directory, Music tracks and playlists. Video metadata can require network access even in previews. Browser options use that browser’s login. |
+| orphans | Library, Music tracks and playlist references before diagnosis and moves. Media files, private logs under `~/Library/Logs/boombox-tools/orphans/`. Moving to Trash requires interactive approval. |
+| convert | Read the source tree. Write temporary files and `converted/` in it. |
+| writesd | Read the volume and removable media. Use a disk image for name checks. Cancel before approving erasure. |
 
-## 作業データの保護
+## Protect working data
 
-Boombox Toolsは、曲のコメントに記録した識別子で二重登録を防ぎ、セッション情報を使って録音を再開します。識別子やセッション情報は手動で書き換えないでください。保護対象のフォルダや同時操作を防ぐロックファイルも、名前や場所を変えたり削除したりしないでください。
+Preserve identifiers in comments, session state, protected folders and locks. Registration uses markers starting with `boombox-tools:`. Reimporting a track without one may create a duplicate. Check before committing.
 
-取り込みと整理は `~/Library/Application Support/boombox-tools/` で排他制御し、取り込みの作業場所はその下の `import-file/sessions/` と `import-ytdlp/sessions/` です。録音のロックは `~/Library/Caches/boombox-tools/` に置きます。書き出し・録音の一時領域は保存先の `.boombox-export-<UUID>`・`.boombox-record-<UUID>` です。録音の再開には同じ保存先の形式3の `record-session-<UUID>.json` を指定してください。他形式は変更せずに停止します。
+Imports and cleanup coordinate under `~/Library/Application Support/boombox-tools/`. Keep `import-file/sessions/` and `import-ytdlp/sessions/` there. Recording locks live in `~/Library/Caches/boombox-tools/`. Preserve destination `.boombox-export-<UUID>` and `.boombox-record-<UUID>` work areas and playlist records. Resume from the matching format 3 `record-session-<UUID>.json`. Other formats stop without rewriting.
 
-登録の照合には `boombox-tools:` で始まる識別子を使います。この識別子がない曲を再度取り込むと、同じ音源が重複する場合があります。登録前に曲を確認してください。
-
-ログや曲順表、セッション情報には曲名、パス、再生範囲などが含まれます。報告時は必要な件数とエラーだけを抜き出してください。Cookieや認証情報をリポジトリに保存しないでください。
+Logs, order lists and sessions include names, paths and ranges. Report only relevant counts and sanitized errors. Keep cookies and credentials out of version control.

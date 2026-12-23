@@ -1,3 +1,9 @@
+# License and acknowledgements
+
+The original software and documentation are available under GPL-3.0-or-later. See [LICENSE](LICENSE) and the warranty notice below.
+
+We thank the maintainers and contributors of [FFmpeg](https://ffmpeg.org/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp). We invoke these separately installed programs and do not include them in the package. Their respective licenses apply. FFmpeg and ffprobe inspect, extract, convert and verify audio. [FFmpeg licensing](https://ffmpeg.org/legal.html) starts at LGPL 2.1 or later and depends on build options and libraries. yt-dlp retrieves video metadata and audio. Its [source](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) uses the Unlicense. Check [distribution terms](https://github.com/yt-dlp/yt-dlp#licensing) for bundled components.
+
 # Boombox Tools のライセンスと外部ソフトウェアへの謝辞
 
 ## Boombox Tools

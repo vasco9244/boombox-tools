@@ -41,6 +41,53 @@ product_names() {
 - 書き出し・録音時に不足するアートワークを同じ曲から補完し、PNG・WebP を JPEG に変換します。
 
 [Corresponding source, including build and installation scripts](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)"
+    local major=${version%%.*} minor=${version#*.}
+    if (( major > 1 || (major == 1 && ${minor%%.*} >= 3) )); then
+        local en="See the tagged source and documentation for changes in $version." ja="この版の変更点はタグのソースと文書で確認してください。"
+        if [[ $version == 1.3.0 ]]; then
+            en="The CLI and guides now support English and Japanese. Playlists become tagged compilation albums. Existing M3U8 files are preserved and no new lists are written."
+            ja="表示と文書が日英に対応しました。プレイリストはコンピレーションとしてタグを設定します。既存のM3U8を残し、新規作成はしません。"
+        fi
+        notes="## English
+
+### Changes in $version
+
+$en
+
+### Install or upgrade
+
+    brew tap vasco9244/boombox-tools https://github.com/$repository.git
+    brew trust --formula vasco9244/boombox-tools/boombox-tools
+    brew install vasco9244/boombox-tools/boombox-tools
+
+For an existing installation finish active jobs, run \`brew update\` followed by \`brew upgrade vasco9244/boombox-tools/boombox-tools\` and verify with \`brew test vasco9244/boombox-tools/boombox-tools\`.
+
+### Compatibility and precautions
+
+Requires Apple Silicon and macOS 27 or later. Existing profiles remain usable. Start new playlist jobs in empty folders. Back up removable media. Entering its exact name authorizes erasure of user data, including hidden files. Press Return alone to cancel.
+
+[Corresponding source](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)
+
+## 日本語
+
+### $version の変更点
+
+$ja
+
+### 導入と更新
+
+    brew tap vasco9244/boombox-tools https://github.com/$repository.git
+    brew trust --formula vasco9244/boombox-tools/boombox-tools
+    brew install vasco9244/boombox-tools/boombox-tools
+
+更新時は処理の終了を待ち、\`brew update\`、\`brew upgrade vasco9244/boombox-tools/boombox-tools\` の順に実行し、\`brew test vasco9244/boombox-tools/boombox-tools\` で確認してください。
+
+### 互換性と注意事項
+
+既存のプロファイルを利用できます。新しいプレイリストは空の作業フォルダから開始してください。媒体名の入力で隠し項目を含む利用者データの消去を承認します。空のままReturnで中止します。
+
+$notes"
+    fi
     raw="$product-$version-arm64.tar.gz"
     stem="$product--$version.arm64_golden_gate.bottle"
     bottle="$product-$version.arm64_golden_gate.bottle.tar.gz"

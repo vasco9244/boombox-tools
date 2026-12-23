@@ -64,6 +64,13 @@ publish() {
 reject() { if "$@" > "$work/rejection.log" 2>&1; then echo 'unexpected success' >&2; exit 1; fi; }
 sync_tap() { git -C tap fetch -q "$work/service/tap.git" main; git -C tap merge -q --ff-only FETCH_HEAD; }
 remote_tip() { git --git-dir="$work/service/tap.git" rev-parse main; }
+fixture "$product" 1.3.0
+jq -e '.subject.release_notes | split("## 日本語") |
+    length==2 and (.[0]|startswith("## English") and contains("compilation") and contains("Compatibility") and contains("erasure")) and
+    (.[1]|contains("コンピレーション") and contains("互換性") and contains("消去")) and
+    all(.[]; contains("brew install") and contains("brew upgrade") and contains("brew test") and contains("boombox-tools-v1.3.0.tar.gz"))' \
+    "input-$product-1.3.0-a/stage/review.json" >/dev/null
+echo 'PASS English and Japanese changes, install, upgrade, compatibility, erasure and source'
 fixture "$product" 2.0.0
 stage=input-$product-2.0.0-a/stage
 jq -e '.subject | .release_notes |
