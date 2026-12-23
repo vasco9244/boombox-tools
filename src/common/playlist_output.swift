@@ -67,6 +67,7 @@ final class PlaylistOutput {
     }
     private struct Copies: Codable {
         let signature: String
+        let compilation: Compilation?
         var pending: [String: PreparedCopy] = [:]
     }
     private struct State: Codable {
@@ -86,7 +87,8 @@ final class PlaylistOutput {
 
     let signature: String
     private let directory, stateURL, lockURL, copiesURL: URL
-    private let id: String
+    let id: String
+    private let trackIDs: [String]
     private(set) var compilation: Compilation
     private let stems: [String]
     private var omissions: [String: String] = [:]
@@ -110,6 +112,7 @@ final class PlaylistOutput {
                   protected: $0.protected, song: $0.song, source: $0.location?.absoluteString)
         })
         signature = Self.hex(SHA256.hash(data: try encoder.encode(plan)))
+        trackIDs = tracks.map(\.id)
         let width = max(3, String(tracks.count).count)
         stems = tracks.enumerated().map { index, track in
             String(format: "%0*d", width, index + 1) + " " + safeTitle(track.title)
@@ -124,10 +127,7 @@ final class PlaylistOutput {
         for (number, pending) in copies.pending {
             let file = directory.appendingPathComponent(pending.filename)
             guard let stamp = try read(file)?.stamp else { continue } // not published
-            guard stamp == pending.stamp, stamp.size > 0,
-                  completed[number] == nil || completed[number] == pending.entry else {
-                throw Failure(message: ui("保存待ちの音源が変更されています: \(pending.filename)"))
-            }
+            try checkPending(pending, number: number, stamp: stamp, prior: completed[number])
             completed[number] = pending.entry
         }
         for entry in completed.values {
@@ -160,38 +160,76 @@ final class PlaylistOutput {
         }
     }
 
-    // A first export handles unrelated name collisions per item. A recording
-    // journal for this playlist proves the folder was already used even if
-    // the shared file was lost. Never reconstruct a completion from it here.
-    private func hasRecordingSession(in contents: [String]) throws -> Bool {
-        struct Owner: Decodable { let playlistID: String }
-        let prefix = "record-session-", suffix = ".json"
-        return try contents.contains { name in
-            guard name.hasPrefix(prefix), name.hasSuffix(suffix),
-                  UUID(uuidString:String(name.dropFirst(prefix.count).dropLast(suffix.count))) != nil,
-                  let journal = try read(directory.appendingPathComponent(name), keepBytes:true)
-            else { return false }
-            return try JSONDecoder().decode(Owner.self, from:journal.bytes).playlistID == id
+    // A journal can identify old output names even after a title edit.
+    // It cannot establish completion or supply missing compilation settings.
+    private func priorStems(in contents: [String]) throws -> Set<String> {
+        struct Song: Decodable { let ordinal: Int; let title: String }
+        struct Session: Decodable {
+            let playlistID: String
+            let sourceKind: String?
+            let tracks: [Song]
         }
+        struct Order: Decodable {
+            let playlist_id: String?
+            let persistent_id, number, title: String
+        }
+        var names = Set<String>()
+        for name in contents where name.hasSuffix(".json") {
+            let recording = name.hasPrefix("record-session-")
+            let prefix = recording ? "record-session-" : "playlist-order-"
+            guard name.hasPrefix(prefix),
+                  UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(5))) != nil else { continue }
+            try cancellation.check()
+            guard let file = try read(directory.appendingPathComponent(name), keepBytes: true) else {
+                throw Failure(message: ui("読み取り中にファイルが変わりました: \(name)"))
+            }
+            if recording {
+                let session = try JSONDecoder().decode(Session.self, from: file.bytes)
+                guard session.playlistID == id, session.sourceKind == nil || session.sourceKind == "playlist" else { continue }
+                let width = max(3, String(session.tracks.count).count)
+                for song in session.tracks {
+                    names.insert(String(format: "%0*d ", width, song.ordinal) + safeTitle(song.title).lowercased())
+                }
+            } else {
+                let order = try JSONDecoder().decode([Order].self, from: file.bytes)
+                // Older order sheets had no playlist ID. Require the whole
+                // ordered ID sequence including duplicates for those.
+                guard order.allSatisfy({ $0.playlist_id == id }) ||
+                    (order.allSatisfy({ $0.playlist_id == nil }) && order.map(\.persistent_id) == trackIDs)
+                else { continue }
+                for row in order {
+                    names.insert(row.number + " " + safeTitle(row.title).lowercased())
+                }
+            }
+        }
+        return names
     }
 
     // Check all occurrences, including the exporter's tracks and other ranges.
     // A valid but older (even empty) checkpoint cannot account for later files.
     func checkUnclaimedAudio(_ completed: [String: Entry], accountedFor: Set<String> = [],
-                             requireSession: Bool = false) throws {
+                             requireHistory: Bool = false) throws {
         var folder = stat()
         if lstat(directory.path, &folder) != 0 {
             if errno == ENOENT { return }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        let known = accountedFor.union(completed.values.map(\.filename))
+        // A first export handles unrelated name conflicts per item. If its
+        // shared state is missing, a known old name is not such a conflict,
+        // even if it is also one of today's proposed destinations.
+        let known = Set(completed.values.map(\.filename)).union(requireHistory ? [] : accountedFor)
         let names = Set(stems.map { $0.lowercased() })
         let audio: Set<String> = ["m4a","mp4","mp3","aac","wav","aif","aiff","aifc","caf","flac","alac"]
         let contents = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        for name in contents where !known.contains(name) {
-            let path = name as NSString
-            if audio.contains(path.pathExtension.lowercased()), names.contains(path.deletingPathExtension.lowercased()) {
-                if requireSession, try !hasRecordingSession(in: contents) { return }
+        let unknown = contents.filter {
+            !known.contains($0) && audio.contains(($0 as NSString).pathExtension.lowercased())
+        }
+        guard !unknown.isEmpty else { return }
+        let prior = try priorStems(in: contents)
+        if requireHistory && prior.isEmpty { return }
+        for name in unknown {
+            let stem = (name as NSString).deletingPathExtension.lowercased()
+            if prior.contains(stem) || (names.contains(stem) && !accountedFor.contains(name)) {
                 throw Failure(message: ui("完成記録と照合できない音源があります: \(clean(name))。元の .playlist-\(id).json を復元するか、別の空の保存先を指定してください"))
             }
         }
@@ -372,14 +410,32 @@ final class PlaylistOutput {
     }
 
     private func readCopies() throws -> (Copies, Stamp?) {
-        guard let file = try read(copiesURL, keepBytes: true) else { return (Copies(signature: signature), nil) }
+        guard let file = try read(copiesURL, keepBytes: true) else {
+            return (Copies(signature: signature, compilation: compilation), nil)
+        }
         let copies = try JSONDecoder().decode(Copies.self, from: file.bytes)
-        guard copies.signature == signature else {
+        guard copies.signature == signature, copies.compilation == nil || copies.compilation == compilation else {
             throw Failure(message: ui("保存待ちのコピーと出力計画が異なります。別の出力先を指定してください"))
         }
         guard !copies.pending.isEmpty else { throw Failure(message: ui("保存待ちのコピー記録が空です")) }
         for (number, copy) in copies.pending { try validate(number, copy.filename) }
         return (copies, file.stamp)
+    }
+
+    // Called after readCopies has validated every occurrence and withState
+    // has selected the first writer's settings, independent of preferences.
+    private func checkPending(_ copy: PreparedCopy, number: String, stamp: Stamp, prior: Entry?) throws {
+        guard stamp == copy.stamp, stamp.size > 0, prior == nil || prior == copy.entry,
+              let ordinal = Int(number) else {
+            throw Failure(message: ui("保存待ちの音源が変更されています: \(copy.filename)"))
+        }
+        if publishedCopies[number] != copy.entry {
+            let file = directory.appendingPathComponent(copy.filename)
+            try compilation.verifyCopy(file, ordinal: ordinal)
+            guard try read(file)?.stamp == stamp else {
+                throw Failure(message: ui("保存待ちの音源が変更されています: \(copy.filename)"))
+            }
+        }
     }
 
     // Record the staged identity before the exclusive rename. Keep this journal
@@ -396,7 +452,8 @@ final class PlaylistOutput {
             guard try info(directory.appendingPathComponent(filename)) == nil else {
                 throw Failure(message: ui("コピー先に同名ファイルがあります"))
             }
-            var (copies, previous) = try readCopies()
+            let (current, previous) = try readCopies()
+            var copies = Copies(signature: signature, compilation: compilation, pending: current.pending)
             let prepared = PreparedCopy(filename: filename, stamp: stamp)
             copies.pending[number] = prepared
             _ = try publish(JSONEncoder().encode(copies), to: copiesURL, replacing: previous)
@@ -458,9 +515,7 @@ final class PlaylistOutput {
                         reasons[ui("参照先不在"), default: 0] += 1; continue
                     }
                     if let prepared {
-                        guard file == prepared.stamp, file.size > 0 else {
-                            throw Failure(message: ui("保存待ちの音源が変更されています: \(entry.filename)"))
-                        }
+                        try checkPending(prepared, number: number, stamp: file, prior: state.completed[number])
                         state.completed[number] = entry
                     }
                     guard file.size > 0 else { reasons[ui("空ファイル"), default: 0] += 1; continue }

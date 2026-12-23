@@ -289,3 +289,115 @@ mv reverse-state reverse/.playlist-AB.json
 call export --playlist-id AB --output reverse
 jq -e '.compilation.artist=="DJ_A" and (.completed|keys)==["001","002"]' reverse/.playlist-AB.json >/dev/null
 echo 'PASS reverse order protects unclaimed recordings and permits recovery under the original artist'
+
+# Preserve the producer's real pending journal while it trims a later
+# occurrence. No races with the final checkpoint and no synthetic stamps.
+mkdir hold
+export LAB_ROOT="$PWD" REAL_FFMPEG="$(command -v ffmpeg)"
+cat >hold/ffmpeg <<'SH'
+#!/bin/bash
+set -eu
+cp "$LAB_ROOT/$CASE_DIR/.playlist-AB.copies.json" "$LAB_ROOT/published.json"
+exec "$REAL_FFMPEG" "$@"
+SH
+chmod +x hold/ffmpeg
+jq -n '[{kind:"playlist",id:"AB",name:"Mix",tracks:[
+ {id:"A",title:"One",file:"A.m4a",seconds:1},
+ {id:"B",title:"Two",file:"B.m4a",seconds:1,protected:true},
+ {id:"A",title:"Three",file:"A.m4a",seconds:1,start:0.2}]}]' > mix.json
+for mismatch in artist album same; do
+    dir="pending-$mismatch"
+    state="$dir/.playlist-AB.json"
+    copies="$dir/.playlist-AB.copies.json"
+    cp mix.json fixture/catalog.json
+    artist First
+    mv fixture/B.m4a hold/B.m4a
+    rc=0
+    call record --playlist-id AB --output "$dir" >out 2>err || rc=$?
+    [[ $rc == 1 ]]
+    jq -e '.completed=={} and .compilation.artist=="First"' "$state" >/dev/null
+    journal=$(echo "$dir"/record-session-*.json)
+    mv "$state" "$dir-initial"
+    if [[ $mismatch == artist ]]; then artist Other; fi
+    if [[ $mismatch == album ]]; then jq '.[0].name="Other"' mix.json >fixture/catalog.json; fi
+    export CASE_DIR="$dir"
+    BOOMBOX_TOOLS_PATH="$PWD/hold:$PATH" call export --playlist-id AB --output "$dir"
+    jq -e '(.pending|keys)==["001"]' published.json >/dev/null
+    mv "$dir/003 Three.m4a" "$dir-third.m4a"
+    mv "$state" "$dir-later"
+    mv "$dir-initial" "$state"
+    cp published.json "$copies"
+    mv hold/B.m4a fixture/B.m4a
+    cp mix.json fixture/catalog.json
+    artist Changed
+    if [[ $mismatch != same ]]; then
+        for kind in produced legacy; do
+            if [[ $kind == legacy ]]; then jq 'del(.compilation)' published.json >"$copies"; fi
+            reject "$dir" record --dry-run --resume "$journal"
+            reject "$dir" record --resume "$journal"
+            reject "$dir" export --dry-run --playlist-id AB --output "$dir"
+            reject "$dir" export --playlist-id AB --output "$dir"
+        done
+        echo "PASS pending $mismatch mismatch, current and legacy, both producers stop before playback or publication"
+    else
+        jq -e '.compilation=={album:"Mix",artist:"First",count:3}' published.json >/dev/null
+        jq '.compilation.count+=1' published.json >"$copies"
+        reject "$dir" record --dry-run --resume "$journal"
+        reject "$dir" record --resume "$journal"
+        cp published.json "$copies"
+        call record --dry-run --resume "$journal" >out 2>err
+        call record --resume "$journal" >out 2>err
+        [[ $(grep 'TEST Play' err) == 'TEST Play 002' && ! -e $copies ]]
+        jq -e '.compilation.artist=="First" and (.completed|keys)==["001","002"]' "$state" >/dev/null
+        echo 'PASS pending count mismatch refused and matching journal restored despite changed settings'
+    fi
+done
+
+# Old names must remain discoverable from either producer independently.
+jq '.[0].tracks |= .[:2]' mix.json > pair.json
+for kind in both order legacy session recording; do
+    dir="old-$kind"
+    cp pair.json fixture/catalog.json
+    artist First
+    second=record
+    index=0
+    if [[ $kind == recording ]]; then
+        call record --playlist-id AB --output "$dir"
+        second=export
+        index=1
+    else
+        call export --playlist-id AB --output "$dir"
+        if [[ $kind == legacy ]]; then
+            order=$(echo "$dir"/playlist-order-*.json)
+            jq 'map(del(.playlist_id))' "$order" >edit
+            mv edit "$order"
+        elif [[ $kind != order ]]; then
+            call record --test --playlist-id AB --output "$dir"
+        fi
+        if [[ $kind == session ]]; then mv "$dir"/playlist-order-*.json "$dir-order"; fi
+    fi
+    mv "$dir/.playlist-AB.json" "$dir-shared"
+    artist Other
+    if [[ $kind == order ]]; then
+        reject "$dir" export --dry-run --playlist-id AB --output "$dir"
+        reject "$dir" export --playlist-id AB --output "$dir"
+    fi
+    jq --argjson i "$index" '.[0].tracks[$i].title="Revised"' pair.json >fixture/catalog.json
+    reject "$dir" "$second" --dry-run --playlist-id AB --output "$dir"
+    grep -Fq '.playlist-AB.json' err
+    reject "$dir" "$second" --playlist-id AB --output "$dir"
+    [[ ! -e "$dir/.playlist-AB.json" ]]
+    echo "PASS missing shared state and renamed track, evidence $kind"
+done
+cp pair.json fixture/catalog.json
+call record --test --playlist-id AB --output unrelated
+cp fixture/A.m4a 'unrelated/001 Other.m4a'
+foreign=$(echo old-order/playlist-order-*.json)
+jq 'map(.playlist_id="CD" | .title="Other")' "$foreign" >"unrelated/$(basename "$foreign")"
+jq '.[0].tracks[0].title="Revised"' pair.json >fixture/catalog.json
+artist New
+call record --dry-run --playlist-id AB --output unrelated >out 2>err
+call record --playlist-id AB --output unrelated >out 2>err
+jq -e '.compilation.artist=="New" and (.completed|keys)==["002"]' unrelated/.playlist-AB.json >/dev/null
+cmp fixture/A.m4a 'unrelated/001 Other.m4a'
+echo 'PASS sample, foreign order sheet and unrelated audio do not establish a compilation after a title change'

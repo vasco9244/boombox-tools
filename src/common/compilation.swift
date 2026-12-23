@@ -46,9 +46,15 @@ struct Compilation: Codable, Equatable {
     }
 
     @discardableResult
-    func checkLayout(_ file: URL, preserveItems: Bool = false) throws -> Data? {
+    func checkLayout(_ file: URL, preserveItems: Bool = false, input: FileHandle? = nil) throws -> Data? {
         guard ["mp4", "m4a", "alac"].contains(file.pathExtension.lowercased()) else { return nil }
-        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        let bytes: Data
+        if let input {
+            bytes = try input.readToEnd() ?? Data()
+            try input.seek(toOffset: 0)
+        } else {
+            bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        }
         do {
             let layout = try Cover.movieMetadata(bytes)
             guard preserveItems, let items = layout.items else { return nil }
@@ -231,19 +237,38 @@ struct Compilation: Codable, Equatable {
         return result
     }
 
+    private func rewrite(_ data:Data, ext:String, ordinal:Int, restoring:Data? = nil) throws -> Data {
+        if ["mp4","m4a","alac"].contains(ext.lowercased()) { return try movie(data,ordinal,originalItems:restoring) }
+        switch ext.lowercased() {
+        case "caf": return try caf(data,ordinal)
+        case "flac": return try flac(data,ordinal)
+        case "mp3","aac": return try id3(data,ordinal)
+        case "aif","aiff","aifc","wav": return try chunks(data,ordinal)
+        default: throw Cover.Issue.unsupported
+        }
+    }
+
+    // Recovery cannot trust a hash alone. Check the five fields in the
+    // published file, including copies from journals without an owner.
+    func verifyCopy(_ file:URL, ordinal:Int) throws {
+        let ext = file.pathExtension.lowercased()
+        do {
+            if ["mp4","m4a","alac"].contains(ext) {
+                try checkLayout(file)
+                try verifyMovie(file,ordinal)
+            } else {
+                let bytes = try Data(contentsOf:file, options:.uncached)
+                guard try rewrite(bytes,ext:ext,ordinal:ordinal) == bytes else { throw Cover.Issue.invalid }
+            }
+        } catch {
+            try cancellation.check()
+            throw Failure(message:ui("保存待ちのコピーと出力計画が異なります。別の出力先を指定してください"))
+        }
+    }
+
     func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil, originalItems:Data? = nil) throws -> stat {
         func failure() -> Failure { Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
         let isMovie = ["mp4","m4a","alac"].contains(ext.lowercased())
-        func rewrite(_ data:Data, restoring:Data? = nil) throws -> Data {
-            if isMovie { return try movie(data,ordinal,originalItems:restoring) }
-            switch ext.lowercased() {
-            case "caf": return try caf(data,ordinal)
-            case "flac": return try flac(data,ordinal)
-            case "mp3","aac": return try id3(data,ordinal)
-            case "aif","aiff","aifc","wav": return try chunks(data,ordinal)
-            default: throw failure()
-            }
-        }
         func inspect(_ url:URL) throws -> stat {
             var s = stat()
             guard lstat(url.path,&s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_nlink == 1, s.st_size > 0 else { throw failure() }
@@ -260,9 +285,9 @@ struct Compilation: Codable, Equatable {
         let before = try Data(contentsOf:file,options:.uncached)
         let tagged:Data
         do {
-            tagged = try rewrite(before, restoring:originalItems)
+            tagged = try rewrite(before,ext:ext,ordinal:ordinal,restoring:originalItems)
             // A second parse must find a complete, stable set of fields.
-            guard try rewrite(tagged) == tagged else { throw failure() }
+            guard try rewrite(tagged,ext:ext,ordinal:ordinal) == tagged else { throw failure() }
         } catch Cover.Issue.unsupported where isMovie {
             throw unsupportedMovie(file)
         } catch { throw failure() }

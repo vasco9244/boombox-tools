@@ -24,8 +24,47 @@ func writeLogRow(_ fields: [String], to handle: FileHandle) throws {
     let line = fields.map(clean).joined(separator: "\t") + "\n"
     try handle.write(contentsOf: Data(line.utf8))
 }
-func trimCopy(_ track: Track, source: URL, destination: URL, log: URL,
+// The metadata reader and FFmpeg share a seekable open file. Never reopen
+// the selected path to fetch the packets after reading the original tags.
+private final class TrimInput {
+    let url: URL
+    let handle: FileHandle
+    private let original: stat
+    private let digest: String
+
+    init(_ url: URL) throws {
+        self.url = url
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+        original = info
+        digest = try Events.hash(url.path)
+        try check()
+    }
+
+    func check(verifyBytes: Bool = false) throws {
+        func matches(_ current: stat) -> Bool {
+            current.st_dev == original.st_dev && current.st_ino == original.st_ino &&
+            current.st_size == original.st_size &&
+            current.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec &&
+            current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec &&
+            current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec &&
+            current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec
+        }
+        var file = stat(), path = stat()
+        guard fstat(handle.fileDescriptor, &file) == 0, matches(file),
+              !verifyBytes || (try? Events.hash(url.path)) == digest,
+              lstat(url.path, &path) == 0, matches(path) else {
+            throw Failure(message: ui("読み取り中にファイルが変わりました: \(url.lastPathComponent)"))
+        }
+    }
+}
+
+private func trimCopy(_ track: Track, input: TrimInput, destination: URL, log: URL,
               shouldCancel: () -> Bool) throws {
+    let source = input.url
     try validateBounds(track)
     guard source.pathExtension.lowercased() != "flac" else {
         throw Failure(message: ui("FLACの無再エンコード切り出しでは時刻情報を正しく保持できないため処理しません"))
@@ -35,7 +74,7 @@ func trimCopy(_ track: Track, source: URL, destination: URL, log: URL,
     // A container header alone makes the output nonempty even if a stale
     // library start time falls beyond the last audio packet.
     var args = ["-hide_banner", "-nostdin", "-v", "warning", "-n", "-xerror", "-abort_on", "empty_output_stream",
-                "-ss", String(track.startTime), "-i", source.path]
+                "-ss", String(track.startTime), "-i", "/dev/fd/0"]
     if let end = track.trimEnd { args += ["-t", String(end - track.startTime)] }
     args += ["-map", "0:a:0", "-map", "0:v?", "-c", "copy", "-map_metadata", "0", "-map_chapters", "-1"]
     if source.pathExtension.lowercased() == "mp3" { args += ["-f", "mp3"] }
@@ -43,7 +82,8 @@ func trimCopy(_ track: Track, source: URL, destination: URL, log: URL,
     process.arguments = args
     let handle = try newExportLog(at: log)
     defer { try? handle.close() }
-    process.standardInput = FileHandle.nullDevice
+    try input.check()
+    process.standardInput = input.handle
     process.standardOutput = FileHandle.nullDevice
     process.standardError = handle
     try process.run()
@@ -80,7 +120,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
     report(ui("INFO コピー先: \(output.path)"))
     report(ui("INFO ログ: \(log.path)"))
     let snapshot: [[String: Any]] = plans.map {
-        ["number": $0.number, "title": $0.track.title, "disc_number": $0.track.originalDisc, "track_number": $0.track.originalTrack, "persistent_id": $0.track.id,
+        ["playlist_id": playlist?.id ?? "", "number": $0.number, "title": $0.track.title, "disc_number": $0.track.originalDisc, "track_number": $0.track.originalTrack, "persistent_id": $0.track.id,
          "drm_protected": $0.protection.isProtected, "source": $0.source?.path ?? "",
          "filename": $0.filename, "skip_reason": $0.reason, "start_seconds": $0.track.startTime, "stop_seconds": $0.track.stopTime, "stream_copy_trim": $0.track.needsTrim]
     }
@@ -121,10 +161,12 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
                 try validateBounds(plan.track)
                 var originalItems: Data?
-                if plan.track.needsTrim {
-                    originalItems = try playlist?.compilation.checkLayout(source, preserveItems:true)
-                    try trimCopy(plan.track, source: source, destination: staged,
+                let input = plan.track.needsTrim ? try TrimInput(source) : nil
+                if let input {
+                    originalItems = try playlist?.compilation.checkLayout(source, preserveItems:true, input:input.handle)
+                    try trimCopy(plan.track, input: input, destination: staged,
                                  log: output.appendingPathComponent("export-\(run)-\(plan.number)-trim.log"), shouldCancel: shouldCancel)
+                    try input.check(verifyBytes: true)
                     reason = plan.track.trimDescription
                 } else { try fm.copyItem(at: source, to: staged) }
                 entry = try Cover.update(staged, ext:destination.pathExtension, id:plan.track.id, load:{
@@ -143,6 +185,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 // A second export or recorder may have published this name while we copied.
                 func publishAudio() throws {
                     if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+                    try input?.check()
                     var current = stat()
                     guard lstat(staged.path, &current) == 0, current.st_mode & S_IFMT == S_IFREG,
                           current.st_dev == entry.st_dev, current.st_ino == entry.st_ino, current.st_nlink == 1,
@@ -659,7 +702,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
         // without overwriting them. It must not overlook an earlier recording.
         let destinations = Set(plans.filter { $0.source != nil }.map(\.filename))
         validate = { saved, completed in
-            try playlist.checkUnclaimedAudio(completed, accountedFor: destinations, requireSession: saved == nil)
+            try playlist.checkUnclaimedAudio(completed, accountedFor: destinations, requireHistory: saved == nil)
         }
     }
     if dryRun {

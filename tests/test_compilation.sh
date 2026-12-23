@@ -230,3 +230,37 @@ echo '{"format":1,"playlistID":"AB"}' > version-one/.playlist-AB.json
 if run export version-one; then exit 1; fi
 [[ -z $(find version-one -name '*.m4a') ]]
 echo 'PASS five occurrences, dual order, frozen names, settings, packets, cover, hash, four formats, legacy refusal'
+
+# Change the name binding or the file contents after reading the original
+# tags, just before the real segment copier opens its input.
+export LAB_ROOT=$PWD REAL_FFMPEG="$(command -v ffmpeg)"
+mkdir change
+cat >change/ffmpeg <<'SH'
+#!/bin/bash
+set -eu
+cd "$LAB_ROOT"
+if [[ $CHANGE == replace ]]; then
+    cp fixtures/2.m4a replacement
+    mv replacement fixtures/source.m4a
+else
+    cat fixtures/2.m4a >fixtures/source.m4a
+fi
+touch "called-$CHANGE"
+exec "$REAL_FFMPEG" "$@"
+SH
+chmod +x change/ffmpeg
+jq '.[0].tracks |= .[:1] | .[0].tracks[0] += {file:"source.m4a",start:0.2,stop:0.8}' original >fixtures/catalog.json
+for CHANGE in replace modify; do
+    export CHANGE
+    cp fixtures/1.m4a fixtures/source.m4a
+    rc=0
+    BOOMBOX_TOOLS_PATH="$PWD/change:$PATH" "$bin/boombox-export" --events --self-test-catalog "$PWD/fixtures" \
+        --playlist-id AB --output "$CHANGE" >"$CHANGE.jsonl" 2>err || rc=$?
+    [[ -f called-$CHANGE && $rc == 1 ]]
+    cmp fixtures/2.m4a fixtures/source.m4a
+    jq -es '.[-1].data | .status=="failed" and .summary.playlist_count==0 and .artifacts==[]' "$CHANGE.jsonl"
+    jq -e '.completed=={}' "$CHANGE/.playlist-AB.json"
+    [[ ! -e "$CHANGE/.playlist-AB.copies.json" && -z $(find "$CHANGE" -name "*.m4a" -o -name ".boombox-export-*") ]]
+    echo "PASS trim source $CHANGE rejected without a saved file or completion"
+done
+cmp fixtures/2.m4a fixtures/source.m4a
