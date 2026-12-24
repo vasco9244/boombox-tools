@@ -200,7 +200,7 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
 private struct MP3Metadata {
     private var title: String?
     private var artist: String?
-    private var picture: String?
+    private(set) var pictures = CoverSelection<String>()
 
     mutating func inspect(_ id: String, _ payload: Data) throws {
         let invalid = CocoaError(.fileReadCorruptFile)
@@ -209,15 +209,22 @@ private struct MP3Metadata {
         if id == "APIC" {
             guard let mimeEnd = bytes.firstIndex(of: 0), mimeEnd + 2 < bytes.endIndex else { throw invalid }
             let type = bytes[mimeEnd+1]
-            guard type == 3 || type == 0 else { return }
+            guard type == 3 || type == 0 else {
+                pictures.consider(.unrelated)
+                return
+            }
             let width = code == 1 || code == 2 ? 2 : 1
             var i = mimeEnd + 2
             while i + width <= bytes.endIndex {
                 if bytes[i] == 0 && (width == 1 || bytes[i+1] == 0) {
                     guard i + width < bytes.endIndex else { throw invalid }
-                    if picture == nil {
-                        picture = Data(SHA256.hash(data: bytes[(i+width)...])).base64EncodedString()
+                    let image = bytes[(i+width)...]
+                    guard CoverCodec(image: image) != nil else {
+                        pictures.consider(.unrelated)
+                        return
                     }
+                    pictures.consider(type == 3 ? .front : .other,
+                                      Data(SHA256.hash(data: image)).base64EncodedString())
                     return
                 }
                 i += width
@@ -236,8 +243,9 @@ private struct MP3Metadata {
         }
     }
 
-    func digest() throws -> String {
-        let fields = try JSONEncoder().encode([title, artist, picture])
+    func digest(coverOnly: Bool) throws -> String {
+        if coverOnly { return "cover:" + (pictures.selected ?? "-") }
+        let fields = try JSONEncoder().encode([title, artist, pictures.selected])
         return Data(SHA256.hash(data: fields)).base64EncodedString()
     }
 }
@@ -272,7 +280,10 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
     // Unsynchronisation is applied to the entire tag in v2.3 and to
     // individual frames in v2.4. Extended header lengths also differ.
     let unsync = version == 3 && flags & 128 != 0
-    let inspect = unsync || !expected.isEmpty
+    // A plain v2.3 input also needs a cover check, but no rewriting or
+    // new text restrictions. Unsynchronised tags still require both checks.
+    let coverOnly = output ? expected.hasPrefix("cover:") : !unsync
+    let inspect = output ? !expected.isEmpty : version == 3
     var metadata = MP3Metadata()
     if unsync { data = decoded(data) }
     func size(at index: Int) throws -> Int {
@@ -295,7 +306,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
         guard n > 0, end <= data.count else { throw invalid }
         let id = String(decoding: data[offset..<offset+4], as: UTF8.self)
         var value: Bool?
-        let field = inspect && (id == "APIC" || id == "TIT2" || id == "TPE1")
+        let field = inspect && (id == "APIC" || (!coverOnly && (id == "TIT2" || id == "TPE1")))
         if field || id == "TCMP" || id == "TXXX" {
             let format = data[offset+9]
             var payload = data[offset+10..<end]
@@ -332,12 +343,18 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
         try file.seek(toOffset: 0)
         guard try file.read(upToCount: 10) == header,
               try file.read(upToCount: length) == data else { throw invalid }
-        return (enabled, try metadata.digest())
+    }
+    if !output {
+        let check = unsync || metadata.pictures.count > 0
+        return (enabled, check ? try metadata.digest(coverOnly: coverOnly) : "")
     }
     if !expected.isEmpty {
-        guard try metadata.digest() == expected else { throw invalid }
+        // The encoder writes the selected image as the sole front cover.
+        let pictures = metadata.pictures
+        guard pictures.count == (pictures.front == nil ? 0 : 1),
+              try metadata.digest(coverOnly: coverOnly) == expected else { throw invalid }
     }
-    guard output, let enabled else { return (enabled, "") }
+    guard let enabled else { return (enabled, "") }
     guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
     // Preserve the original tag size, all unrelated frames and all MPEG bytes.
     body.append(contentsOf: "TCMP".utf8)

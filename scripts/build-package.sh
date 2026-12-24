@@ -17,10 +17,10 @@ bash scripts/build-native.sh "$out" "$scratch"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 flags=(-swift-version 5 -O -target arm64-apple-macosx27.0 -sdk "$sdk" -module-cache-path "$scratch/modules")
 cp src/profile.swift "$scratch/main.swift"
-xcrun swiftc "${flags[@]}" "$scratch/main.swift" src/common/{events,preferences,messages}.swift src/event_bridge.swift -o "$out/libexec/boombox-config"
+xcrun swiftc "${flags[@]}" "$scratch/main.swift" src/common/{events,preferences,messages,cover_selection}.swift src/event_bridge.swift -o "$out/libexec/boombox-config"
 codesign --force --sign - "$out/libexec/boombox-config"
 cp src/native_io.swift "$scratch/main.swift"
-xcrun swiftc "${flags[@]}" "$scratch/main.swift" src/common/{messages,compilation_flag}.swift -o "$out/libexec/native-io"
+xcrun swiftc "${flags[@]}" "$scratch/main.swift" src/common/{messages,compilation_flag,cover_selection}.swift -o "$out/libexec/native-io"
 codesign --force --sign - "$out/libexec/native-io"
 install -m 644 packaging/display.sh "$out/libexec/"
 install -m 755 packaging/boombox-convert packaging/boombox-writesd "$out/libexec/"

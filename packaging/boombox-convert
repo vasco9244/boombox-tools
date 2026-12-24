@@ -373,7 +373,7 @@ convert_audio() {
         prepared=$("$native" mp3-prepare "$copy") || return 1
         read -r input_flag tag_digest <<< "$prepared" || return 1
         case $input_flag in 0|1|unset) ;; *) return 1 ;; esac
-        if [[ -n $tag_digest ]]; then
+        if [[ -n $tag_digest && $tag_digest != cover:* ]]; then
             # An escaped byte in an earlier text frame can hide APIC entirely.
             # Reuse the profile's cover policy. In the plan ending with
             # "... bits cover bitrate" only the cover index may change.

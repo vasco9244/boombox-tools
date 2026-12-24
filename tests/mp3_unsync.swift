@@ -43,7 +43,7 @@ func makeTag(_ frames: [Data], unsync: Bool, padding: Int = 1024, extended: Bool
 
 // Read the encoded output by physical frame boundaries. Do not use FFmpeg
 // for either side of the artwork or title/artist comparison.
-func check(_ path: String, names: [String], artists: [String], expected: [String]) async throws {
+func check(_ path: String, names: [String], artists: [String], expected: [String], artwork: [Data]) async throws {
     let data = try bytes(path)
     precondition(data.starts(with: [73,68,51,3,0,0]))
     let end = 10 + data[6..<10].reduce(0) { $0 * 128 + Int($1) }
@@ -72,9 +72,9 @@ func check(_ path: String, names: [String], artists: [String], expected: [String
         }
         i += 10+n
     }
-    guard images == [cover], tags["TIT2",default:[]] == names,
+    guard images == artwork, tags["TIT2",default:[]] == names,
           tags["TPE1",default:[]] == artists, tags["TCMP",default:[]] == expected else {
-        print("FAIL",path,"APIC",images.map(\.count),"expected",cover.count,tags)
+        print("FAIL",path,"APIC",images.map(\.count),"expected",artwork.map(\.count),tags)
         exit(1)
     }
     let av = try await AVURLAsset(url:URL(fileURLWithPath:path)).loadMetadata(for:.id3Metadata)
@@ -84,10 +84,10 @@ func check(_ path: String, names: [String], artists: [String], expected: [String
         if key == "id3/APIC" { pictures.append(try await item.load(.dataValue) ?? Data()) }
         if key == "id3/TIT2" || key == "id3/TPE1" { strings[key,default:[]].append(try await item.load(.stringValue) ?? "") }
     }
-    precondition(pictures == [cover] && strings["id3/TIT2",default:[]] == names && strings["id3/TPE1",default:[]] == artists)
+    precondition(pictures == artwork && strings["id3/TIT2",default:[]] == names && strings["id3/TPE1",default:[]] == artists)
 }
 
-func exercise(_ file: String, _ tag: Data, _ names: [String], _ artists: [String], _ flags: [String]) async throws {
+func exercise(_ file: String, _ tag: Data, _ names: [String], _ artists: [String], _ flags: [String], artwork: [Data] = [cover]) async throws {
     let input = tag + audio
     if CommandLine.arguments.last == "generate" {
         try input.write(to: URL(fileURLWithPath:"encode/"+file), options:.withoutOverwriting)
@@ -97,7 +97,7 @@ func exercise(_ file: String, _ tag: Data, _ names: [String], _ artists: [String
         let got = try bytes(prefix+"/"+file)
         precondition(got == input)
     }
-    try await check("encode/converted/"+file, names:names, artists:artists, expected:flags)
+    try await check("encode/converted/"+file, names:names, artists:artists, expected:flags, artwork:artwork)
 }
 
 for (i, test) in cases.enumerated() {
@@ -119,5 +119,29 @@ for (i, frames) in [[song,art,singer], [song,singer,art], [art,song,singer]].enu
             let tag = makeTag(frames,unsync:true,padding:padding,extended:ext)
             try await exercise("utf16-\(i)-\(padding)-\(ext).mp3", tag, ["テスト曲"], ["歌手"], [])
         }
+    }
+}
+
+// The input order and picture descriptions are independent of APIC type.
+let other = try bytes("other.jpg")
+precondition(other != cover && other.suffix(2) == Data([255,217]))
+func apic(_ type: UInt8, _ description: String, _ image: Data) -> Data {
+    frame("APIC", Data([0]) + Data("image/jpeg\0".utf8) + Data([type]) +
+          Data(description.utf8) + Data([0]) + image)
+}
+let front = apic(3, "Front", cover), alt = apic(0, "Other", other), back = apic(4, "Back", other)
+let unsupported = frame("APIC", Data([0]) + Data("image/gif\0".utf8) + Data([3]) +
+                        Data("Preview\0".utf8) + (try bytes("other.gif")))
+let layouts: [(String, [Data], [Data])] = [
+    ("other-front", [alt,front], [cover]), ("front-other", [front,alt], [cover]),
+    ("back-front", [back,front], [cover]), ("front-back", [front,back], [cover]),
+    ("only-front", [front], [cover]), ("only-other", [alt], [other]),
+    ("other-back", [alt,back], []), ("back-other", [back,alt], []),
+    ("gif-only", [unsupported], []), ("gif-front", [unsupported,front], [cover])
+]
+for (name, frames, expected) in layouts {
+    for unsync in [false,true] {
+        let tag = makeTag(frames + [title,artist], unsync:unsync)
+        try await exercise("\(name)-\(unsync ? "unsync":"plain").mp3", tag, ["Song"], ["Artist"], [], artwork:expected)
     }
 }

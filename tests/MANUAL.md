@@ -12,6 +12,8 @@ Test full and trimmed AAC/ALAC and full FLAC with mixed-case, space-padded alias
 
 Run `bash tests/mp3_unsync.sh` on the same package. Compare 15 ID3v2.3 arrangements of picture, title, artist and compilation flags with and without unsynchronisation. Include 12 cases with Japanese UTF-16 text, extended headers and padding. For 32 kHz re-encoding, compare complete JPEGs and text using direct frame inspection and AVFoundation. Compare entire passthrough files. Force the encoder to drop artwork or text and verify that the converter neither saves nor reports a verified artifact.
 
+Use two distinct JPEGs. Test Other and Front in both orders, Back and Front in both orders, Front alone and Other alone, with and without unsynchronisation. Also check Other and Back in both orders, a GIF alone and a GIF preceding Front. In all 20 cases check the picture bytes or expected absence of a picture, title and artist. In both unsynchronisation modes force substitution of the wrong image at encode time. Require exit 1, one failure, zero saves, no artifact events and an unchanged input.
+
 Use the [operation matrix](../EVENTS.md), schemas, exact expanded package and a fresh evidence directory.
 
 ```bash

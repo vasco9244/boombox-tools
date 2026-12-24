@@ -387,13 +387,19 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
     guard (lossy || depth > 0), declared >= 0, kind != "flac" || a["time_base"] as? String == "1/\(sr)" else {
         throw Problem(ui("音声の精度・長さを確認できません"),"audio.invalid")
     }
-    let pictures = streams.filter { stream in
+    var pictures = CoverSelection<Int>()
+    for stream in streams where stream["codec_type"] as? String != "audio" {
         let comment = ((stream["tags"] as? Fields)?["comment"] as? String ?? "").lowercased()
-        return (stream["disposition"] as? Fields)?["attached_pic"] as? Int == 1 &&
-            ["mjpeg","png","webp"].contains(stream["codec_name"] as? String ?? "") &&
-            (comment == "cover (front)" || (ext == "m4a" && comment.isEmpty) || (comment == "other" && streams.count == 2))
+        let supported = (stream["disposition"] as? Fields)?["attached_pic"] as? Int == 1 &&
+            CoverCodec(rawValue: stream["codec_name"] as? String ?? "") != nil
+        let index = stream["index"] as? Int ?? -1
+        if supported && (comment == "cover (front)" || (ext == "m4a" && comment.isEmpty)) {
+            pictures.consider(.front, index)
+        } else {
+            pictures.consider(supported && comment == "other" ? .other : .unrelated, index)
+        }
     }
-    let cover = pictures.first?["index"] as? Int ?? -1
+    let cover = pictures.selected ?? -1
     var kbps = integer(p["bitrate"]) ?? 0
     func line(_ action:String,_ code:String) -> String {
         let out = action == "copy" ? kind : target
