@@ -145,3 +145,41 @@ for (name, frames, expected) in layouts {
         try await exercise("\(name)-\(unsync ? "unsync":"plain").mp3", tag, ["Song"], ["Artist"], [], artwork:expected)
     }
 }
+
+// A missing APIC is a positive expectation, even when the tag is empty.
+// PRIV supplies a real escape without adding a picture or a text field.
+let opaque = frame("PRIV", Data("example.test\0".utf8) + Data([255,224,0,17]))
+let noFront: [(String, [Data], Bool)] = [
+    ("text", [title,artist], false),
+    ("private-plain", [opaque,title,artist], false),
+    ("private-unsync", [opaque,title,artist], true),
+    ("back-plain", [back,title,artist], false),
+    ("back-unsync", [back,title,artist], true),
+    ("title-only", [title], false), ("artist-only", [artist], false),
+    ("neither-plain", [opaque], false), ("neither-unsync", [opaque], true)
+]
+for (name, frames, unsync) in noFront {
+    try await exercise("\(name).mp3", makeTag(frames, unsync:unsync),
+                       frames.contains(title) ? ["Song"] : [],
+                       frames.contains(artist) ? ["Artist"] : [], [], artwork:[])
+}
+try await exercise("empty.mp3", makeTag([], unsync:false, padding:0), [], [], [], artwork:[])
+
+// The fault shim captures the actual encoded file, not just the argument list.
+// Prove that each failure involved the intended change, with valid audio tags.
+if CommandLine.arguments.last == "check" {
+    for (name, frames, _) in noFront + [("empty", [], false)] {
+        try await check("extra-\(name)/interim.mp3",
+                        names:frames.contains(title) ? ["Song"] : [],
+                        artists:frames.contains(artist) ? ["Artist"] : [],
+                        expected:[], artwork:[cover])
+    }
+    for variant in ["plain", "unsync"] {
+        for field in ["title", "artist", "text"] {
+            try await check("drop-\(field)-\(variant)/interim.mp3",
+                            names:field == "artist" ? ["Song"] : [],
+                            artists:field == "title" ? ["Artist"] : [],
+                            expected:[], artwork:[cover])
+        }
+    }
+}

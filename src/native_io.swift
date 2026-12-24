@@ -243,8 +243,9 @@ private struct MP3Metadata {
         }
     }
 
-    func digest(coverOnly: Bool) throws -> String {
-        if coverOnly { return "cover:" + (pictures.selected ?? "-") }
+    // Missing fields are values too. Even a tag with no text and no pictures
+    // must produce a nonempty expectation for the encoder's output.
+    func digest() throws -> String {
         let fields = try JSONEncoder().encode([title, artist, pictures.selected])
         return Data(SHA256.hash(data: fields)).base64EncodedString()
     }
@@ -253,19 +254,19 @@ private struct MP3Metadata {
 // The input handle belongs exclusively to the converter's scratch copy.
 // Reduce all compilation values before FFmpeg merges them. For newly
 // encoded files, normalize the flag and verify the input metadata if needed.
-private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) throws -> (Bool?, String) {
+private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) throws -> (compilation: Bool?, digest: String, restored: Bool) {
     let invalid = CocoaError(.fileReadCorruptFile)
     var info = stat()
     guard fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
           info.st_nlink == 1, let head = try file.read(upToCount: 10), head.count == 10 else { throw invalid }
-    if !output && (!head.starts(with: "ID3".utf8) || head[3] == 2) { return (nil, "") }
+    if !output && (!head.starts(with: "ID3".utf8) || head[3] == 2) { return (nil, "", false) }
     let version = head[3], flags = head[5]
     guard head.starts(with: "ID3".utf8), [3,4].contains(version),
           !output || (version == 3 && flags == 0), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
     let length = head[6...].reduce(0) { ($0 << 7) | Int($1) }
     guard length + 10 < info.st_size else { throw invalid }
-    if length == 0 && !output { return (nil, "") }
-    guard var data = try file.read(upToCount: length), data.count == length else { throw invalid }
+    guard var data = length == 0 ? Data() : try file.read(upToCount: length),
+          data.count == length else { throw invalid }
 
     func decoded(_ bytes: Data) -> Data {
         var result = Data()
@@ -280,9 +281,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
     // Unsynchronisation is applied to the entire tag in v2.3 and to
     // individual frames in v2.4. Extended header lengths also differ.
     let unsync = version == 3 && flags & 128 != 0
-    // A plain v2.3 input also needs a cover check, but no rewriting or
-    // new text restrictions. Unsynchronised tags still require both checks.
-    let coverOnly = output ? expected.hasPrefix("cover:") : !unsync
+    // Restoring tag bytes and verifying metadata are independent operations.
     let inspect = output ? !expected.isEmpty : version == 3
     var metadata = MP3Metadata()
     if unsync { data = decoded(data) }
@@ -306,7 +305,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
         guard n > 0, end <= data.count else { throw invalid }
         let id = String(decoding: data[offset..<offset+4], as: UTF8.self)
         var value: Bool?
-        let field = inspect && (id == "APIC" || (!coverOnly && (id == "TIT2" || id == "TPE1")))
+        let field = inspect && (id == "APIC" || id == "TIT2" || id == "TPE1")
         if field || id == "TCMP" || id == "TXXX" {
             let format = data[offset+9]
             var payload = data[offset+10..<end]
@@ -345,16 +344,15 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
               try file.read(upToCount: length) == data else { throw invalid }
     }
     if !output {
-        let check = unsync || metadata.pictures.count > 0
-        return (enabled, check ? try metadata.digest(coverOnly: coverOnly) : "")
+        return (enabled, inspect ? try metadata.digest() : "", unsync)
     }
     if !expected.isEmpty {
         // The encoder writes the selected image as the sole front cover.
         let pictures = metadata.pictures
         guard pictures.count == (pictures.front == nil ? 0 : 1),
-              try metadata.digest(coverOnly: coverOnly) == expected else { throw invalid }
+              try metadata.digest() == expected else { throw invalid }
     }
-    guard let enabled else { return (enabled, "") }
+    guard let enabled else { return (enabled, "", false) }
     guard data[offset...].allSatisfy({ $0 == 0 }) else { throw invalid }
     // Preserve the original tag size, all unrelated frames and all MPEG bytes.
     body.append(contentsOf: "TCMP".utf8)
@@ -365,7 +363,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
     try file.write(contentsOf: body)
     try file.seek(toOffset: 10)
     guard try file.read(upToCount: length) == body else { throw invalid }
-    return (enabled, "")
+    return (enabled, "", false)
 }
 
 // Metadata-only changes (including ctime) are harmless. Recheck the SHA-256 at publication.
@@ -510,8 +508,11 @@ if (args.count == 2 && args[0] == "mp3-prepare") || (args.count == 3 && args[0] 
         guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        let (value, digest) = try processMP3Tag(file, output: output, expected: output ? args[2] : "")
-        if !output { print(value.map { $0 ? "1" : "0" } ?? "unset", digest) }
+        let tag = try processMP3Tag(file, output: output, expected: output ? args[2] : "")
+        if !output {
+            print(tag.compilation.map { $0 ? "1" : "0" } ?? "unset",
+                  tag.restored ? "restored" : "original", tag.digest)
+        }
     } catch { note(ui("ERROR MP3のタグまたは表紙を確認できません")); exit(1) }
     exit(interrupted == 0 ? 0 : 128 + interrupted)
 }
