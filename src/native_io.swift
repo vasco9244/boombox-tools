@@ -265,8 +265,14 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
           !output || (version == 3 && flags == 0), head[6...].allSatisfy({ $0 < 128 }) else { throw invalid }
     let length = head[6...].reduce(0) { ($0 << 7) | Int($1) }
     guard length + 10 < info.st_size else { throw invalid }
-    guard var data = length == 0 ? Data() : try file.read(upToCount: length),
-          data.count == length else { throw invalid }
+    // FileHandle can return nil for a zero-byte read. An empty tag has a
+    // valid empty body, both on input and when checking the rewritten tag.
+    func readBody() throws -> Data {
+        if length == 0 { return Data() }
+        guard let bytes = try file.read(upToCount: length), bytes.count == length else { throw invalid }
+        return bytes
+    }
+    var data = try readBody()
 
     func decoded(_ bytes: Data) -> Data {
         var result = Data()
@@ -341,7 +347,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
         try file.write(contentsOf: data)
         try file.seek(toOffset: 0)
         guard try file.read(upToCount: 10) == header,
-              try file.read(upToCount: length) == data else { throw invalid }
+              try readBody() == data else { throw invalid }
     }
     if !output {
         return (enabled, inspect ? try metadata.digest() : "", unsync)
@@ -362,7 +368,7 @@ private func processMP3Tag(_ file: FileHandle, output: Bool, expected: String) t
     try file.seek(toOffset: 10)
     try file.write(contentsOf: body)
     try file.seek(toOffset: 10)
-    guard try file.read(upToCount: length) == body else { throw invalid }
+    guard try readBody() == body else { throw invalid }
     return (enabled, "", false)
 }
 

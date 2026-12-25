@@ -163,16 +163,30 @@ for (name, frames, unsync) in noFront {
                        frames.contains(title) ? ["Song"] : [],
                        frames.contains(artist) ? ["Artist"] : [], [], artwork:[])
 }
-try await exercise("empty.mp3", makeTag([], unsync:false, padding:0), [], [], [], artwork:[])
+// A writer may set the unsynchronisation flag even if there are no
+// frames to escape. Keep makeTag's real-escape requirement for other tests.
+let emptyTags: [(String, UInt8, Int)] = [
+    ("empty", 0, 0), ("empty-unsync", 0x80, 0),
+    ("padded", 0, 16), ("padded-unsync", 0x80, 16)
+]
+for (name, flag, length) in emptyTags {
+    let tag = Data([73,68,51,3,0,flag]) + word(length, width:7) + Data(repeating:0, count:length)
+    try await exercise("\(name).mp3", tag, [], [], [], artwork:[])
+}
 
 // The fault shim captures the actual encoded file, not just the argument list.
 // Prove that each failure involved the intended change, with valid audio tags.
 if CommandLine.arguments.last == "check" {
-    for (name, frames, _) in noFront + [("empty", [], false)] {
+    for (name, frames, _) in noFront {
         try await check("extra-\(name)/interim.mp3",
                         names:frames.contains(title) ? ["Song"] : [],
                         artists:frames.contains(artist) ? ["Artist"] : [],
                         expected:[], artwork:[cover])
+    }
+    for (name, _, _) in emptyTags {
+        try await check("extra-\(name)/interim.mp3", names:[], artists:[], expected:[], artwork:[cover])
+        try await check("add-title-\(name)/interim.mp3", names:["Unexpected"], artists:[], expected:[], artwork:[])
+        try await check("add-artist-\(name)/interim.mp3", names:[], artists:["Unexpected"], expected:[], artwork:[])
     }
     for variant in ["plain", "unsync"] {
         for field in ["title", "artist", "text"] {

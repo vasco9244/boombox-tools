@@ -17,9 +17,9 @@ cp encode/*.mp3 copy/
 (cd encode; "$cli" --events --format mp3 --max-sample-rate 32000 > events.jsonl)
 (cd copy; "$cli" --events --format mp3 > events.jsonl)
 for mode in encode copy; do
-    jq -es --arg action "$mode" 'last.data.status=="success" and last.data.counts.saved==72 and
-        ([.[]|select(.type=="item_finished" and .data.action==$action)]|length)==72 and
-        ([last.data.artifacts[]|select(.verified)]|length)==72 and
+    jq -es --arg action "$mode" 'last.data.status=="success" and last.data.counts.saved==75 and
+        ([.[]|select(.type=="item_finished" and .data.action==$action)]|length)==75 and
+        ([last.data.artifacts[]|select(.verified)]|length)==75 and
         all(.[];.type!="warning" and .type!="error")' "$mode/events.jsonl" >/dev/null
 done
 for file in encode/converted/{other-front,front-other,back-front,front-back,only-front,only-other,other-back,back-other,gif-only,gif-front}-{plain,unsync}.mp3;do
@@ -27,7 +27,13 @@ for file in encode/converted/{other-front,front-other,back-front,front-back,only
 done
 echo 'PASS ID3v2.3 ten APIC layouts with and without unsynchronisation at 32 kHz'
 
-# Simulate an encoder dropping either the picture or all mapped text.
+empty_tags=(empty empty-unsync padded padded-unsync)
+for name in "${empty_tags[@]}"; do
+    [[ $(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 "encode/converted/$name.mp3") == 32000 ]]
+done
+echo 'PASS ID3v2.3 empty and padding-only tags with and without unsynchronisation at 32 kHz'
+
+# Simulate an encoder adding, replacing or dropping pictures or text.
 # The audio is valid but the output must never reach the final destination.
 export ORIGINAL_FFMPEG=$(command -v ffmpeg) EXTRA_COVER="$tmp/cover.jpg"
 cat > shim/ffmpeg <<'SH'
@@ -50,6 +56,7 @@ for arg in "$@";do
             image) args+=(-vn) ;;
             extra) args+=(-map 1:v:0 -c:v copy -disposition:v attached_pic -metadata:s:v:0 'comment=Cover (front)') ;;
             title|artist) args+=(-metadata "$DROP=") ;;
+            add-title|add-artist) args+=(-metadata "${DROP#add-}=Unexpected") ;;
             text) args+=(-metadata title= -metadata artist=) ;;
         esac
         output=$arg
@@ -85,8 +92,12 @@ check_rejection text missing-text 5-unsync.mp3
 for variant in plain unsync;do
     check_rejection wrong "wrong-$variant" "other-front-$variant.mp3"
 done
-for name in text private-{plain,unsync} back-{plain,unsync} title-only artist-only neither-{plain,unsync} empty;do
+for name in text private-{plain,unsync} back-{plain,unsync} title-only artist-only neither-{plain,unsync} "${empty_tags[@]}";do
     check_rejection extra "extra-$name" "$name.mp3"
+done
+for name in "${empty_tags[@]}";do
+    check_rejection add-title "add-title-$name" "$name.mp3"
+    check_rejection add-artist "add-artist-$name" "$name.mp3"
 done
 for variant in plain unsync;do
     check_rejection title "drop-title-$variant" "5-$variant.mp3"
@@ -95,4 +106,4 @@ for variant in plain unsync;do
 done
 cd "$tmp"
 swift "$here/mp3_unsync.swift" check
-echo 'PASS ID3v2.3 15 plain + 15 unsynchronised + 12 UTF-16, 20 picture layouts, 10 without front cover, exact JPEG, title, artist, TCMP, AVFoundation, 72 identical copies'
+echo 'PASS ID3v2.3 15 plain + 15 unsynchronised + 12 UTF-16, 20 picture layouts, 13 without front cover, exact JPEG, title, artist, TCMP, AVFoundation, 75 identical copies'
