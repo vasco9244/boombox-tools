@@ -122,6 +122,13 @@ final class PCMRecording {
     let format: AVAudioFormat
     private(set) var frames: AVAudioFramePosition = 0
     private var expectedTime: AVAudioFramePosition?
+    private var untimedFrames: Int64 = 0
+    private var lastTime: Int64?
+    private var discontinuity: String?
+    var timing: String {
+        "frames=\(frames) untimed_frames=\(untimedFrames) last_time=\(lastTime.map(String.init) ?? "-") " +
+            (discontinuity ?? "gap=none_detected")
+    }
     init(url: URL, format: AVAudioFormat) throws {
         self.format = format
         var settings = format.settings
@@ -135,15 +142,28 @@ final class PCMRecording {
     func append(_ buffer: AVAudioPCMBuffer, sampleTime: AVAudioFramePosition?) throws {
         guard buffer.format == format else { throw Failure(message: ui("録音中に入力の音声形式が変わりました")) }
         guard let file else { throw Failure(message: ui("録音ファイルは閉じられています")) }
-        if let sampleTime {
-            if let expectedTime, abs(sampleTime - expectedTime) > 2 {
-                throw Failure(message: ui("音声データが不連続です（差: \(sampleTime - expectedTime)サンプル）。録音を中止しました"),eventCode:"capture.gap")
+        let count = Int64(buffer.frameLength)
+        if let sampleTime, let expectedTime {
+            let (delta, overflow) = sampleTime.subtractingReportingOverflow(expectedTime)
+            if overflow || !(-2...2).contains(delta) {
+                let difference = overflow ? "overflow" : String(delta)
+                discontinuity = "gap=\(difference) expected=\(expectedTime) actual=\(sampleTime) block_frames=\(count)"
+                throw Failure(message: ui("音声データが不連続です（差: \(difference)サンプル）。録音を中止しました"),eventCode:"capture.gap")
             }
-            expectedTime = sampleTime + AVAudioFramePosition(buffer.frameLength)
+        }
+        // A missing timestamp does not mean a missing buffer. Keep the last
+        // anchor and account for every written frame until the next timestamp.
+        var next: Int64?
+        if let start = sampleTime ?? expectedTime {
+            let (end, overflow) = start.addingReportingOverflow(count)
+            guard !overflow else { throw Failure(message: ui("音声データの時刻が不正です。録音を中止しました")) }
+            next = end
         }
         do { try file.write(from: buffer) }
         catch { throw Failure(message: ui("PCMファイルへの書き込み: \(error.localizedDescription)")) }
-        frames += AVAudioFramePosition(buffer.frameLength)
+        if let sampleTime { lastTime = sampleTime } else { untimedFrames += count }
+        expectedTime = next
+        frames += count
     }
     func close() { file = nil }
 }
@@ -361,7 +381,11 @@ final class DirectCapture: RecordingCapture {
     private var warmup = CaptureWarmup(sampleRate: 48000)
     private var armed = false
     private var stopped = false
-    private var failure: String?
+    private var failure: Failure?
+    private var phase = "setup"
+    private var failurePhase: String?
+    private var emptyCallbacks = 0
+    private let began = now()
     private var lastBufferAt = now()
     private let log: URL
 
@@ -410,7 +434,28 @@ final class DirectCapture: RecordingCapture {
                 self?.consume(input, time: time.pointee)
             }, ui("音声受信の準備"))
             try checked(AudioDeviceStart(aggregate, io), ui("音声受信開始"))
-        } catch { _ = stop(); throw error }
+            mark("warmup")
+        } catch {
+            note(error)
+            _ = stop()
+            throw error
+        }
+    }
+    func mark(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        phase = name
+    }
+    func note(_ error: Error) {
+        lock.lock(); defer { lock.unlock() }
+        remember(error, during: phase)
+    }
+    // Called under the callback lock. Retain the first failure and the phase
+    // of the buffer, even if the writer reports it only as the queue drains.
+    private func remember(_ error: Error, during stage: String) {
+        if failure == nil {
+            failure = (error as? Failure) ?? Failure(message: error.localizedDescription)
+            failurePhase = stage
+        }
     }
     private func checked(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else {
@@ -421,9 +466,19 @@ final class DirectCapture: RecordingCapture {
         lock.lock(); defer { lock.unlock() }
         guard !stopped, failure == nil, let format else { return }
         do {
-            guard let buffer = try tapPCMBuffer(input, format: format), buffer.frameLength > 0 else { return }
+            guard let buffer = try tapPCMBuffer(input, format: format), buffer.frameLength > 0 else {
+                if armed { emptyCallbacks += 1 }
+                return
+            }
             if armed {
-                let position: AVAudioFramePosition? = time.mFlags.contains(.sampleTimeValid) ? Int64(time.mSampleTime) : nil
+                let stage = phase
+                let position: Int64?
+                if time.mFlags.contains(.sampleTimeValid) {
+                    guard let valid = Int64(exactly: time.mSampleTime.rounded(.towardZero)) else {
+                        throw Failure(message: ui("音声データの時刻が不正です。録音を中止しました"))
+                    }
+                    position = valid
+                } else { position = nil }
                 guard pendingFrames + Int(buffer.frameLength) <= Int(format.sampleRate * 5) else {
                     throw Failure(message: ui("ディスクへの保存が5秒以上遅れています。録音を停止しました"))
                 }
@@ -439,7 +494,7 @@ final class DirectCapture: RecordingCapture {
                     if shouldWrite {
                         do { try writer?.append(copy, sampleTime: position) }
                         catch {
-                            lock.lock(); failure = error.localizedDescription; lock.unlock()
+                            lock.lock(); remember(error, during: stage); lock.unlock()
                         }
                     }
                     lock.lock(); pendingFrames -= count; lock.unlock()
@@ -448,11 +503,11 @@ final class DirectCapture: RecordingCapture {
                 warmup.observe(frames: Int(buffer.frameLength), peak: try pcmPeak(buffer))
             }
             lastBufferAt = now()
-        } catch { failure = error.localizedDescription }
+        } catch { remember(error, during: phase) }
     }
     func check() throws {
         lock.lock(); defer { lock.unlock() }
-        if let failure { throw Failure(message: failure) }
+        if let failure { throw failure }
         guard !stopped else { throw Failure(message: ui("直接録音が停止しました")) }
         if armed && now() - lastBufferAt > 15 {
             throw Failure(message: ui("Musicの音声が15秒以上届きません。システムオーディオ録音の許可と、Musicでこの曲を再生できるか確認してください"))
@@ -465,7 +520,7 @@ final class DirectCapture: RecordingCapture {
             lock.lock()
             // 停止中のプロセスタップは無音バッファ自体を送らない場合もある。
             let ready = now() - began >= 2 && (warmup.totalFrames == 0 || warmup.ready)
-            if ready { armed = true; lastBufferAt = now() }
+            if ready { armed = true; lastBufferAt = now(); phase = "start" }
             lock.unlock()
             if ready { return }
             try wait(0.05)
@@ -487,12 +542,64 @@ final class DirectCapture: RecordingCapture {
             stopped = true
             let frames = writer?.frames ?? 0
             writer?.close()
-            let text = ui("最大保存待ちフレーム数: \(maximumPendingFrames)\n保存フレーム数: \(frames)\n結果: \(failure ?? ui("正常"))\n")
+            let stats = "DIRECT stage=\(failurePhase ?? phase) elapsed_s=\(now() - began) rate_hz=\(format?.sampleRate ?? 0) channels=\(format?.channelCount ?? 0) warmup_frames=\(warmup.totalFrames) empty_callbacks=\(emptyCallbacks) \(writer?.timing ?? "frames=unknown") cause=\(failure?.eventCode ?? "none")"
+            let text = stats + "\n" + ui("最大保存待ちフレーム数: \(maximumPendingFrames)\n保存フレーム数: \(frames)\n結果: \(failure?.message ?? ui("正常"))\n")
             if let handle = try? FileHandle(forWritingTo: log) {
                 _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(text.utf8)); try? handle.close()
             }
         }
         return failure == nil ? 0 : 1
+    }
+    func finish() throws {
+        _ = stop()
+        lock.lock(); defer { lock.unlock() }
+        if let failure { throw failure }
+    }
+    // Exercise the real callback copy, serial writer and drain without an audio device.
+    private init(synthetic format: AVAudioFormat, raw: URL, log: URL) throws {
+        self.log = log
+        self.format = format
+        writer = try PCMRecording(url: raw, format: format)
+        armed = true
+        phase = "playback"
+    }
+
+    static func testTimeline(in directory: URL) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
+        for c in 0..<2 { memset(buffer.floatChannelData![c], 0, 4096 * 4) }
+        for (index, test) in [(false,0), (true,0), (true,2), (true,3), (true,-3),
+                              (true,3439), (false,3439)].enumerated() {
+            let (untimed, delta) = test
+            let raw = directory.appendingPathComponent("timeline-\(index).caf")
+            let log = raw.appendingPathExtension("log")
+            try Data().write(to: log, options: .withoutOverwriting)
+            let capture = try DirectCapture(synthetic: format, raw: raw, log: log)
+            func send(_ frames: UInt32, _ time: Int?) {
+                buffer.frameLength = frames
+                var stamp = AudioTimeStamp()
+                if let time { stamp.mFlags = .sampleTimeValid; stamp.mSampleTime = Double(time) }
+                capture.consume(buffer.audioBufferList, time: stamp)
+            }
+            send(512, 100)
+            send(1024, untimed ? nil : 612)
+            send(2415, untimed ? nil : 1636)
+            send(512, 4051 + delta)
+            capture.mark("drain")
+            var gap = false
+            do { try capture.finish() } catch let error as Failure where error.eventCode == "capture.gap" { gap = true }
+            let text = try String(contentsOf: log, encoding: .utf8)
+            let frames = try AVAudioFile(forReading: raw).length
+            guard gap == (abs(delta) > 2), frames == (gap ? 3951 : 4463),
+                  text.contains("rate_hz=48000.0 channels=2"),
+                  text.contains("untimed_frames=\(untimed ? 3439 : 0) "),
+                  text.contains(gap ? "gap=\(delta) expected=4051 actual=\(4051 + delta)" : "gap=none_detected"),
+                  text.contains(gap ? "stage=playback" : "stage=drain"),
+                  text.contains(gap ? "cause=capture.gap" : "cause=none") else {
+                throw Failure(message: "Direct capture timeline \(index): \(text)")
+            }
+            print("TEST direct timeline \(index) \(text.split(separator:"\n")[0])")
+        }
     }
     deinit { _ = stop() }
 }
@@ -1061,8 +1168,23 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
         capture = try DirectCapture(raw: raw, log: logs.appendingPathComponent("\(prefix)-capture.log"))
     }
     defer { _ = capture.stop(); try? music.finishPlayback() }
+    let bounds: PlaybackBounds
+    do {
+        bounds = try capturePlayback(song, music: music, capture: capture, output: output, testSeconds: testSeconds)
+    } catch {
+        (capture as? DirectCapture)?.note(error)
+        throw error
+    }
+    try finishCapture(song, prefix: prefix, ffmpeg: ffmpeg, output: output, raw: raw)
+    return bounds
+}
+
+func capturePlayback(_ song: Song, music: MusicControl, capture: any RecordingCapture,
+                     output: URL, testSeconds: Double?) throws -> PlaybackBounds {
     try capture.ready()
     let bounds = try music.start(song.id, planned: song.planned)
+    let direct = capture as? DirectCapture
+    direct?.mark("playback")
     let deadline = now() + bounds.duration + 120
     let startDeadline = now() + 45
     var activeAt: Double?, lastAdvance = now(), maximumPosition = bounds.start
@@ -1096,10 +1218,11 @@ func recordSong(_ song: Song, prefix: String, ffmpeg: String, device: Device?,
         if now() > deadline { throw Failure(message: ui("再生終了を検出できません。録音を停止しました")) }
         try wait(0.15)
     }
+    direct?.mark("drain")
     try music.finishPlayback()
     try wait(0.35)
-    guard capture.stop() == 0 else { throw Failure(message: ui("録音の終了処理に失敗しました。録音ログを確認してください")) }
-    try finishCapture(song, prefix: prefix, ffmpeg: ffmpeg, output: output, raw: raw)
+    if let direct { try direct.finish() }
+    else if capture.stop() != 0 { throw Failure(message: ui("録音の終了処理に失敗しました。録音ログを確認してください")) }
     return bounds
 }
 
@@ -1232,6 +1355,9 @@ struct RecordingLayout {
     var log: URL {
         audio.appendingPathComponent("record-log-\(sidecars.id.uuidString).tsv")
     }
+    var details: URL {
+        audio.appendingPathComponent("record-details-\(sidecars.id.uuidString).log")
+    }
 
     static func create(in folder: URL) throws -> Self {
         let audio = folder.resolvingSymlinksInPath().standardizedFileURL
@@ -1328,8 +1454,7 @@ struct RecordingLayout {
         let directory = workspace.appendingPathComponent("logs")
         let files = try fm.contentsOfDirectory(atPath: directory.path).sorted()
         guard !files.isEmpty else { return }
-        let target = audio.appendingPathComponent("record-details-\(sidecars.id.uuidString).log")
-        let handle = try openLog(target, inode: sidecars.detailsInode)
+        let handle = try openLog(details, inode: sidecars.detailsInode)
         defer { try? handle.close() }
         try handle.seekToEnd()
         for name in files {
@@ -2061,6 +2186,7 @@ func selfTest(_ ffmpeg: String) throws {
     catch { gapDetected = (error as? Failure)?.eventCode == "capture.gap" }
     broken.close()
     guard gapDetected else { throw Failure(message: "音声の欠落検出に失敗しました") }
+    try DirectCapture.testTimeline(in: root)
     print("PCM保存→ALAC変換: 2秒・左右別波形の一致、サンプル欠落検出 OK")
     for (index, source) in ["sine=frequency=440:sample_rate=48000", "anullsrc=r=48000:cl=stereo"].enumerated() {
         let raw = root.appendingPathComponent("\(index).wav")
@@ -2128,7 +2254,58 @@ func fixtureStart(_ song: Song, number: String, catalog: URL) throws -> Playback
     return try music.start(song.id, planned: song.planned)
 }
 
-func run() throws {
+// Human diagnostics only. Count a take only after publication and checkpointing,
+// and previous takes only after resume verification. Never infer success from a file name.
+final class RecordingOutcome {
+    var targets = [Int]()
+    var width = 3
+    var skipped = 0
+    var samples = false
+    var layout: RecordingLayout?
+    var journalReady = false
+    var verified = Set<Int>()
+    var saved = Set<Int>()
+    var stoppedTrack: Song?
+    var uncertain = false
+
+    func explain(_ error: Error, cancelled: Bool) {
+        func number(_ n: Int) -> String { String(format: "%0*d", width, n) }
+        func ranges(_ ordinals: [Int]) -> String {
+            var result = [String]()
+            var rest = ordinals[...]
+            while let first = rest.popFirst() {
+                var last = first
+                while rest.first == last + 1 { last = rest.removeFirst() }
+                result.append(first == last ? number(first) : number(first) + "-" + number(last))
+            }
+            return result.isEmpty ? "-" : result.joined(separator: ", ")
+        }
+        let status = cancelled ? "ABORT" : "ERROR"
+        if let song = stoppedTrack {
+            report(trackMessage(number(song.ordinal), status, song.title, error.localizedDescription))
+        } else {
+            report("\(status) (\(clean(error.localizedDescription)))")
+        }
+        guard !targets.isEmpty else { return }
+        let rest = targets.filter { !verified.contains($0) && !saved.contains($0) && $0 != stoppedTrack?.ordinal }
+        let failed = stoppedTrack != nil && !cancelled ? 1 : 0
+        let interrupted = stoppedTrack != nil && cancelled ? 1 : 0
+        let label = samples ? ui("試し録音の保存") : ui("保存")
+        report(ui("SUMMARY \(label) \(saved.count)曲 [\(ranges(saved.sorted()))] / 失敗 \(failed)曲 / 中断 \(interrupted)曲 / 未処理 \(rest.count)曲 [\(ranges(rest))] / スキップ \(skipped + verified.count)曲"))
+        if !verified.isEmpty { report(ui("INFO 再開時に確認済みの完成曲 [\(ranges(verified.sorted()))]")) }
+        if let layout { report(ui("INFO 詳細ログ: \(clean(layout.details.path))")) }
+        if uncertain || !journalReady {
+            report(ui("WARN 保存状態を確定できません。音源、ログ、セッションを残し、再実行前に照合してください。"))
+        }
+        if samples {
+            report(ui("INFO 試し録音は完成曲に含みません。原因を確認し、--test または元の --seconds 指定で再試行してください。--resume は本録音です。"))
+        } else if let layout, journalReady {
+            report(ui("INFO 原因を確認し、--dry-run --resume で予定を確認してから --resume で本録音を再開してください。指定先: \(clean(layout.journal.path))"))
+        }
+    }
+}
+
+func run(_ outcome: RecordingOutcome) throws {
     ImportProcesses.interrupted = { cancellation.requested }
     guard CommandLine.arguments.count >= 2 else { throw Failure(message: ui("FFmpegのパスがありません")) }
     let ffmpeg = CommandLine.arguments[1]
@@ -2386,13 +2563,17 @@ func run() throws {
         report(ui("INFO 指定範囲にDRM付きと判定された音楽がないため、録音は行いません。"))
         return
     }
+    outcome.targets = chosen.filter { $0.recordingSkipReason == nil }.map(\.ordinal)
+    outcome.skipped = chosen.count - recordableCount
+    outcome.width = width
+    outcome.samples = options.seconds != nil
     let recordingLock = try acquireRecordingLock(catalog: catalog)
     defer { recordingLock.release() }
     var summary = ""
     try withPlaylist(options.seconds == nil ? playlist : nil, validate: validate) {
         summary = try recordSelection(ffmpeg: ffmpeg, options: options, catalog: catalog, selected: selected, items: items,
                                       songs: songs, chosen: chosen, parent: parent, resumeLayout: resumeLayout,
-                                      loadedBytes: loadedBytes, loadedSession: loadedSession, playlist: playlist)
+                                      loadedBytes: loadedBytes, loadedSession: loadedSession, playlist: playlist, outcome: outcome)
     }
     try cancellation.check()
     report(summary)
@@ -2413,7 +2594,8 @@ func acquireRecordingLock(catalog: URL?) throws -> RecordingLock {
 
 func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: MusicCollection, items: [Track],
                      songs: [Song], chosen: [Song], parent: URL, resumeLayout: RecordingLayout?,
-                     loadedBytes: Data?, loadedSession: RecordingSession?, playlist: PlaylistOutput?) throws -> String {
+                     loadedBytes: Data?, loadedSession: RecordingSession?, playlist: PlaylistOutput?,
+                     outcome: RecordingOutcome) throws -> String {
     var loadedBytes = loadedBytes
     let width = max(3, String(songs.count).count)
     func prefix(_ s: Song) -> String { String(format: "%0*d", width, s.ordinal) }
@@ -2447,6 +2629,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
         }
     }
     let layout = try resumeLayout ?? RecordingLayout.create(in: parent)
+    outcome.layout = layout
     let output = layout.workspace
     try layout.prepareWorkspace()
     defer {
@@ -2468,6 +2651,8 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     let targetCount = chosen.filter { $0.recordingSkipReason == nil }.count
     var completed = 0, matched = 0
     func confirmed(_ song: Song, _ file: FinishedRecording, resumed: Bool) {
+        if resumed { outcome.verified.insert(song.ordinal) }
+        else { outcome.saved.insert(song.ordinal) }
         guard let stream else { return }
         let n = song.ordinal
         let key = stream.occurrence(n)
@@ -2486,12 +2671,15 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     var rows = session.rows
     func saveLog() throws {
         session.rows = rows
-        try layout.save(session, previous: &loadedBytes)
+        do { try layout.save(session, previous: &loadedBytes) }
+        catch { outcome.uncertain = true; throw error }
+        outcome.journalReady = true
         if let stream, stream.summary["session"] == nil {
             stream.summary["session"] = layout.journal.path
             stream.effects.append(["kind":"session","path":layout.journal.path,"version":session.version])
         }
-        try layout.collectDetails()
+        do { try layout.collectDetails() }
+        catch { outcome.uncertain = true; throw error }
     }
     func finishPending(_ pending: PendingRecording, song: Song) throws {
         let number = prefix(song), filename = "\(number) \(safeTitle(song.title)).m4a"
@@ -2588,6 +2776,7 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                     session.finished[number] = FinishedRecording(filename: filename, sha256: try recordingDigest(staged),
                         sample: options.seconds != nil, verifiedRange: options.seconds == nil ? verified : nil)
                     try saveLog()
+                    outcome.saved.insert(song.ordinal)
                     stream?.saved(song.ordinal,staged.path,verified:false,kind:"sample")
                     stream?.item(song.ordinal,"sample","record.sample")
                 }
@@ -2605,7 +2794,9 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
                 }
                 let status = stopped ? "ABORT" : "ERROR"
                 playlist?.omit(number, reason: status)
-                report(trackMessage(number, status, song.title, error.localizedDescription)); fflush(stdout)
+                outcome.stoppedTrack = song
+                if session.pending != nil { outcome.uncertain = true }
+                if stream != nil { report(trackMessage(number, status, song.title, error.localizedDescription)) }
                 rows.append([number, status, song.title, "", error.localizedDescription, song.id, String(song.originalDisc), String(song.originalTrack)])
                 do { try saveLog() }
                 catch { report(ui("ERROR (録音ログを保存できません: \(clean(error.localizedDescription)))")) }
@@ -2615,7 +2806,8 @@ func recordSelection(ffmpeg: String, options: Options, catalog: URL?, selected: 
     }
     return ui("SUMMARY 完了: 録音 \(recorded)曲 / スキップ \(skipped)曲\nINFO 保存先: \(savedAudio.path)")
 }
-do { try run(); try Events.active?.complete() }
+let outcome = RecordingOutcome()
+do { try run(outcome); try Events.active?.complete() }
 catch {
     if let e = Events.active {
         let rc = cancellation.signalNumber.map { 128 + $0 } ?? (error as? Failure)?.exitCode ?? 1
@@ -2623,7 +2815,9 @@ catch {
         e.fail(error,rc)
         exit(rc)
     }
-    report("\(cancellation.requested ? "ABORT" : "ERROR") (\(clean(error.localizedDescription)))"); exit(cancellation.requested ? 130 : ((error as? Failure)?.exitCode ?? 1)) }
+    outcome.explain(error, cancelled: cancellation.requested)
+    exit(cancellation.requested ? 130 : ((error as? Failure)?.exitCode ?? 1))
+}
 
 
 func testReliability() throws {

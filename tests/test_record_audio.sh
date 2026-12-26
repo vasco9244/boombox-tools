@@ -133,3 +133,4 @@ ffmpeg -v error -nostdin -i 'full/001 Over.m4a' -i cover.png -map 0:a -map 1:v -
     [[ $(wc -c <decoded) -eq $((12000*2*2)) ]]
 )
 echo 'PASS MP3 source, decode, duration, numbering, tags and cover'
+bash "$root/tests/record_failure.sh"

@@ -69,6 +69,10 @@ See [verified occurrences and recovery](PLAYLIST-SPEC.md).
 
 ## Record playback
 
+If a run stops, read the final summary even in quiet mode. Keep the audio, hidden work directory, log and session together. After addressing the cause, use `boombox-record --dry-run --resume "$session"` to preview the remaining tracks. This preview cannot guarantee that playback bounds or audio will be valid at recording time. Use the original input mode with `--resume` for full tracks. To repeat a sample, run the original `--test` or `--seconds` command again. A failed sample never counts as a completed track.
+
+If direct recording stops, check the numbered capture section in `record-details-*.log` and the corresponding TSV row. A gap larger than two frames in either direction stops the take. Frames received without a timestamp count towards the next expected position. A gap entirely outside the timestamped interval may be undetectable. The log alone cannot identify the device or application responsible.
+
 ```bash
 boombox-record --devices
 boombox-record --dry-run --playlist "Mix"

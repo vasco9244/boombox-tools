@@ -77,6 +77,8 @@ See [completion state and artwork](PLAYLIST-SPEC.md).
 
 ## Valid calls and recovery
 
+If a recording run stops, both standard and quiet diagnostics show the cause, numbers saved in this run, failed or interrupted takes, unprocessed numbers and skips. Verified previous takes count as skips and are identified separately. Sample counts are separate from completed tracks. If a save cannot be confirmed, check the journal and files before retrying. These lines use stderr and do not replace any event, TSV or session record.
+
 For export and record, supply the destination as the final argument or use `--output DIR`, never both. Empty paths and options following a name are errors. Prefix relative paths such as `./-h` and `./--album` with `./`. Leading `-h` or `--help` prints help then exits. `--dry-run` plans the requested operation. `--test` actually records one eligible song for about ten seconds. It accepts `--limit 1` and `--seconds 10`. Other values conflict in either order and return 2. Use `--seconds N --limit M` for multiple samples. Keep all session files for recovery. A changed input or uncertain completion requires a fresh check.
 
 `--verbose` adds per-occurrence track IDs to the text listing, export decisions and recording bounds on stderr. Keep these details private. Machine results remain on stdout. A schema may describe historical or unsupported operations. Query the installed command with `--capabilities` before requesting an operation.

@@ -20,6 +20,9 @@ Usage: boombox-record [OPTIONS] [NAME] [DESTINATION]
   numbering. --limit N limits protected tracks. --seconds N takes samples.
   --resume PATH takes record-session-*.json (format 3). Keep record-log-*.tsv,
   record-details-*.log and hidden audio. Samples do not count as complete.
+  On failure, check saved and unprocessed numbers. Retry samples with --test
+  or the original --seconds options. Check --dry-run --resume PATH first.
+  --resume PATH records full tracks.
   Unconfirmed protection is skipped. Playback bounds are rechecked. Only
   over-range audio is attenuated, across all channels. Existing files stop
   recording. Avoid operating Music during recording. Check restoration errors.

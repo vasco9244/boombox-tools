@@ -9,6 +9,8 @@ for locale in en_US.UTF-8 ja_JP.UTF-8; do
     for kind in export record tracks; do
         "$BOOMBOX_TEST_PACKAGE/bin/boombox-$kind" --self-test </dev/null | tee "$work/$kind.log"
         if [[ $kind == record ]]; then
+            [[ $(grep -c '^TEST direct timeline ' "$work/record.log") == 7 ]]
+            [[ $(grep -c 'gap=3439 expected=4051 actual=7490' "$work/record.log") == 2 ]]
             case $locale in
                 en_*) reasons=('process unavailable' 'control denied' 'timed out') ;;
                 ja_*) reasons=('プロセス' '許可' 'タイムアウト') ;;
