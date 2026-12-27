@@ -402,8 +402,10 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
     }
     let cover = pictures.selected ?? -1
     var kbps = integer(p["bitrate"]) ?? 0
+    let copyOnly = p["copy_only"] as? Bool == true
     func line(_ action:String,_ code:String) -> String {
-        let out = action == "copy" ? kind : target
+        // A copy-only conversion has no encoder target, even when excluded.
+        let out = action == "copy" || (copyOnly && !card) ? kind : target
         let suffix = ["aac","alac"].contains(out) ? "m4a" : out
         return "\(action) \(code) \(kind.uppercased()) \(sr) \(ch) \(depth) \(declared) \(out.uppercased()) \(suffix) \(rate) \(channels) \(bits) \(cover) \(kbps)"
     }
@@ -414,7 +416,6 @@ func decide(_ p:Fields, _ probe:Fields, _ ext:String, card:Bool) throws -> Strin
     else if rate < sr { constraint = "audio.rate" }
     else if bits < depth { constraint = "audio.depth" }
     else if lossy, let cap, bps == 0 || bps > cap * 1000 { constraint = "audio.bitrate" }
-    let copyOnly = p["copy_only"] as? Bool == true
     let allowed = copyOnly || kind == target || (p["passthrough"] as? [String] ?? []).contains(kind)
     if allowed && constraint == nil { return line("copy","audio.compatible") }
     if copyOnly || card { return line("exclude",constraint ?? "audio.format") }

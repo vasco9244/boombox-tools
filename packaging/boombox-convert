@@ -39,6 +39,7 @@ case $(/usr/bin/jq -r .dry_run <<< "$settings") in
     false) dry=0 ;;
     *) notify reject config.invalid "$(bb_text 'Cannot determine preview mode.')"; exit 2 ;;
 esac
+copy_only=$(/usr/bin/jq -r .copy_only <<< "$settings") || exit 2
 if [[ ! -L ./converted && -d ./converted ]]; then
     bb_print 'INFO Review existing audio in converted/ before writing.\n' >&2
 fi
@@ -205,9 +206,18 @@ while IFS= read -r -d '' input; do
             failed=$((failed+1)); continue
         fi
         bb_exclude "$reason" "$kind"
-        if bb_detail "$excluded"; then printf 'EXCLUDED %s [%s] %s → %s\n' "$(describe "$input")" "$reason" "$kind" "$format" >&2; fi
-        if [[ $reason == audio.bitrate ]] && bb_detail "$excluded"; then
-            bb_print 'INFO Bitrate unavailable or over limit. Check the limit or target format.\n' >&2
+        if bb_detail "$excluded"; then
+            if [[ $copy_only == true ]]; then
+                printf 'EXCLUDED %s [%s] %s\n' "$(describe "$input")" "$reason" "$kind" >&2
+                if [[ $reason == audio.bitrate ]]; then
+                    bb_print 'INFO Bitrate unavailable or over limit. Check the limit.\n' >&2
+                fi
+            else
+                printf 'EXCLUDED %s [%s] %s → %s\n' "$(describe "$input")" "$reason" "$kind" "$format" >&2
+                if [[ $reason == audio.bitrate ]]; then
+                    bb_print 'INFO Bitrate unavailable or over limit. Check the limit or target format.\n' >&2
+                fi
+            fi
         fi
         notify conversion "$ord" "$input" '' "$plan" excluded "$reason"
         excluded=$((excluded + 1)); continue
