@@ -39,7 +39,25 @@ bash tests/test_event_media.sh
 
 Record source, package and bottle hashes. Inspect signed apps and localized resources before and after isolated fresh installation, upgrade and reinstall. Test links, language help and version for all ten commands, settings persistence, brew test and uninstall. Separate anonymous public retrieval from local fixtures. Never substitute a private build for the public byte stream.
 
-Use separate, previously ungranted test environments with macOS in Japanese and English. Never reset permissions. Set the opposite CLI language and use a synthetic library. Check tracks, export, orphans and record requester, timing and purpose against [environment](../ENVIRONMENT.md). Check Music library access, Automation, direct audio capture and BlackHole input separately. Record actual wording and buttons separately from the ten signed key pairs. If no dialog appears mark it unverified. For each language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
+For each language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
+
+### First permission prompts (#9)
+
+Run **5 operations per OS language, 10 in total**. Start each cell from a fresh copy of a test environment with no prior grants and a synthetic Music library. Never reset permissions. In Terminal, prefix each command with `boombox-` and use the opposite CLI language shown in the column. Record the **observed dialog count** in each cell, including zero. A dash means untested.
+
+| Operation | What to check | Japanese OS, `--language en` | English OS, `--language ja` |
+| --- | --- | --- | --- |
+| `tracks` | List the test album in order | — | — |
+| `export --dry-run` | Preview the album without writing audio | — | — |
+| `orphans` | Diagnose references in the test media folder without `--trash` | — | — |
+| `record --dry-run` | Preview the recording plan without playback or capture | — | — |
+| `record --direct --test` | Check selection, then capture a short authorized test tone from Music | — | — |
+
+For the last row, count dialogs during selection and capture together, noting the stage of each. Keep the recording result (#27) separate. For each dialog record the actual requester, timing, permission, language, text and buttons. Compare with [environment](../ENVIRONMENT.md) and the OS language. Mark any app-specific text that macOS did not show as **unverified**, even if the signed resource matches.
+
+Check the signed usage descriptions separately for each language (**8 + 1 = 9**). Each of the four helpers has library access (`NSAppleMusicUsageDescription`) and Music control (`NSAppleEventsUsageDescription`). Only record adds direct capture (`NSAudioCaptureUsageDescription`) to this set.
+
+BlackHole input, including SoundSource routing, and its microphone permission (`NSMicrophoneUsageDescription`) are out of scope for 1.3.0 acceptance. You can run these checks without installing BlackHole or granting microphone access. Keep running `bash tests/check-localizations.sh "$pkg"` on the extracted payload to verify all 10 packaged keys per language.
 
 ## Library, recording and export
 
@@ -49,7 +67,7 @@ Use separate, previously ungranted test environments with macOS in Japanese and 
 1. Back up the test library, destination and sessions. Record OS, version, audio routes and Music settings. Choose local, cloud, trimmed, protected and inaccessible tracks. Test same names by ID, duplicate numbers, missing disc, all discs zero, mixed numbering, unavailable fields and reordered playlists. Compare identities before output. Reject stale membership and mismatched compilation, paths or timing. Omit only IDs proven absent. Check album selection separately.
 2. Compare source rate, depth and integer/float representation with known 44.1/48/96 kHz, 16/24-bit, 32-bit integer and float fixtures. Compare Music information on the same edition. Record unknowns rather than inferring from a decoder or lossless label. Check table, TSV, JSON, totals, collection directories and flat output.
 3. Verify untouched and trimmed audio with packet hashes and duration, picture recovery, unchanged JPEG, PNG/WebP conversion, missing cover warnings and staged-file replacement. Protected tracks must be skipped by export. Use a permitted short test before real capture. Check channel layout, actual input rate, clipping, common attenuation and complete ALAC samples. Stop with Ctrl+C and check settings restoration and session path. Resume with incomplete, pending and completed files. Compare start, stop and duration at Play. A mismatch must not play or finish. Leave prior files in place.
-4. Check direct capture separately from virtual input and manual routing. Unavailable devices, permission denial, unexpected track changes and silence must not silently succeed. Inspect hidden samples, full-length tracks, order and per-run logs. Simulate restore failure and verify retained output and recovery instructions.
+4. Check direct capture. Unavailable devices, permission denial, unexpected track changes and silence must not silently succeed. Inspect hidden samples, full-length tracks, order and per-run logs. Simulate restore failure and verify retained output and recovery instructions.
 
 ## Compilations and mobile playback
 

@@ -12,6 +12,31 @@ function run(args) {
     function contact(f,s) {
         requireThat(s.indexOf(issue)>=0 && !/mailto:|[\w.+-]+@[\w.-]+\.\w+|\bDM\b/i.test(s), f+' issue destination');
     }
+    function firstUse(f, body, ja) {
+        // Each row is one operation in two fresh environments, regardless of prompt count.
+        var section = body.split(/^### .*\(#9\)$/m)[1];
+        requireThat(section, f+' missing first-use checks (#9)');
+        section = section.split(/^#+ /m)[0];
+        var rows = section.split('\n').filter(function(line){return /^\|/.test(line);});
+        var operations = ['tracks','export --dry-run','orphans','record --dry-run','record --direct --test'];
+        var columns = (rows[0] || '').split('|');
+        requireThat(rows.length===operations.length+2 && columns.length===6 &&
+                    (ja?/日本語OS.*--language en/:/Japanese OS.*--language en/).test(columns[3]) &&
+                    (ja?/英語OS.*--language ja/:/English OS.*--language ja/).test(columns[4]),
+                    f+' expected five operations in both CLI languages');
+        operations.forEach(function(op, i){
+            var cells = rows[i+2].split('|');
+            requireThat(cells.length===6 && cells[1].trim()==='`'+op+'`', f+' first-use row '+op);
+        });
+        ['8 + 1 = 9', 'NSAppleMusicUsageDescription', 'NSAppleEventsUsageDescription',
+         'NSAudioCaptureUsageDescription', ja?'未確認':'unverified', ja?'表示回数':'dialog count'].forEach(function(term){
+            requireThat(section.indexOf(term)>=0, f+' first-use checks lack '+term);
+        });
+        requireThat(section.split('\n').some(function(line){
+            return line.indexOf('BlackHole')>=0 && line.indexOf('NSMicrophoneUsageDescription')>=0 &&
+                   line.indexOf(ja?'対象外':'out of scope')>=0;
+        }), f+' missing virtual-input exclusion');
+    }
     function check(file,ja) {
         var name = file.split('/').pop(), jp = name.replace('.md','.ja.md');
         var f = ja ? file.replace('.md','.ja.md') : file, s = read(f);
@@ -36,6 +61,7 @@ function run(args) {
             }
             links++; return _;
         });
+        if(file==='tests/MANUAL.md') firstUse(f,body,ja);
         if(file==='README.md'){
             contact(f,s);
             ['--language','--dry-run','--resume','--reset','--profile','Various Artists','SCR-B2','converted/','M3U8','brew install','brew upgrade','brew uninstall'].forEach(function(token){
@@ -53,5 +79,6 @@ function run(args) {
     }
     files.forEach(function(f){check(f,false);check(f,true);});
     ['bug','device'].forEach(function(name){var f='.github/ISSUE_TEMPLATE/'+name+'.md';contact(f,read(f));});
-    return 'PASS '+files.length+' language pairs, '+links+' links, headings, examples and issue templates';
+    return 'PASS '+files.length+' language pairs, '+links+' links, headings, examples and issue templates\n'+
+           'PASS first-use manuals: 5 operations × 2 OS languages, 9 usage descriptions per language';
 }
