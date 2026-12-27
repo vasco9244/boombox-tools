@@ -29,13 +29,13 @@ struct OrphanDiagnosticLog {
             let path = MusicImport.canonical(directory).pathComponents.map { $0.lowercased() }
             for source in [root, mediaRoot].compactMap({ $0 }) where !source.isEmpty {
                 let media = MusicImport.canonical(URL(fileURLWithPath: source)).pathComponents.map { $0.lowercased() }
-                guard !path.starts(with: media) else { throw OrphanError(ui("対象・メディアフォルダ内には保存できません")) }
+                guard !path.starts(with: media) else { throw OrphanError("Cannot save inside the target or media folder.") }
             }
             let folder = try openDirectory(directory)
             defer { close(folder) }
             var info = stat()
             guard fstat(folder, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
-                throw OrphanError(ui("所有者専用のディレクトリ（0700）が必要です"))
+                throw OrphanError("Owner-only directory (0700) required.")
             }
 
             let fd = openat(folder, file.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -44,12 +44,12 @@ struct OrphanDiagnosticLog {
             var original = stat()
             guard fstat(fd, &original) == 0, original.st_mode & S_IFMT == S_IFREG,
                   original.st_uid == geteuid(), original.st_mode & 0o777 == 0o600, original.st_nlink == 1 else {
-                throw OrphanError(ui("所有者専用の通常ファイルを確認できません"))
+                throw OrphanError("Cannot verify owner-only regular file.")
             }
-            let header = ui("INFO 診断日時 \(ISO8601DateFormatter().string(from: Date())) / 実行ID \(runID.uuidString)")
+            let header = "INFO Scan \(ISO8601DateFormatter().string(from: Date())) / run \(runID.uuidString)"
             var data = Data((header + "\n").utf8)
             for line in lines { data.append(contentsOf: line.utf8); data.append(10) }
-            data.append(contentsOf: (completed ? ui("END 診断完了\n") : ui("END 診断未完了\n")).utf8)
+            data.append(contentsOf: (completed ? "END Scan complete\n" : "END Scan incomplete\n").utf8)
             try write(stream, data)
             try stream.synchronize()
             try stream.close()
@@ -62,12 +62,12 @@ struct OrphanDiagnosticLog {
             guard fstat(check, &final) == 0, final.st_dev == original.st_dev, final.st_ino == original.st_ino,
                   final.st_uid == original.st_uid, final.st_mode == original.st_mode, final.st_nlink == 1,
                   final.st_size == data.count, try reader.readToEnd() == data else {
-                throw OrphanError(ui("保存後のファイルの実体または内容が一致しません"))
+                throw OrphanError("Saved file identity or content differs.")
             }
             try reader.close()
             return file
         } catch {
-            throw OrphanError(ui("診断ログの保存に失敗しました（\(file.path)） \(error.localizedDescription)"))
+            throw OrphanError("Diagnostic log failed (\(file.path)) \(error.localizedDescription)")
         }
     }
 }

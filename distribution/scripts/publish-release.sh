@@ -50,6 +50,15 @@ product_names() {
         if [[ $version == 1.3.0 ]]; then
             en="The CLI and guides now support English and Japanese. Playlists become tagged compilation albums. Existing M3U8 files are preserved and no new lists are written."
             ja="表示と文書が日英に対応しました。プレイリストはコンピレーションとしてタグを設定します。既存のM3U8を残し、新規作成はしません。"
+        elif [[ $version == 1.4.0 ]]; then
+            en='- The CLI now uses English. Remove --language, --set-language and --clear-language. Use boombox-config --preferences for artist settings only. Keep a backup of invalid profiles and correct their names.
+- Use boombox-record --test --playlist "Mix" for Music-only capture. Remove --direct, --blackhole, --soundsource, --device NAME and --devices. Virtual inputs are no longer supported.
+- Use boombox-tracks --list for both producers and boombox-export --output ./out --playlist "Mix" instead of a trailing directory. Use --format mp3, --format aac, --format alac or --format flac instead of --mp3, --aac, --alac or --flac. Replace --reverse or -r with --descending and -s with --shuffle.
+- Preview conversion first. Previous output under work/ is now eligible input. Resume only with identifiable playlist records, matching original settings and canonical compilation tags. Keep uncertain work intact and use an empty folder.'
+            ja='- CLIの表示は英語です。--language、--set-language、--clear-language を外してください。boombox-config --preferences は選曲者名と設定の有無を示します。不正な機器名はバックアップを取って修正してください。
+- boombox-record --test --playlist "Mix" でMusicだけを直接録音します。--direct、--blackhole、--soundsource、--device NAME、--devices は廃止しました。仮想入力は使用しません。
+- 書き出し・録音の候補一覧は boombox-tracks --list に統一しました。保存先を末尾に置く例は boombox-export --output ./out --playlist "Mix" に変更してください。--mp3、--aac、--alac、--flac は --format mp3 などに、--reverse と -r は --descending に、-s は --shuffle に置き換えてください。
+- 旧出力先 work/ も変換元に含まれます。先に予定を確認してください。再開には所属の分かる記録、一致する初回設定、正規のコンピレーションタグが必要です。照合できない場合は既存ファイルを残し、空の保存先で始めてください。'
         fi
         notes="## English
 
@@ -67,7 +76,7 @@ For an existing installation finish active jobs, run \`brew update\` followed by
 
 ### Compatibility and precautions
 
-Requires Apple Silicon and macOS 27 or later. Existing profiles remain usable. Start new playlist jobs in empty folders. Back up removable media. Entering its exact name authorizes erasure of user data, including hidden files. Press Return alone to cancel.
+Requires Apple Silicon and macOS 27 or later. Check profile names and limits before use. Start new playlist jobs in empty folders. Back up removable media. Entering its exact name authorizes erasure of user data, including hidden files. Press Return alone to cancel.
 
 [Corresponding source](https://github.com/$repository/archive/refs/tags/$release_tag.tar.gz) (GPL-3.0-or-later)
 
@@ -87,7 +96,7 @@ $ja
 
 ### 互換性と注意事項
 
-既存のプロファイルを利用できます。新しいプレイリストは空の作業フォルダから開始してください。媒体名の入力で隠し項目を含む利用者データの消去を承認します。空のままReturnで中止します。
+機器名と上限を確認してください。新しいプレイリストは空の作業フォルダから開始してください。媒体名の入力で隠し項目を含む利用者データの消去を承認します。空のままReturnで中止します。
 
 $notes"
     fi

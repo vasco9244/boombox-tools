@@ -39,8 +39,8 @@ ffmpeg -nostdin -v error -f lavfi -i 'sine=d=0.25:r=48000' -c:a aac workspace/in
     shasum -a 256 input.m4a > "$out/workspace.sha256"
     chmod 555 .
     [[ ! -w . && -x . && -w converted ]] || exit 1
-    invoke rootPreview convert --dry-run --aac
-    invoke rootRun convert --aac
+    invoke rootPreview convert --dry-run --format aac
+    invoke rootRun convert --format aac
     shasum -a 256 -c "$out/workspace.sha256"
     [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
 )
@@ -50,8 +50,8 @@ chmod +x fail-temp/mktemp
 (
     cd workspace
     [[ -w . ]] || exit 1
-    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke tempFailed convert --aac
-    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke previewTempFailed convert --dry-run --aac
+    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke tempFailed convert --format aac
+    BOOMBOX_TOOLS_PATH="$work/fail-temp:$PATH" invoke previewTempFailed convert --dry-run --format aac
     shasum -a 256 -c "$out/workspace.sha256"
     [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
 )
@@ -80,7 +80,7 @@ END
 chmod +x watch-temp/mktemp
 (
     cd workspace
-    OBSERVED="$work/observed" BOOMBOX_TOOLS_PATH="$work/watch-temp:$PATH" TMPDIR="$PWD/converted" invoke nestedTemp convert --dry-run --aac
+    OBSERVED="$work/observed" BOOMBOX_TOOLS_PATH="$work/watch-temp:$PATH" TMPDIR="$PWD/converted" invoke nestedTemp convert --dry-run --format aac
     [[ $(cat "$out/nestedTemp.rc") == 0 && -s "$work/observed" ]] || exit 1
     [[ -z $(find . ! -name . ! -path ./converted ! -path ./input.m4a -print) ]] || exit 1
 )
@@ -96,8 +96,8 @@ done
 mv resume/playback-041.json saved-reply
 for sig in 2 15; do
     select_list skip
-    ./stop "$out/skip$sig" ' SKIP ' "$sig" "$bin/boombox-record" --events "${selection[@]}" --output "discard$sig"
-    ./stop "$out/resume$sig" ' SKIP ' "$sig" "$bin/boombox-record" --events --self-test-catalog "$work/resume" --resume "seed$sig"/record-session-*.json
+    ./stop "$out/skip$sig" ' EXCLUDED ' "$sig" "$bin/boombox-record" --events "${selection[@]}" --output "discard$sig"
+    ./stop "$out/resume$sig" ' VERIFIED ' "$sig" "$bin/boombox-record" --events --self-test-catalog "$work/resume" --resume "seed$sig"/record-session-*.json
     select_list active
     ./stop "$out/active$sig" ' START ' "$sig" "$bin/boombox-record" --events "${selection[@]}" --output "inflight$sig"
 done
@@ -128,12 +128,12 @@ cp tone.m4a collision/a.m4a
 ffmpeg -nostdin -v error -i tone.m4a collision/a.flac
 (
     cd mixed
-    invoke mixed convert --aac
+    invoke mixed convert --format aac
     cmp a.m4a converted/a.m4a
     cmp b.m4a converted/b.m4a
-    invoke existing convert --aac
+    invoke existing convert --format aac
 )
-(cd excluded; invoke excluded convert --flac)
+(cd excluded; invoke excluded convert --format flac)
 # A failure after inspection must leave both counters incomplete.
 mkdir fail-bin runtime
 cp input.m4a runtime/test.m4a
@@ -141,35 +141,36 @@ printf '#!/bin/bash\nexit 1\n' > fail-bin/ffmpeg
 chmod +x fail-bin/ffmpeg
 (
     cd runtime
-    BOOMBOX_TOOLS_PATH="$work/fail-bin:$PATH" invoke runtime convert --aac
+    BOOMBOX_TOOLS_PATH="$work/fail-bin:$PATH" invoke runtime convert --format aac
     [[ ! -e converted/test.m4a ]]
-    "$work/stop" "$out/convert15" "START " 15 "$bin/boombox-convert" --events --aac
+    "$work/stop" "$out/convert15" "START " 15 "$bin/boombox-convert" --events --format aac
 )
-(cd broken; invoke broken convert --aac)
-(cd collision; invoke conflict convert --mp3)
-(cd odd; invoke name convert --aac; cmp x*y.m4a converted/x*y.m4a)
+(cd broken; invoke broken convert --format aac)
+(cd collision; invoke conflict convert --format mp3)
+(cd odd; invoke name convert --format aac; cmp x*y.m4a converted/x*y.m4a)
 (
     cd readonly
     chmod 555 converted
     [[ ! -w converted ]]
-    invoke lockedPreview convert --dry-run --aac
-    invoke locked convert --aac
+    invoke lockedPreview convert --dry-run --format aac
+    invoke locked convert --format aac
     [[ ! -e converted/a.m4a ]]
     chmod 755 converted
     cp a.m4a converted/a.m4a
     chmod 555 converted
-    invoke keepPreview convert --dry-run --aac
-    invoke keep convert --aac
+    invoke keepPreview convert --dry-run --format aac
+    invoke keep convert --format aac
     cmp a.m4a converted/a.m4a
 )
 file="$XDG_CONFIG_HOME/boombox-tools/config.json"
 echo '{"schema_version":1,"default_profile":"Music","profiles":{"Music":{"format":"mp3","bitrate":192},"Loud":{"format":"mp3","bitrate":320},"-s":{"format":"mp3"},"--Demo":{"format":"flac"}}}' > "$file"
 cp "$file" saved.json
+jq 'del(.profiles["--Demo"])' saved.json > "$file"
 (cd empty
     invoke implicit config --resolve --max-bitrate 128
     invoke dash config --resolve --profile -s
-    invoke aac-settings config --resolve --for convert --dry-run --aac
-    invoke aac-preview convert --dry-run --aac
+    invoke aac-settings config --resolve --for convert --dry-run --format aac
+    invoke aac-preview convert --dry-run --format aac
     for mode in standard explicit override; do
         case $mode in
             standard) opt=(--max-bitrate 128) ;;
@@ -183,6 +184,7 @@ cp "$file" saved.json
     done
     [[ ! -e converted ]]
 )
+cp saved.json "$file"
 invoke legacy config --resolve --profile --Demo
 invoke legacyList config --list
 invoke legacyShow config --show --Demo

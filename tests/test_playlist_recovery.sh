@@ -20,7 +20,7 @@ artist() { "$bin/boombox-config" --playlist-album-artist "$1"; }
 call() {
     local command=$1
     shift
-    "$bin/boombox-$command" --language "$lang" --self-test-catalog "$fixture" "$@" </dev/null
+    "$bin/boombox-$command" --self-test-catalog "$fixture" "$@" </dev/null
 }
 snapshot() {
     (cd "$1"
@@ -59,11 +59,12 @@ artist DJ_B
 if [[ ${1:-} != --destination-only ]]; then
     mv "$state" saved.json
     for lang in en ja; do
+        if [[ $lang == ja ]]; then export LANG=ja_JP.UTF-8; else export LANG=en_US.UTF-8; fi
         reject partial record --dry-run --resume "$journal"
         grep -Fq '.playlist-AB.json' err
         reject partial record --resume "$journal"
         grep -Fq '.playlist-AB.json' err
-        if [[ $lang == en ]]; then grep -Fq 'Restore' err; else grep -Fq '復元' err; fi
+        grep -Fq 'Restore' err
     done
     [[ ! -e $state ]]
     artist DJ_A
@@ -355,14 +356,19 @@ done
 
 # Old names must remain discoverable from either producer independently.
 jq '.[0].tracks |= .[:2]' mix.json > pair.json
-for kind in both order legacy session recording; do
+for kind in both order legacy session missingkind recording; do
     dir="old-$kind"
     cp pair.json fixture/catalog.json
     artist First
     second=record
     index=0
-    if [[ $kind == recording ]]; then
+    if [[ $kind == recording || $kind == missingkind ]]; then
         call record --playlist-id AB --output "$dir"
+        if [[ $kind == missingkind ]]; then
+            saved=$(echo "$dir"/record-session-*.json)
+            jq 'del(.sourceKind)' "$saved" >edit
+            mv edit "$saved"
+        fi
         second=export
         index=1
     else
@@ -384,7 +390,7 @@ for kind in both order legacy session recording; do
     fi
     jq --argjson i "$index" '.[0].tracks[$i].title="Revised"' pair.json >fixture/catalog.json
     reject "$dir" "$second" --dry-run --playlist-id AB --output "$dir"
-    grep -Fq '.playlist-AB.json' err
+    if [[ $kind == legacy ]]; then grep -Fq "identify the playlist" err; elif [[ $kind == missingkind ]]; then grep -Fq "source kind" err; else grep -Fq '.playlist-AB.json' err; fi
     reject "$dir" "$second" --playlist-id AB --output "$dir"
     [[ ! -e "$dir/.playlist-AB.json" ]]
     echo "PASS missing shared state and renamed track, evidence $kind"
@@ -434,9 +440,9 @@ cp second-current "$state"
 artist Third
 shasum -a 256 "$dir/001 One.m4a" > keep-one
 call export --dry-run --playlist-id AB --output "$dir" >out 2>err
-grep -Fq '001 SKIP One' out
-grep -Fq '003 COPY Three' out
-"$bin/boombox-export" --events --language en --self-test-catalog "$fixture" \
+grep -Fq '001 VERIFIED One' out
+grep -Fq '003 PENDING Three' out
+"$bin/boombox-export" --events --self-test-catalog "$fixture" \
     --playlist-id AB --output "$dir" >out 2>err
 jq -es '.[-1].data | .status=="success" and .counts=={saved:1,skipped:2} and
     .summary.playlist_ordinals==[1,3] and (.artifacts|length)==1' out >/dev/null

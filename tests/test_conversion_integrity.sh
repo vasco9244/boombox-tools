@@ -12,9 +12,11 @@ media() { ffmpeg -nostdin -v error -xerror -n "$@"; }
 run() {
     local dir=$1 code=$2 saved=$3 kept=$4 failed=$5 rc=0
     shift 5
+    local excluded=0
+    if [[ ( $dir == mixed || $dir == full ) && ${2:-} == aac ]]; then excluded=2; fi
     (cd "$dir" && "$cli" "$@") > "$dir.log" 2>&1 || rc=$?
     [[ $rc == "$code" && -z $(find "$dir" -name '.boombox-*' -print) ]]
-    grep -Fx "SUMMARY 成功 ${saved}件 / スキップ ${kept}件 / 失敗 ${failed}件" "$dir.log"
+    grep -Fx "SUMMARY SAVED ${saved} / EXISTING ${kept} / EXCLUDED ${excluded} / FAILED ${failed} / PENDING 0" "$dir.log"
 }
 
 # A demuxer can reach clean EOF at a packet boundary despite an intact index.
@@ -45,7 +47,7 @@ cmp mixed/untagged.mp3 mixed/converted/untagged.mp3
 cmp mixed/tiny.mp3 mixed/converted/tiny.mp3
 [[ -s mixed/converted/short.mp3 && -s mixed/converted/ok.mp3 ]]
 # Even inputs outside the requested output format must pass integrity checks.
-run mixed 1 2 1 8 --aac
+run mixed 1 2 1 8 --format aac
 [[ $(grep -c '^ERROR \[audio.invalid\].*\.mp3$' mixed.log) == 4 ]]
 [[ $(grep -c '^EXCLUDE .*\[convert.mp3_to_aac\]' mixed.log) == 2 ]]
 for f in cut-vbr cut-cbr partial-vbr partial-cbr; do
@@ -55,7 +57,7 @@ cmp mixed/short.m4a mixed/converted/short.m4a
 [[ -s mixed/converted/ok.m4a && -z $(find mixed/converted \( -name 'cut-*' -o -name 'partial-*' \) -print) ]]
 shasum -a 256 -c before
 run full 0 4 0 0
-run full 0 2 0 0 --aac
+run full 0 2 0 0 --format aac
 for f in vbr.mp3 cbr.mp3 a.m4a; do cmp "full/$f" "full/converted/$f"; done
 echo 'PASS packet boundary and partial packet truncation, Xing/Info, no Xing, short inputs, continuation, cleanup and skips'
 
@@ -80,16 +82,16 @@ for name in single multi; do
     head -c "$offset" "$f" > "fragments/cut-$name.m4a"
 done
 shasum -a 256 fragments/*.m4a > fragments.sha
-run fragments 1 2 0 2 --aac
-[[ $(grep -c 'mdatサイズ' fragments.log) == 2 ]]
+run fragments 1 2 0 2 --format aac
+[[ $(grep -c 'mdat size' fragments.log) == 2 ]]
 run fragments 1 2 0 2
-[[ $(grep -c 'mdatサイズ' fragments.log) == 2 ]]
+[[ $(grep -c 'mdat size' fragments.log) == 2 ]]
 for name in single multi; do
     cmp "fragments/$name.m4a" "fragments/converted/$name.m4a"
     [[ -s "fragments/converted/$name.mp3" ]]
 done
 shasum -a 256 fragments/converted/* >> fragments.sha
-run fragments 1 0 2 2 --aac
+run fragments 1 0 2 2 --format aac
 run fragments 1 0 2 2
 [[ -z $(find fragments/converted -name 'cut-*' -print) ]]
 shasum -a 256 -c fragments.sha
@@ -123,7 +125,7 @@ printf '\000\000\000\001mdat\377\377\377\377\377\377\377\377' >> boxes/overflow.
 printf '\000\000\000\001mdat\000\000\000\000\000\000\000\010' >> boxes/undersized.m4a
 printf '\000\000\000\001mdat\000' >> boxes/partial.m4a
 shasum -a 256 boxes/*.m4a > boxes.sha
-run boxes 1 3 0 4 --aac
+run boxes 1 3 0 4 --format aac
 for name in extended eof nested; do cmp "boxes/$name.m4a" "boxes/converted/$name.m4a"; done
 for name in overrun overflow undersized partial; do [[ ! -e "boxes/converted/$name.m4a" ]]; done
 shasum -a 256 -c boxes.sha
@@ -137,7 +139,7 @@ for hz in 44100 48000 96000 176400 192000; do
     done
 done
 shasum -a 256 rates/*.flac > rates.sha
-run rates 0 15 0 0 --aac
+run rates 0 15 0 0 --format aac
 for f in rates/*.flac; do
     name=${f##*/}; name=${name%.flac}
     hz=${name%-*}; frames=${name#*-}
@@ -181,12 +183,12 @@ for hz in 96000 192000; do
         dir=$hz-$fault
         mkdir "$dir"
         cp "rates/$hz-$((hz+1)).flac" "$dir/in.flac"
-        BOOMBOX_TOOLS_PATH="$work/hooks:$PATH" FAULT=$fault run "$dir" 1 0 0 1 --aac
+        BOOMBOX_TOOLS_PATH="$work/hooks:$PATH" FAULT=$fault run "$dir" 1 0 0 1 --format aac
         [[ ! -e "$dir/converted/in.m4a" ]]
         if [[ $fault == duration ]]; then
-            grep -Fq 'AACの形式・全長を確認できません' "$dir.log"
+            grep -Fq 'AAC format or length check failed' "$dir.log"
         else
-            grep -Fq 'AACのサンプル数が一致しません' "$dir.log"
+            grep -Fq 'AAC sample count mismatch' "$dir.log"
         fi
     done
 done

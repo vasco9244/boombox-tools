@@ -6,7 +6,7 @@ Use the music you manage in Music on your Mac to make an SD card or USB drive fo
 
 ## Install and check
 
-This guide covers **1.3.0** for Apple Silicon and macOS 27 or later. For library commands sign into Music as needed, select the intended library and make files available locally. See [permissions and storage](ENVIRONMENT.md). Standalone conversion and card preparation do not require Music. The package includes prebuilt tools and signed helpers. Homebrew manages FFmpeg (including ffprobe) and yt-dlp.
+This guide covers **1.4.0** for Apple Silicon and macOS 27 or later. For library commands sign into Music as needed, select the intended library and make files available locally. See [permissions and storage](ENVIRONMENT.md). Standalone conversion and card preparation do not require Music. The package includes prebuilt tools and signed helpers. Homebrew manages FFmpeg (including ffprobe) and yt-dlp.
 
 Install [Homebrew](https://brew.sh/), complete the shell setup it prints, and check `brew --version`. Inspect the custom tap and trust only the formula you intend to install.
 
@@ -35,14 +35,12 @@ To remove, use `brew uninstall vasco9244/boombox-tools/boombox-tools` and option
 
 ```bash
 boombox-config --preferences
-boombox-config --set-language en
 boombox-config --playlist-album-artist "DJ Mix"
-boombox-tracks --language ja --playlist "Mix"
-boombox-config --clear-language
+boombox-tracks --playlist "Mix"
 boombox-config --clear-playlist-album-artist
 ```
 
-Put common options first. `--language auto|ja|en` applies to one invocation. Otherwise the saved `language` applies across profiles. Auto or no setting uses the first nonempty original `LC_ALL`, `LC_MESSAGES` or `LANG`. English locales use English. Other locales and missing translations use Japanese. macOS independently selects permission dialog languages. `--verbose` adds detail. `--quiet` reduces progress while keeping requested output, warnings, failures and approvals.
+The CLI uses English in every locale. Keep track titles, profile names and paths in their original language. macOS chooses the permission dialog language. Put `--quiet` or `--verbose` before the operation. Both retain warnings, failures and confirmations. `--preferences` reports `playlist_album_artist` and `artist_configured`. A saved `language` key has no effect. Reading preserves the file and the next settings save omits that key.
 
 Run `boombox-config` and choose artist to set `playlist_album_artist` interactively. The initial suggestion is your Mac full name. Type your choice, including a nickname, then confirm with y. Remember that anyone with the file can read its tags. You can leave it unset for `Various Artists`. Give one settings operation per invocation.
 
@@ -70,7 +68,7 @@ The playlist title becomes the album. The chosen compiler (default `Various Arti
 
 M4A with `mdta` tags cannot be exported to a compilation, even with a playback range. Original files and completed tracks remain intact. To resume, keep every completed track, including exports, with the original `.playlist-<ID>.json`. If the record is missing, restore the matching backup or start again in another empty folder.
 
-Skip recording if unnecessary. Otherwise [check the route](LIBRARY.md#record-playback), try `boombox-record --test --playlist "Mix"` and review the result before recording. Keep completed songs, session JSON, logs, hidden working files and completion records together. After interruption check `boombox-record --dry-run --resume "$session"` before `boombox-record --resume "$session"`, using the exact session path printed. Do not empty this directory between tasks. Only tracks exceeding the 24-bit range receive common attenuation. This cannot repair existing distortion.
+Skip recording if unnecessary. Otherwise [check Music capture permissions](LIBRARY.md#record-playback), try `boombox-record --test --playlist "Mix"` and review the result before recording. Keep completed songs, session JSON, logs, hidden working files and completion records together. After interruption check `boombox-record --dry-run --resume "$session"` before `boombox-record --resume "$session"`, using the exact session path printed. Do not empty this directory between tasks. Only tracks exceeding the 24-bit range receive common attenuation. This cannot repair existing distortion.
 
 Export and recording try the same track for missing cover art. JPEG stays intact. PNG/WebP are converted to JPEG on white. Artwork failure alone warns and keeps audio. A changed staged file stops saving that track. Unchanged copies never repair missing pictures. Check access and repeat the producers in a fresh directory if necessary.
 
@@ -89,7 +87,7 @@ For a 24-bit/96 kHz player, create `boombox-config --new HiRes` with FLAC, limit
 
 Preview with `boombox-convert --profile HiRes --dry-run` or `boombox-convert --profile Stereo --dry-run`. Use `boombox-convert --profile HiRes` or `boombox-convert --profile Stereo` for the corresponding device. New AAC targets 256 kbps. Existing eligible AAC or MP3 of the requested kind is copied byte for byte. If an MP3 exceeds device limits such as the sample rate, the converter re-encodes it when the profile allows. No MP3 to AAC or lossy to lossless conversion. New lossy encodes are decoded in full. Overshoots trigger retries from the original. Unchanged copies warn without attenuation.
 
-Conversion scans M4A, MP3 and FLAC recursively and preserves relative paths under `converted/`. Existing outputs are skipped. Exclusion means a known incompatibility. Damaged input or a resulting file outside the limits is a failure. Inspect saved results and errors before writing. Top-level `work/` and `converted/` are skipped by conversion. Writing scans both if called from the parent.
+Conversion scans M4A, MP3 and FLAC recursively and preserves relative paths under `converted/`. Existing outputs are skipped. Exclusion means a known incompatibility. Damaged input or a resulting file outside the limits is a failure. Inspect saved results and errors before writing. Conversion skips top-level `converted/`. Check the preview for previous output in `work/`, now an ordinary input folder. Writing scans both if called from the parent.
 
 `boombox-config --path` shows the settings location, normally `~/.config/boombox-tools/config.json` or under absolute `XDG_CONFIG_HOME`. Settings are created on first save. `--reset` requires confirmation. [Transfer profiles](CLI-SPEC.md#personal-settings) and register media again when moving.
 
@@ -133,3 +131,14 @@ Choose **one row** for your device. Run the preview first. Check the displayed v
 | Car · MP3 | `boombox-writesd --profile Car --shuffle --dry-run` | `boombox-writesd --profile Car --shuffle` |
 | HiRes · FLAC + AAC/MP3 | `boombox-writesd --profile HiRes --ascending --dry-run` | `boombox-writesd --profile HiRes --ascending` |
 | Stereo · AAC | `boombox-writesd --profile Stereo --ascending --dry-run` | `boombox-writesd --profile Stereo --ascending` |
+
+## Upgrading to 1.4.0
+
+- The CLI now uses English. Remove --language, --set-language and --clear-language. Use boombox-config --preferences for artist settings only. Keep a backup of invalid profiles and correct their names.
+- Use boombox-record --test --playlist "Mix" for Music-only capture. Remove --direct, --blackhole, --soundsource, --device NAME and --devices. Virtual inputs are no longer supported.
+- Use boombox-tracks --list for both producers and boombox-export --output ./out --playlist "Mix" instead of a trailing directory. Use --format mp3, --format aac, --format alac or --format flac instead of --mp3, --aac, --alac or --flac. Replace --reverse or -r with --descending and -s with --shuffle.
+- Preview conversion first. Previous output under work/ is now eligible input. Resume only with identifiable playlist records, matching original settings and canonical compilation tags. Keep uncertain work intact and use an empty folder.
+
+`SAVED` counts new saves, `VERIFIED` previously completed tracks confirmed from records, `EXISTING` unverified same-name outputs, `EXCLUDED` ineligible items, `FAILED` failed attempts and `PENDING` planned or untouched items. Check `SAMPLE`, `INTERRUPTED` and `UNCONFIRMED` separately. Each occurrence counts once. Automation uses structured codes, independent of these labels.
+
+Choose copy-only first in `boombox-config --new Player` or `--edit Player`. With `y`, bitrate, rate, depth and channel limits apply to all four formats. Only preserve or exclude multichannel audio. `--format mp3 --copy-only` still accepts compatible MP3, AAC, ALAC and FLAC. With `n`, select format, additional passthrough formats and applicable encoder options. Review before saving. Invalid names such as `--Player` stop loading. Back up and repair the file, including the default name.

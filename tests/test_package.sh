@@ -107,7 +107,7 @@ done
 code=0
 "$work/移設後/bin/boombox-orphans" --trash "$work" </dev/null > "$work/refusal" 2>&1 || code=$?
 [[ $code == 2 ]]
-grep -q '端末' "$work/refusal"
+grep -q 'terminal' "$work/refusal"
 orphans="$work/移設後/bin/boombox-orphans"
 "$orphans" --help > "$work/orphan-help"
 grep -q -- '--trash --batch' "$work/orphan-help"
@@ -116,9 +116,9 @@ for args in '--batch' '--batch --trash' '--trash --batch --batch' '--trash --bat
     "$orphans" $args "$work" </dev/null > "$work/refusal" 2>&1 || code=$?
     [[ $code == 2 ]]
     if [[ $args == '--trash --batch' ]]; then
-        grep -q '端末' "$work/refusal"
+        grep -q 'terminal' "$work/refusal"
     else
-        grep -q '使い方' "$work/refusal"
+        grep -q 'Usage' "$work/refusal"
     fi
 done
 echo 'PASS relocated MusicOrphans, signed resource and refusal before non-interactive Music access'

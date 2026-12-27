@@ -12,5 +12,4 @@
 <key>NSAppleMusicUsageDescription</key><string>アルバムやプレイリストの曲順とタイトルを読み、曲ごとの録音ファイルに番号を付けます。</string>
 <key>NSAppleEventsUsageDescription</key><string>アルバムの曲一覧と曲情報を「ミュージック」で確認し、録音時は曲ごとに再生と停止を制御します。</string>
 <key>NSAudioCaptureUsageDescription</key><string>「ミュージック」の再生音だけを取得し、アルバムやプレイリストの曲順に録音します。</string>
-<key>NSMicrophoneUsageDescription</key><string>BlackHoleの仮想オーディオ入力から「ミュージック」の再生音を録音します。</string>
 </dict></plist>

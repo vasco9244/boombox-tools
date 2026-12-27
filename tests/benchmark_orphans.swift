@@ -167,7 +167,7 @@ enum OrphanBenchmark {
             for unit in plan.units {
                 let reason = index.status(unit.item)
                 precondition(reason == display.status(unit.item))
-                if files.prefix(3).contains(unit.path) { precondition(reason == "使用中") }
+                if files.prefix(3).contains(unit.path) { precondition(reason == "In use") }
                 else if unit.path == top[0].path || unit.path == top[2].path { precondition(reason != nil) }
                 else { precondition(reason == nil) }
             }

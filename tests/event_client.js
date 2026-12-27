@@ -596,8 +596,10 @@ function reviewChecks(load,base) {
     check(final(test("unsafe",2)).reason==="config.name","unsafe profile")
     test("allowed",0)
     test("legacy",2)
-    check(events(test("legacyList",0),"settings")[0].profiles["--Demo"].format==="flac","legacy preserved")
-    check(events(test("legacyShow",0),"settings")[0].resolved.profile==="--Demo","legacy readable")
+    for (const name of ["legacyList","legacyShow"]) {
+        const rejected = test(name,2)
+        check(events(rejected,"error")[0].code==="config.name","unsafe stored profile rejected")
+    }
     const path=final(test("name",0)).artifacts[0].path
     check(path.endsWith("/x\uFEFFy.m4a"),"embedded FEFF")
     let refused=false

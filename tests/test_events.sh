@@ -43,7 +43,7 @@ echo '{"schema_version":1,"default_profile":"Mix","profiles":{"Mix":{"format":"m
 cp "$file" original
 call standard config 0 --show
 assert standard '.[1].data | .resolved.bitrate==192 and .selection=="default" and .medium_status=="unchecked"'
-call override config 0 --resolve --aac --shuffle --volume OTHER
+call override config 0 --resolve --format aac --shuffle --volume OTHER
 assert override '.[1].data | .default_profile=="Mix" and .resolved.format=="aac" and .resolved.bitrate==256 and .resolved.layout=="flat" and .overrides.order=="shuffle" and .medium_status=="unregistered" and .profiles.Mix.bitrate==192'
 call edit config 0 --validate Mix --editing Mix '{"format":"mp3","volume":"TEST"}'
 call duplicate config 0 --validate New --duplicate Mix '{"format":"mp3","volume":"TEST","volume_uuid":"11111111-1111-1111-1111-111111111111"}'
@@ -154,7 +154,7 @@ mkdir mixedFormats
 cp silence.m4a mixedFormats/copy.m4a
 cp fixture/plain.m4a mixedFormats/encode.m4a
 (cd mixedFormats
-    call passthrough convert 0 --flac --passthrough aac
+    call passthrough convert 0 --format flac --passthrough aac
     cmp copy.m4a converted/copy.m4a
     [[ -s converted/encode.flac ]]
 )
@@ -165,13 +165,13 @@ long=$(printf '音%.0s' {1..55})
 name="-${long}"$'\n"$(touch BAD)".m4a'
 cp silence.m4a "single/$name"
 (cd single
-    call excluded convert 0 --flac
-    call copy convert 0 --aac
-    call existing convert 0 --aac
+    call excluded convert 0 --format flac
+    call copy convert 0 --format aac
+    call existing convert 0 --format aac
     cmp "./$name" "converted/$name"
     [[ ! -e BAD ]]
     printf broken > broken.m4a
-    call broken convert 1 --aac --dry-run
+    call broken convert 1 --format aac --dry-run
 )
 assert excluded '.[-1].data.reason=="all_excluded"'
 assert copy 'any(.[];.type=="verification" and .data.over==0 and .data.peak_dbfs==null)'
@@ -189,9 +189,9 @@ install_probe "$work/hooks"
 (cd many
     TEST_GATE="$work/open" PATH="$work/hooks:$PATH" call mp3 convert 0 --dry-run
     [[ -s $work/open && -d $work/open.started && $(wc -c < "$out/mp3.stderr") -gt 262144 ]]
-    call flac convert 0 --dry-run --flac
-    call mix convert 0 --dry-run --flac --passthrough aac
-    call aac convert 0 --dry-run --aac
+    call flac convert 0 --dry-run --format flac
+    call mix convert 0 --dry-run --format flac --passthrough aac
+    call aac convert 0 --dry-run --format aac
     [[ ! -e converted ]]
     TEST_GATE="$work/int" TEST_SIGNAL=2 call sigint convert 130 --dry-run
     TEST_GATE="$work/term" TEST_SIGNAL=15 call sigterm convert 143 --dry-run

@@ -79,14 +79,14 @@ check_sources() {
 }
 check_sources
 [[ $status == 1 ]] || fail "expected exit 1, got $status"
-grep -Fxq 'SUMMARY 成功 1件 / スキップ 1件 / 失敗 6件' ../first.log || fail 'first counts'
-grep -Eq 'FIRST\.m4a .*試行 1/4 .*超過 [1-9][0-9]*/288000' ../first.log || fail 'retry fixture'
-grep -Eq 'QUIET\.m4a .*試行 1/4 .*超過 0/288000' ../first.log || fail 'save fixture'
+grep -Fxq 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 6 / PENDING 0' ../first.log || fail 'first counts'
+grep -Eq 'FIRST\.m4a .*attempt 1/4 .*over [1-9][0-9]*/288000' ../first.log || fail 'retry fixture'
+grep -Eq 'QUIET\.m4a .*attempt 1/4 .*over 0/288000' ../first.log || fail 'save fixture'
 [[ $(wc -l < ../probes) -eq 7 ]] || fail 'unexpected retry after input change'
 for name in "${changed[@]}"; do
     [[ ! -e converted/$name.mp3 && ! -L converted/$name.mp3 ]] || fail "$name saved"
     awk -v track="./$name.m4a" '$1 == "START" {active = ($2 == track)}
-        active && /^ERROR .*入力音源/ {found = 1}
+        active && /^ERROR Input / {found = 1}
         END {exit !found}' ../first.log || fail "$name reason"
 done
 title() { ffprobe -v error -show_entries format_tags=title -of csv=p=0 "converted/$1.mp3"; }
@@ -98,7 +98,7 @@ echo 'PASS MP3 input replacement before retry and save, same-inode overwrite, id
 unlink LINK.m4a
 for name in LINK GONE; do mv "../$name.saved" "$name.m4a"; done
 "$cli" > ../repeat.log 2>&1 || fail 'recovery'
-grep -Fxq 'SUMMARY 成功 6件 / スキップ 2件 / 失敗 0件' ../repeat.log || fail 'recovery counts'
+grep -Fxq 'SUMMARY SAVED 6 / EXISTING 2 / EXCLUDED 0 / FAILED 0 / PENDING 0' ../repeat.log || fail 'recovery counts'
 check_sources
 cmp ../good.mp3 converted/GOOD.mp3
 for name in LINK GONE; do cmp "../$name.m4a" "$name.m4a"; done

@@ -72,26 +72,26 @@ private func basenameOf(_ path: String) -> String { (path as NSString).lastPathC
 
 private func fileInfo(_ fd: Int32, _ path: String) throws -> stat {
     var s = stat()
-    guard fstat(fd, &s) == 0 else { throw TreeError(ui("実体を確認できません"), path) }
+    guard fstat(fd, &s) == 0 else { throw TreeError("Cannot verify identity", path) }
     return s
 }
 
 private func physicalPath(_ fd: Int32) throws -> String {
     var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
     guard fcntl(fd, F_GETPATH, &buffer) == 0, let path = String(validatingUTF8: buffer),
-          path.hasPrefix("/") else { throw TreeError(ui("物理パスを確認できません"), "") }
+          path.hasPrefix("/") else { throw TreeError("Cannot verify physical path", "") }
     return path
 }
 
 private func openDirectory(_ path: String) throws -> Int32 {
-    guard !path.isEmpty, !path.utf8.contains(0) else { throw TreeError(ui("パスが不正です"), path) }
+    guard !path.isEmpty, !path.utf8.contains(0) else { throw TreeError("Invalid path", path) }
     // /tmp and /var are macOS's aliases. Do not silently resolve a user-supplied link.
     var path = path
     for alias in ["/tmp", "/var"] where path == alias || path.hasPrefix(alias + "/") {
         path = "/private" + path
     }
     let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
-    guard fd >= 0 else { throw TreeError(ui("リンクまたは開けないディレクトリです"), path) }
+    guard fd >= 0 else { throw TreeError("Link or inaccessible directory", path) }
     return fd
 }
 
@@ -99,7 +99,7 @@ private struct MountIdentity: Equatable {
     let fs0, fs1: Int32
     init(_ fd: Int32, _ path: String) throws {
         var fs = statfs()
-        guard fstatfs(fd, &fs) == 0 else { throw TreeError(ui("媒体情報を確認できません"), path) }
+        guard fstatfs(fd, &fs) == 0 else { throw TreeError("Cannot verify volume", path) }
         fs0 = fs.f_fsid.val.0
         fs1 = fs.f_fsid.val.1
     }
@@ -142,17 +142,17 @@ private struct MediaLayout {
     func barrier(_ path: String) -> String? {
         let name = Self.key(path)
         let ext = (path as NSString).pathExtension.lowercased()
-        if Self.packages.contains(ext) { return ui("配信パッケージ・DB・バンドル") }
+        if Self.packages.contains(ext) { return "Streaming package, database or bundle" }
         if !ext.isEmpty, let type = UTType(filenameExtension: ext),
-           type.conforms(to: .package) || type.conforms(to: .bundle) { return ui("パッケージ") }
-        if mediaLevel(parentOf(path)), Self.reserved.contains(name) { return ui("Musicの監視・管理領域") }
-        if inScope(path), basenameOf(path).hasPrefix(".") { return ui("隠し領域") }
+           type.conforms(to: .package) || type.conforms(to: .bundle) { return "Package" }
+        if mediaLevel(parentOf(path)), Self.reserved.contains(name) { return "Managed or watched by Music" }
+        if inScope(path), basenameOf(path).hasPrefix(".") { return "Hidden area" }
         return nil
     }
 
     func container(_ path: String) -> String? {
         if mediaLevel(path) || (mediaLevel(parentOf(path)) && Self.containers.contains(Self.key(path))) {
-            return ui("メディア管理フォルダ")
+            return "Managed media directory"
         }
         return nil
     }
@@ -238,27 +238,27 @@ private struct TreeScanner {
     mutating func visit(_ parent: Int32, _ path: String, _ name: String) throws {
         var s = stat()
         guard fstatat(parent, name, &s, AT_SYMLINK_NOFOLLOW) == 0, s.st_size >= 0,
-              entries[path] == nil else { throw TreeError(ui("一覧が変化したか実体が不明です"), path) }
+              entries[path] == nil else { throw TreeError("Contents changed or identity unknown", path) }
         func protected(_ reason: String) -> OrphanEntry { OrphanEntry(path, s, .protected, reason) }
         let type = s.st_mode & S_IFMT
-        if s.st_dev != device { entries[path] = protected(ui("別媒体")); return }
-        if type != S_IFDIR && type != S_IFREG { entries[path] = protected(ui("リンク・特殊項目")); return }
+        if s.st_dev != device { entries[path] = protected("Different volume"); return }
+        if type != S_IFDIR && type != S_IFREG { entries[path] = protected("Link or special file"); return }
         let ds = name == ".DS_Store" && type == S_IFREG
         if (!ds && name.hasPrefix(".")) || (s.st_flags & Self.unsafeFlags) != 0 {
-            entries[path] = protected(ui("隠し項目・保護設定・未取得")); return
+            entries[path] = protected("Hidden, protected or unavailable"); return
         }
         if type == S_IFDIR, let reason = layout.barrier(path) {
             entries[path] = protected(reason); return
         }
-        if type == S_IFREG && s.st_nlink != 1 { entries[path] = protected(ui("ハードリンク")); return }
+        if type == S_IFREG && s.st_nlink != 1 { entries[path] = protected("Hard link"); return }
         let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (type == S_IFDIR ? O_DIRECTORY : 0))
-        guard fd >= 0 else { entries[path] = protected(ui("読み取り不可")); return }
+        guard fd >= 0 else { entries[path] = protected("Unreadable"); return }
         defer { close(fd) }
         let observed = OrphanEntry(path, s, .protected)
         guard try OrphanEntry(path, fileInfo(fd, path), .protected) == observed else {
-            throw TreeError(ui("実体が変化しました"), path)
+            throw TreeError("Identity changed", path)
         }
-        if Self.finderProtected(fd) { entries[path] = protected(ui("Finderの管理項目・属性不明")); return }
+        if Self.finderProtected(fd) { entries[path] = protected("Finder metadata or unknown attributes"); return }
         if type == S_IFDIR {
             entries[path] = OrphanEntry(path, s, .folder, layout.container(path))
             try enumerate(fd, path)
@@ -269,31 +269,31 @@ private struct TreeScanner {
             } else if ds || Self.sidecar(fd, ext, s.st_size) {
                 entries[path] = OrphanEntry(path, s, .sidecar)
             } else {
-                entries[path] = protected(ui("未対応の形式・動画・音源の確認不能"))
+                entries[path] = protected("Unsupported, video or unverifiable audio")
             }
         }
         guard try OrphanEntry(path, fileInfo(fd, path), .protected) == observed else {
-            throw TreeError(ui("走査中に項目が変化しました"), path)
+            throw TreeError("Item changed during scan", path)
         }
     }
 
     mutating func enumerate(_ fd: Int32, _ path: String) throws {
         // Work relative to the open parent. A replaced ancestor cannot redirect traversal.
         let copy = dup(fd)
-        guard copy >= 0 else { throw TreeError(ui("走査を続けられません"), path) }
-        guard let dir = fdopendir(copy) else { close(copy); throw TreeError(ui("配下を開けません"), path) }
+        guard copy >= 0 else { throw TreeError("Cannot continue scan", path) }
+        guard let dir = fdopendir(copy) else { close(copy); throw TreeError("Cannot open contents", path) }
         defer { closedir(dir) }
         while true {
             errno = 0
             guard let item = readdir(dir) else {
-                if errno != 0 { throw TreeError(ui("配下を読み取れません"), path) }
+                if errno != 0 { throw TreeError("Cannot read contents", path) }
                 return
             }
             let count = Int(item.pointee.d_namlen)
             let name = withUnsafeBytes(of: &item.pointee.d_name) {
                 String(bytes: $0.prefix(count), encoding: .utf8)
             }
-            guard let name, !name.isEmpty, !name.contains("/") else { throw TreeError(ui("項目名が不正です"), path) }
+            guard let name, !name.isEmpty, !name.contains("/") else { throw TreeError("Invalid entry name", path) }
             if name == "." || name == ".." { continue }
             try visit(fd, path + "/" + name, name)
         }
@@ -310,11 +310,11 @@ struct OrphanTree {
 
     static func referenceIdentity(_ path: String) throws -> (device: UInt64, inode: UInt64)? {
         var s = stat()
-        guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw TreeError(ui("参照パスが不正です"), path) }
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw TreeError("Invalid reference path", path) }
         // Music may address the same object through a hard link or a symlink.
         if fstatat(AT_FDCWD, path, &s, 0) == 0 { return (UInt64(bitPattern: Int64(s.st_dev)), s.st_ino) }
         if errno == ENOENT || errno == ENOTDIR { return nil }
-        throw TreeError(ui("参照先を確認できません"), path)
+        throw TreeError("Cannot verify target", path)
     }
 
     private static func ancestry(_ path: String, _ layout: MediaLayout) throws -> [OrphanEntry] {
@@ -324,7 +324,7 @@ struct OrphanTree {
             var s = stat()
             guard lstat(parent, &s) == 0, s.st_mode & S_IFMT == S_IFDIR,
                   layout.barrier(parent) == nil, ![".trash", ".trashes"].contains(basenameOf(parent).lowercased())
-            else { throw TreeError(ui("祖先にリンク・管理フォルダ等があります"), parent) }
+            else { throw TreeError("Linked or managed ancestor", parent) }
             // Selecting a protected folder or one of its children as the root
             // must not bypass the flags checked during normal descent.
             if layout.inScope(parent) {
@@ -333,7 +333,7 @@ struct OrphanTree {
                 let opened = try fileInfo(fd, parent)
                 guard opened.st_ino == s.st_ino, opened.st_dev == s.st_dev,
                       opened.st_flags & TreeScanner.unsafeFlags == 0, !TreeScanner.finderProtected(fd)
-                else { throw TreeError(ui("祖先に隠し項目・保護設定等があります"), parent) }
+                else { throw TreeError("Hidden or protected ancestor", parent) }
             }
             result.append(OrphanEntry(parent, s, .folder))
             parent = parentOf(parent)
@@ -345,7 +345,7 @@ struct OrphanTree {
         let fd = try openDirectory(path)
         defer { close(fd) }
         let root = try physicalPath(fd)
-        guard root != "/" else { throw TreeError(ui("ファイルシステム全体は対象外です"), root) }
+        guard root != "/" else { throw TreeError("Cannot scan a filesystem root", root) }
         var media = root
         if let mediaRoot {
             let mediaFD = try openDirectory(mediaRoot)
@@ -360,7 +360,7 @@ struct OrphanTree {
         var scanner = TreeScanner(device: first.st_dev, layout: layout, entries: [root: entry])
         try scanner.enumerate(fd, root)
         guard try OrphanEntry(root, fileInfo(fd, root), .folder) == entry else {
-            throw TreeError(ui("走査中にルートが変化しました"), root)
+            throw TreeError("Root changed during scan", root)
         }
         // Avoid filtering the entire media tree for each selected folder.
         let children = Dictionary(grouping: scanner.entries.keys.lazy.filter { $0 != root }, by: parentOf)
@@ -378,12 +378,12 @@ struct OrphanTree {
         let chain = try Self.ancestry(directory, layout)
         guard try physicalPath(fd).utf8.elementsEqual(directory.utf8),
               try MountIdentity(fd, directory) == volume, chain.contains(where: { $0.path == root }) else {
-            throw TreeError(ui("親・媒体・ルートの境界が変化しました"), directory)
+            throw TreeError("Parent, volume or root boundary changed", directory)
         }
         for entry in chain {
             let old = entries[entry.path] ?? ancestors.first { $0.path == entry.path }
             guard let old, old.sameDirectory(as: entry) else {
-                throw TreeError(ui("祖先の実体が変化しました"), entry.path)
+                throw TreeError("Ancestor identity changed", entry.path)
             }
         }
     }
@@ -395,7 +395,7 @@ struct OrphanTree {
         guard let original = entries[path], path.utf8.elementsEqual(original.path.utf8),
               path.utf8.starts(with: (root + "/").utf8), original.reason == nil,
               original.kind == .audio || original.kind == .folder else {
-            throw TreeError(ui("移動対象外です"), path)
+            throw TreeError("Not eligible to move", path)
         }
         let parent = parentOf(path)
         try verifyPath(parent)
@@ -408,23 +408,23 @@ struct OrphanTree {
         if original.kind == .folder {
             var descendants = children[path] ?? []
             while let child = descendants.popLast() {
-                guard let item = entries[child] else { throw TreeError(ui("配下の記録がありません"), child) }
+                guard let item = entries[child] else { throw TreeError("Missing inventory", child) }
                 if let nested = children[child] { descendants.append(contentsOf: nested) }
                 if item.kind == .audio && moved.contains(child) {
                     changedParents.insert(parentOf(child))
                 } else {
                     guard item.reason == nil && (item.kind == .folder || item.kind == .sidecar) else {
-                        throw TreeError(ui("配下に保護対象または未移動の音源があります"), child)
+                        throw TreeError("Contains protected or unmoved audio", child)
                     }
                     expected[child] = item
                 }
             }
         }
-        guard expected.count == scanner.entries.count else { throw TreeError(ui("配下の件数が変化しました"), path) }
+        guard expected.count == scanner.entries.count else { throw TreeError("Item count changed", path) }
         for (key, before) in expected {
             guard let after = scanner.entries[key], before.path.utf8.elementsEqual(after.path.utf8),
                   changedParents.contains(key) ? before.sameDirectory(as: after) : before == after else {
-                throw TreeError(ui("実体または内容が変化しました"), key)
+                throw TreeError("Identity or contents changed", key)
             }
         }
         try verifyPath(parent)
@@ -434,7 +434,7 @@ struct OrphanTree {
     // The returned URL can have a different name. Open only that item, verify
     // its identity before descending, and use the original names as comparison keys.
     func verifyMove(_ path: String, destination: URL, before: [String: OrphanEntry]) throws {
-        let error = TreeError(ui("移動後の実体または内容が異なります"), path)
+        let error = TreeError("Identity or contents differ after move", path)
         var s = stat()
         guard let item = before[path], destination.isFileURL,
               lstat(path, &s) == -1, errno == ENOENT,

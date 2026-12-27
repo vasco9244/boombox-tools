@@ -10,7 +10,7 @@ struct VideoIdentity {
 enum VideoPolicy {
     static func watchVideoID(_ url: URLComponents) throws -> String {
         let hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
-        guard let host = url.host?.lowercased(), url.port == nil else { throw MusicImportError(ui("動画のURLが不正です")) }
+        guard let host = url.host?.lowercased(), url.port == nil else { throw MusicImportError("Invalid video URL.") }
         var value = ""
         if host == "youtu.be" {
             value = String(url.path.dropFirst())
@@ -24,7 +24,7 @@ enum VideoPolicy {
             }
         }
         guard value.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil, value.count == 11 else {
-            throw MusicImportError(ui("動画を1件指定できるURLを入力してください"))
+            throw MusicImportError("Enter a single-video URL.")
         }
         return value
     }
@@ -32,7 +32,7 @@ enum VideoPolicy {
         guard !address.contains(where: { $0.isWhitespace }), let url = URLComponents(string: address),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil else {
-            throw MusicImportError(ui("HTTP(S)の動画URLを1つ指定してください"))
+            throw MusicImportError("Specify one HTTP(S) video URL.")
         }
         if ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].contains(host) {
             let id = try watchVideoID(url)
@@ -40,9 +40,9 @@ enum VideoPolicy {
             return (VideoIdentity(canonicalURL: "https://www.youtube.com/watch?v=" + id, marker: "boombox-tools:youtube:" + id, expectedVideoID: id), nil)
         }
         let info = try extract(address)
-        if info["entries"] != nil || ["playlist", "multi_video"].contains(info["_type"] as? String ?? "") { throw MusicImportError(ui("複数動画は対象外です")) }
+        if info["entries"] != nil || ["playlist", "multi_video"].contains(info["_type"] as? String ?? "") { throw MusicImportError("Multiple videos unsupported.") }
         let site = (info["extractor_key"] as? String ?? info["extractor"] as? String ?? "").lowercased()
-        guard !site.isEmpty, !site.contains(":"), site != "file", let id = info["id"] as? String, !id.isEmpty, !site.contains(where: { $0.isNewline }), !id.contains(where: { $0.isNewline }) else { throw MusicImportError(ui("動画IDを確認できません")) }
+        guard !site.isEmpty, !site.contains(":"), site != "file", let id = info["id"] as? String, !id.isEmpty, !site.contains(where: { $0.isNewline }), !id.contains(where: { $0.isNewline }) else { throw MusicImportError("Cannot verify video ID.") }
         return (VideoIdentity(canonicalURL: address, marker: "boombox-tools:" + site + ":" + id, expectedVideoID: nil), info)
     }
     static func number(_ value: Any?) -> Double {
@@ -54,7 +54,7 @@ enum VideoPolicy {
             $0["vcodec"] as? String == "none" && ($0["acodec"] as? String ?? "none") != "none" && ($0["has_drm"] as? Bool != true) && ($0["format_id"] as? String)?.isEmpty == false
         }
         if best {
-            guard let last = candidates.last else { throw MusicImportError(ui("取得可能な音声専用形式がありません")) }
+            guard let last = candidates.last else { throw MusicImportError("No audio-only format available.") }
             return last
         }
         func score(_ f: [String: Any]) -> [Double] {
@@ -65,7 +65,7 @@ enum VideoPolicy {
             let codec = ($0["acodec"] as? String ?? "").lowercased()
             return (codec.hasPrefix("mp4a") || codec.hasPrefix("aac")) && score($0)[0] > 0
         }
-        guard var selected = aac.first else { throw MusicImportError(ui("ビットレート情報のあるAAC音声がありません")) }
+        guard var selected = aac.first else { throw MusicImportError("No AAC audio with a known bitrate.") }
         for item in aac.dropFirst() where score(selected).lexicographicallyPrecedes(score(item)) { selected = item }
         return selected
     }

@@ -36,9 +36,9 @@ compare_audio() {
 
 catalog Over Safe Positive Negative Bounds One Tail
 record --output full --playlist Fixture 2>full.log
-grep -F '001 クリッピング防止のため全チャンネルを 1.897127 dB' full.log
-[[ $(grep -c 'クリッピング防止' full.log) == 5 ]]
-[[ $(grep -c 'PCM検証OK' full/record-details-*.log) == 7 ]]
+grep -F '001 Reducing all channels by 1.897127 dB' full.log
+[[ $(grep -c 'prevent clipping' full.log) == 5 ]]
+[[ $(grep -c 'PCM verified' full/record-details-*.log) == 7 ]]
 [[ $(grep -c '^peak=.*gain=' full/record-details-*.log) == 7 ]]
 jq -e '.completed|length==7' full/.playlist-C1.json
 compare_audio 'full/001 Over.m4a' Over 48000 reduce
@@ -57,7 +57,7 @@ for opt in --test '--seconds 1'; do
     compare_audio ./"$dir"/.boombox-record-*/'001 Over.m4a' Over 48000 reduce
     record --resume ./"$dir"/record-session-*.json 2>resume.log
     compare_audio ./"$dir"/'001 Over.m4a' Over 48000 reduce
-    [[ $(grep -c 'PCM検証OK' ./"$dir"/record-details-*.log) == 2 ]]
+    [[ $(grep -c 'PCM verified' ./"$dir"/record-details-*.log) == 2 ]]
     jq -e '.completed["001"].filename=="001 Over.m4a"' ./"$dir"/.playlist-C1.json
 done
 
@@ -97,12 +97,12 @@ for fault in Silent Tiny Nan Infinite Empty Broken mismatch interrupt; do
     cmp "catalog/$label.caf" "$fault"/.boombox-record-*/raw/002.caf
     jq -e '(.finished|keys)==["001"] and .pending==null' "$fault"/record-session-*.json >/dev/null
     jq -e '[.completed[].filename]==["001 Safe.m4a"]' "$fault/.playlist-C1.json"
-    grep -Eq 'ERROR (入力PCM検査|ALAC検証)' "$fault"/record-details-*.log
+    grep -Eq 'ERROR (Input PCM check|ALAC verification)' "$fault"/record-details-*.log
     case "$fault" in
-        mismatch) grep -q '音声波形が一致しません' failure.log ;;
-        interrupt) grep -q ABORT failure.log ;;
-        Silent|Tiny) grep -q '無音' failure.log ;;
-        Nan|Infinite) grep -q '有限値' failure.log ;;
+        mismatch) grep -q 'Audio waveforms differ' failure.log ;;
+        interrupt) grep -q INTERRUPTED failure.log ;;
+        Silent|Tiny) grep -iq 'silent' failure.log ;;
+        Nan|Infinite) grep -q 'non-finite' failure.log ;;
     esac
     echo "PASS $fault: status=$rc, raw retained, previous publication intact"
 done

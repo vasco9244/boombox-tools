@@ -9,26 +9,26 @@ func configEvents(_ args: [String]) throws {
     let op = args.first ?? "--list"
     let operations = ["--list","--show","--resolve","--validate","--check-medium"]
     Events.start("config",operations.contains(op) ? String(op.dropFirst(2)) : "invalid")
-    guard let out = Events.active, operations.contains(op) else { throw Problem(ui("読み取り操作を指定してください")) }
+    guard let out = Events.active, operations.contains(op) else { throw Problem("Choose a read-only operation.") }
     let db = try Profiles(readConfig(configURL))
     var rest = Array(args.dropFirst())
     var info: Fields = ["profiles":db.entries,"default_profile":db.standard,"overrides":Fields()]
     var p: Fields
     if op == "--validate" {
-        guard let name = rest.first, safeName(name) else { throw Problem(ui("名前を確認してください"),"config.name") }
+        guard let name = rest.first, safeName(name) else { throw Problem("Check the name.","config.name") }
         rest.removeFirst()
         let mode = rest.first
         var original = Fields()
         var editing = ""
         if mode == "--editing" || mode == "--duplicate" {
-            guard rest.count >= 2 else { throw Problem(ui("元の設定名を指定してください")) }
+            guard rest.count >= 2 else { throw Problem("Specify the original profile name.") }
             original = try db.get(rest[1])
             if mode == "--editing" { editing = rest[1] }
             rest.removeFirst(2)
         }
         if name != editing { try requireNewName(name) }
-        guard name == editing || db.entries[name] == nil else { throw Problem(ui("同名の設定があります"),"config.duplicate") }
-        guard rest.count == 1 else { throw Problem(ui("設定のJSONを指定してください")) }
+        guard name == editing || db.entries[name] == nil else { throw Problem("Profile already exists.","config.duplicate") }
+        guard rest.count == 1 else { throw Problem("Supply profile JSON.") }
         var draft = try object(Data(rest[0].utf8))
         draft["volume_uuid"] = nil; draft["disk_uuid"] = nil
         p = try validated(draft,draft:true)
@@ -45,7 +45,7 @@ func configEvents(_ args: [String]) throws {
         if op == "--resolve" {
             if rest.first == "--for" {
                 guard rest.count >= 2, ["convert","writesd"].contains(rest[1]) else {
-                    throw Problem(ui("--for convert または --for writesd を指定してください"))
+                    throw Problem("Specify --for convert or --for writesd.")
                 }
                 card = rest[1] == "writesd"
                 rest.removeFirst(2)
@@ -53,7 +53,7 @@ func configEvents(_ args: [String]) throws {
                 card = nil
             }
         } else if op == "--list" || op == "--show" {
-            guard rest.isEmpty else { throw Problem(ui("引数を確認してください")) }
+            guard rest.isEmpty else { throw Problem("Check arguments.") }
         }
         p = try resolve(rest,card:card,database:db) { overrides,explicit,writing in
             if op == "--resolve" { info["resolution_target"] = writing ? "writesd":"convert" }
@@ -90,7 +90,7 @@ private struct Bridge {
     var rejected = false
     var hasEnd = false
     mutating func receive(_ v: [String]) throws {
-        let bad = Problem(ui("連携データを確認できません"),"bridge.invalid")
+        let bad = Problem("Cannot verify event data.","bridge.invalid")
         guard !v.isEmpty, !hasEnd else { throw bad }
         func number(_ i: Int) throws -> Int {
             guard v.indices.contains(i), let n = Int(v[i]), n >= 0 else { throw bad }
@@ -145,11 +145,11 @@ private struct Bridge {
                 out.saved(n,target,source:source,verified:verified,digest:digest)
                 guard verified else {
                     out.item(n,"failed","output.changed",data)
-                    throw Problem(ui("保存先を再確認してください"),"output.changed")
+                    throw Problem("Recheck destination.","output.changed")
                 }
                 saves += 1
             }
-            if state == "failed" { out.issue(v[6],ui("入力と保存先を確認してください"),n,details:data) }
+            if state == "failed" { out.issue(v[6],"Check input and output.",n,details:data) }
             out.item(n,state,v[6],data)
         case ("inspect",5):
             inputs += 1
@@ -191,14 +191,14 @@ private func relaySignal(_ signal: Int32) {
     if worker > 0 { kill(worker,signal) }
 }
 func eventBridge(_ command: String, _ args: [String]) throws -> Int32 {
-    guard ["boombox-convert","boombox-writesd"].contains(command) else { throw Problem(ui("未対応の操作です")) }
+    guard ["boombox-convert","boombox-writesd"].contains(command) else { throw Problem("Unsupported operation.") }
     let card = command == "boombox-writesd"
     let dry = args.contains("--dry-run")
     Events.start(String(command.dropFirst(8)),dry ? "plan" : card ? "invalid":"convert")
     let out = Events.active!
     if card {
         out.effects.append(["kind":"sd_write","state":"unchanged","deleted":0,"copied":0])
-        guard dry else { throw Problem(ui("逐次出力では --dry-run が必要です")) }
+        guard dry else { throw Problem("Events require --dry-run for this operation.") }
     }
     out.progress("settings")
     _ = try resolve(args,card:card)
@@ -218,10 +218,10 @@ func eventBridge(_ command: String, _ args: [String]) throws -> Int32 {
             if bytes.isEmpty { break }
             buffer.append(bytes)
             while let i = buffer.firstIndex(of:0) {
-                guard let s = String(data:buffer[..<i],encoding:.utf8) else { throw Problem(ui("UTF-8が不正です"),"path.invalid") }
+                guard let s = String(data:buffer[..<i],encoding:.utf8) else { throw Problem("Invalid UTF-8.","path.invalid") }
                 buffer.removeSubrange(...i)
                 if left == 0 {
-                    guard let n = Int(s), (1...16).contains(n) else { throw Problem(ui("連携データが不正です"),"bridge.invalid") }
+                    guard let n = Int(s), (1...16).contains(n) else { throw Problem("Invalid event data.","bridge.invalid") }
                     left = n
                 } else {
                     frame.append(s); left -= 1
@@ -242,7 +242,7 @@ func eventBridge(_ command: String, _ args: [String]) throws -> Int32 {
     if rc == 130 || rc == 143 { out.send("stop_requested",["signal":Int(rc-128)]) }
     if rc == 0 && (!bridge.hasEnd || left != 0 || !buffer.isEmpty || bridge.rejected) { rc = 1 }
     if rc != 0 && rc != 130 && rc != 143 && out.reason == nil {
-        out.issue("operation.failed",ui("入力・権限・外部ツールを確認してください"),retryable:true)
+        out.issue("operation.failed","Check input, permissions and external tools.",retryable:true)
     }
     out.summary = ["inputs":bridge.inputs,"excluded":bridge.exclusions,"existing":bridge.existing,"saved":bridge.saves]
     out.finish(rc,bridge.inputs == 0 ? "empty" : bridge.inputs == bridge.exclusions ? "all_excluded" :

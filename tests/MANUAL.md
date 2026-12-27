@@ -51,7 +51,7 @@ bash tests/test_event_media.sh
 ```
 
 - In events/ compare JSONL, stderr and process status. Test 201 occurrences, isolated settings, IDs, range selection, pending and matched sessions, mixed copy and conversion, quoted and newline paths, missing tools, warnings, termination and restoration failure. Never advance recorded seconds for silence.
-- In review/ synchronize SIGINT and SIGTERM to child SKIP/START and item 1000 of 5001. Verify one final state per track, remaining counts, settings, reasons and uninterrupted controls. Check silence, shifted ranges, profile resolution per target, names, permission failures, BOM, embedded U+FEFF, progress and read-only directories as a nonprivileged user.
+- In review/ synchronize SIGINT and SIGTERM to child EXCLUDED/START and item 1000 of 5001. Verify one final state per track, remaining counts, settings, reasons and uninterrupted controls. Check silence, shifted ranges, profile resolution per target, names, permission failures, BOM, embedded U+FEFF, progress and read-only directories as a nonprivileged user.
 - Run `osascript -l JavaScript tests/event_client.js "$PWD" "$BOOMBOX_EVIDENCE/review" --review`. For mutations use events/ with `--mutations copy` or media/ with `--mutations card`. Also run `--handoff` with events/. Reject single and combined inconsistencies even when individual rows satisfy schema. Compare plan count, success reason, copy format, target, order and digest. Previews and samples do not advance the workflow.
 - In media/ use only generated images. Check identical labels on different media, content mutations, mismatched profiles, plans and exclusions. Include 201 tracks. Inspect progress during blocked discovery and probing. Validate planned versus actual order and every copied byte. Interrupt cleanup and copy independently. Any uncertain outcome requires reinspection. Match all T01–T22 cases to raw evidence.
 
@@ -59,30 +59,30 @@ bash tests/test_event_media.sh
 
 Record source, package and bottle hashes. Inspect signed apps and localized resources before and after isolated fresh installation, upgrade and reinstall. Test links, language help and version for all ten commands, settings persistence, brew test and uninstall. Separate anonymous public retrieval from local fixtures. Never substitute a private build for the public byte stream.
 
-For each language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
+For each OS language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
 
 ### First permission prompts (#9)
 
-Run **5 operations per OS language, 10 in total**. Start each cell from a fresh copy of a test environment with no prior grants and a synthetic Music library. Never reset permissions. In Terminal, prefix each command with `boombox-` and use the opposite CLI language shown in the column. Record the **observed dialog count** in each cell, including zero. A dash means untested.
+Run **5 operations per OS language, 10 in total**. Start each cell from a fresh copy of a test environment with no prior grants and a synthetic Music library. Never reset permissions. In Terminal, prefix each command with `boombox-` and use the English CLI in both environments. Record the **observed dialog count** in each cell, including zero. A dash means untested.
 
-| Operation | What to check | Japanese OS, `--language en` | English OS, `--language ja` |
+| Operation | What to check | Japanese OS, English CLI | English OS, English CLI |
 | --- | --- | --- | --- |
 | `tracks` | List the test album in order | — | — |
 | `export --dry-run` | Preview the album without writing audio | — | — |
 | `orphans` | Diagnose references in the test media folder without `--trash` | — | — |
 | `record --dry-run` | Preview the recording plan without playback or capture | — | — |
-| `record --direct --test` | Check selection, then capture a short authorized test tone from Music | — | — |
+| `record --test` | Check selection, then capture a short authorized test tone from Music | — | — |
 
 For the last row, count dialogs during selection and capture together, noting the stage of each. Keep the recording result (#27) separate. For each dialog record the actual requester, timing, permission, language, text and buttons. Compare with [environment](../ENVIRONMENT.md) and the OS language. Mark any app-specific text that macOS did not show as **unverified**, even if the signed resource matches.
 
 Check the signed usage descriptions separately for each language (**8 + 1 = 9**). Each of the four helpers has library access (`NSAppleMusicUsageDescription`) and Music control (`NSAppleEventsUsageDescription`). Only record adds direct capture (`NSAudioCaptureUsageDescription`) to this set.
 
-BlackHole input, including SoundSource routing, and its microphone permission (`NSMicrophoneUsageDescription`) are out of scope for 1.3.0 acceptance. You can run these checks without installing BlackHole or granting microphone access. Keep running `bash tests/check-localizations.sh "$pkg"` on the extracted payload to verify all 10 packaged keys per language.
+Check that `NSMicrophoneUsageDescription` is absent and no microphone prompt appears. On a test Mac without virtual inputs, compare default input, output and alerts before and after test, full recording and resume. A simultaneous test tone from another app must stay out of the recording.
 
 ## Library, recording and export
 
-- Run `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/record_failure.sh` for each extracted package. An optional new absolute directory retains synthetic evidence. Check the second take failing in a two- and three-track album, both languages and verbosity levels, preview, retry, saved file identity, samples and events. The native self-test sends variable-sized buffers through the direct writer, including missing timestamps and forward and backward jumps.
-- In a disposable test Mac only, compare a first authorized run and an already authorized run with the same synthetic tone, OS and opposite CLI language. Keep the guest's stderr, exit code, TSV and details before discarding it. Match the track number, input format, DIRECT stage (setup, warmup, start, playback or drain), frame counts, untimed frames, expected/actual position on a gap and any subsequent verification error. Require exit 0 and a nonempty playable sample. Check that a failed take is never published. Never reset permissions. A synthetic callback test cannot establish the cause of a VM failure.
+- Run `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/record_failure.sh` for each extracted package. An optional new absolute directory retains synthetic evidence. Check the second take failing in a two- and three-track album, preview, retry, saved file identity, samples and events using structured evidence. The native self-test sends variable-sized buffers through the direct writer, including missing timestamps and forward and backward jumps.
+- In a disposable test Mac only, compare a first authorized run and an already authorized run with the same synthetic tone, OS and English CLI. Keep the guest's stderr, exit code, TSV and details before discarding it. Match the track number, input format, DIRECT stage (setup, warmup, start, playback or drain), frame counts, untimed frames, expected/actual position on a gap and any subsequent verification error. Require exit 0 and a nonempty playable sample. Check that a failed take is never published. Never reset permissions. A synthetic callback test cannot establish the cause of a VM failure.
 
 1. Back up the test library, destination and sessions. Record OS, version, audio routes and Music settings. Choose local, cloud, trimmed, protected and inaccessible tracks. Test same names by ID, duplicate numbers, missing disc, all discs zero, mixed numbering, unavailable fields and reordered playlists. Compare identities before output. Reject stale membership and mismatched compilation, paths or timing. Omit only IDs proven absent. Check album selection separately.
 2. Compare source rate, depth and integer/float representation with known 44.1/48/96 kHz, 16/24-bit, 32-bit integer and float fixtures. Compare Music information on the same edition. Record unknowns rather than inferring from a decoder or lossless label. Check table, TSV, JSON, totals, collection directories and flat output.
@@ -93,7 +93,7 @@ BlackHole input, including SoundSource routing, and its microphone permission (`
 
 Run `BOOMBOX_TEST_PACKAGE="$PWD/build/dev-current" bash tests/test_playlist_output.sh --evidence /absolute/new/location` for two three-track sets. Run `tests/test_compilation.sh` via Bash for five alternating tracks. Compare both producer orders, repeats, changed settings, pending resume and failures. Validate track/total, disc, compilation flag, track artist, album artist, cover and audio after conversion. Preexisting M3U8 and original bytes must be unchanged.
 
-Run the example from an English or Japanese shell with a new directory each time. Only the test script selects Japanese for its message checks. Verify both sets of three files with ffprobe, including each title and artist. The application still follows its own language settings.
+Run the example from an English or Japanese shell with a new directory each time. Verify both sets of three files with ffprobe, including each title and artist. The CLI always uses English.
 
 Check standard and mdta M4A with and without previous album tags. Use ffprobe to verify the standard outputs. For mdta, check that the error names the layout, no file or completion is published for that position, and previous completions are unchanged.
 
@@ -105,7 +105,7 @@ With the correct record restored, expect success, 001 unchanged and only 003 sav
 
 Change only the source attributes, then test a temporary overwrite restored before verification. For both, compare the output byte for byte with the stable control. Run the MP3 cases included in `test_compilation.sh` for ID3v2.3 and ID3v2.4 with compilation off, on and missing. Inspect whole tracks and excerpts for one compilation flag, preserved custom text, packet identity, unchanged passthrough copies, and refusal of conflicting old pending and completed files.
 
-Run `test_native_apps.sh` in both locales. Check the three Music error codes and routing restoration messages in each language. Use the synthetic playlist recovery test to change or remove the first export or a take from another range before resuming. Check that both preview and execution stop before Play and leave all files intact. Compare a test take alone with one beside a prior export after loss of the shared state. For trimmed mdta, verify the original custom tag and the absence of a trim log or new completion.
+Run `test_native_apps.sh` in both locales. Check the three Music error codes and Music settings restoration messages in English. Use the synthetic playlist recovery test to change or remove the first export or a take from another range before resuming. Check that both preview and execution stop before Play and leave all files intact. Compare a test take alone with one beside a prior export after loss of the shared state. For trimmed mdta, verify the original custom tag and the absence of a trim log or new completion.
 
 On iPhone and iPad separately copy audio alone to a fresh foobar2000 mobile location and rescan. Open each album once in the album list without M3U8. Verify album artist `Various Artists` and check each title, track artist and tone at low volume. In 再登場 the first song must appear again at 003 with track number 3/3. Record device, OS, app version and access method separately. Do not substitute Mac inspection or single-file NAS playback for this test.
 
@@ -133,7 +133,7 @@ Run diagnosis only on a controlled tree. Compare counts, all candidates, content
 
 ## Reproducing individual checks
 
-Run from the repository root with BOOMBOX_TEST_PACKAGE set to the expanded build as above. Use the same verified build throughout. Give each evidence export a new absolute path. In a standalone shell use `unset LC_ALL` and `export LC_MESSAGES=ja_JP.UTF-8` for scripts checking Japanese text. Run `bash tests/test_language.sh` for both languages. Do not rerun a test against a directory you want to preserve.
+Run from the repository root with BOOMBOX_TEST_PACKAGE set to the expanded build as above. Use the same verified build throughout. Give each evidence export a new absolute path. Run `bash tests/test_language.sh` to compare locales. Do not rerun a test against a directory you want to preserve.
 
 ### Identities, selection and quality
 
@@ -160,4 +160,10 @@ For authorized video tests compare `boombox-import-ytdlp --dry-run "URL"` with t
 1. Use `bash tests/test_scrb2_image.sh --collisions "$keg/bin/boombox-writesd" "$new_evidence"` with the exact keg, a new absolute directory and no physical destination. Confirm the regular-file image and mounted device before any test writes. Preserve the sentinel and system directories on cancel, wrong name, source changes and collisions. Compare the actual COPY sequence and file bytes. A sorted directory listing alone cannot prove order.
 2. For `--shuffle` inspect numbering across all folders. Check duplicate original basenames and the maximum encoded filename before approving erasure. For a mixed playlist compare actual writes 001, 002 and 003 from converted/ with the assigned export and recording numbers. Verify a profile that has been transferred must be registered again. A swap to another volume with the same label must fail.
 3. For AAC-only and ALAC-only inputs under an MP3 write profile, check zero eligible results in preview and normal execution. Compare empty input to 77 AAC plus 124 ALAC files. Require exit 1 without an erase prompt. Include an eligible song to verify that destination inspection starts. Separate the actual erase count from verified copies when interrupting an operation.
-4. Use `bash tests/test_mp3_input.sh` for source swaps and the 96 MiB memory case. Compare source and output digests and check the helper's peak resident memory below 64 MiB. Exercise `--aac` and same-format copies, rate caps, multichannel exclusions and nested paths. Repeat `bash tests/test_save.sh` with BOOMBOX_TEST_SAVE_VOLUME pointing only at an independently verified temporary test image if checking filesystem-specific exclusive save behavior. For the installed workflow see [receiver tests](../distribution/README.md) and `--installed`.
+4. Use `bash tests/test_mp3_input.sh` for source swaps and the 96 MiB memory case. Compare source and output digests and check the helper's peak resident memory below 64 MiB. Exercise `--format aac` and same-format copies, rate caps, multichannel exclusions and nested paths. Repeat `bash tests/test_save.sh` with BOOMBOX_TEST_SAVE_VOLUME pointing only at an independently verified temporary test image if checking filesystem-specific exclusive save behavior. For the installed workflow see [receiver tests](../distribution/README.md) and `--installed`.
+
+## 1.4.0 checks
+
+- Use the #26 recording failure test above for structured events, saved output and recovery. Run `bash tests/test_presentation.sh` separately. Without recording or converting, replay two- and three-track failures, uncertain saves, interruption, samples, retry instructions and 199 saves plus one existing file across all three detail modes.
+- Use `bash tests/test_language.sh` to verify English, exit 2 and failure events for removed options. Check profile creation, editing, switching, cancellation and all four copy formats in `test_profiles.sh`. Verify case variants of work/ and output protection in `test_recursive_conversion.sh`.
+- Check incomplete records, equal and conflicting aliases, preserved files and successful verified recovery in `test_playlist_recovery.sh`, `test_compilation.sh` and `test_playlist_output.sh`.

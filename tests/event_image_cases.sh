@@ -68,7 +68,7 @@ swiftc "$here/receive.swift" -o "$work/receive"
 (
     cd "$input/many"
     verify_card
-    TEST_GATE="$work/permit" PATH="$work/hooks:$PATH" "$work/receive" "$out/allExcluded" "$real_cli" --events --dry-run --volume "$volume" --flac
+    TEST_GATE="$work/permit" PATH="$work/hooks:$PATH" "$work/receive" "$out/allExcluded" "$real_cli" --events --dry-run --volume "$volume" --format flac
     [[ -s $work/permit && -d $work/permit.started && $(cat "$out/allExcluded.rc") == 1 && $(wc -c < "$out/allExcluded.stderr") -gt 262144 ]]
     verify_card
 )

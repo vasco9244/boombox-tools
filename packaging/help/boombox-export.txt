@@ -1,46 +1,25 @@
-使用方法:
-  boombox-export [名前（アルバム／プレイリスト）] [出力フォルダ]
-  boombox-export --dry-run [名前（アルバム／プレイリスト）]
-  boombox-export --list
-  boombox-export --playlist-id ID [出力フォルダ]
-  boombox-export --output PATH [名前（アルバム／プレイリスト）]
-オプションは名前（アルバム／プレイリスト）の前に指定してください。
-保存先は末尾か --output のどちらか一方に指定します。
-ヘルプの -h と --help は先頭に指定します。保存先が -h の場合や -- で始まる場合は ./ を付けてください。
-名前を省略すると、ターミナル内でアルバムまたはプレイリストを選択します。
-番号付きの曲は出力フォルダの直下に保存します。省略時はカレントディレクトリです。
-同名の既存ファイルがある曲はエラーになります。他の曲の書き出しは続行します。
-曲順表 playlist-order-<実行ID>.json と書き出しログ export-log-<実行ID>.tsv は音源と同じ場所に保存します。
-切り出し時の診断も export-<実行ID>-<曲番号>-trim.log として同じ場所に保存します。
-プレイリストの曲番号はローカルAPIのitemsの位置です。「ミュージック」上の一時的な並べ替えは再現しません。
-  --album                 アルバムに限定
-  --playlist              プレイリストに限定
-  --album-id ID           アルバムIDを指定（--listで確認）
-同名候補が複数なら選択します。非対話で複数候補があれば停止します。
-アルバムはディスク・トラック番号順。全曲のディスク番号が未設定ならトラック番号順です。
-アルバム選択後に「ミュージック」の曲情報と照合します。--list の曲数は照合前の件数です。
-トラック番号の未設定、ディスク番号の設定・未設定の混在、同じディスク内の番号重複があれば停止します。
-ファイル名は並べた順の通し番号です。
-「ミュージック」の開始・終了設定がある曲はFFmpegで再エンコードせず切り出します。
-区間設定のない曲はファイル全体をコピーし、必要なときだけ表紙を補完・更新します。無音の自動検出はしません。
-音声のみの5.1ch ALACを収めたMP4は、番号付きのM4Aとして書き出します。形式の確認にはffprobeを使います。
-.movpkgは書き出し対象外です。保護を確認した曲はDRM付きとしてスキップします。
-圧縮フレームの境界により指定時刻とのずれが生じます（サンプル単位の精度は保証しません）。
-FLACの切り出しは非対応です（全体コピーは可能）。
-切り出した音声が空になった曲はエラーとし、完成音源として保存しません。
-切り出しにはFFmpegが必要です。対応できない形式はERRORになり、再エンコードへ切り替えません。
-  --collection-folder     選んだ対象名のフォルダに音源・ログをまとめる（既定は直下）
-プレイリストでは曲順を保ち、初回のリスト名と playlist_album_artist（未設定は Various Artists）をアルバム情報として保存します。
-M3U8は作成・更新しません。曲順や範囲を変えた場合は新しい保存先を使ってください。
-表紙は同じ曲から取得し、JPEGをそのまま使い、PNG・WebPはJPEG化します。取得・画像処理だけの失敗は警告して音声を保持します。
-同じ作業の書き出しと録音は同じフォルダで続け、完成曲・隠し管理ファイル・再開データを残してください。
+Copy eligible audio without transcoding. Originals are unchanged.
+Usage: boombox-export [OPTIONS] [NAME]
+  --output PATH selects the destination. Prefix option-like paths with ./.
+  --collection-folder groups files and logs by collection. Default is directly
+  in the current directory. Use a fresh directory for a new plan.
+  --dry-run previews decisions. --events first streams JSONL.
+  --album / --playlist restrict by type. --album-id ID / --playlist-id ID disambiguate.
+  boombox-tracks --list shows candidates before reconciliation. Put options before the name.
+  Albums are checked against Music and ordered by disc then track. All discs may
+  be unset. Mixed discs, missing or duplicate numbers and ambiguous unattended
+  selections stop. Playlist order follows the library, including repeats.
+  Keep completed files, logs and hidden state together. For a playlist, both
+  commands use the original positions, playlist title and playlist_album_artist
+  (default Various Artists) fixed at first output. Existing M3U8 files stay
+  untouched. Artwork failures warn and keep audio.
+  Existing files fail individually. Protected tracks and .movpkg are skipped.
+  FFmpeg trims at packet boundaries, never by silence. Empty trims, unsupported
+  trims (including FLAC) and invalid files fail. A 5.1 ALAC audio MP4 becomes M4A.
+  Keep playlist-order-*.json, export-log-*.tsv and any trim logs.
 
---capabilities  対応する操作と通信仕様をJSONで表示します。
---events  先頭に指定すると逐次JSONを出力します。予定・進捗・完成した音源を通知します。--dry-run では保存しません。
-
-例: boombox-export --dry-run --playlist "Mix"
-共通指定（操作の前）
-  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
-  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
-  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
-  --help / --version / --capabilities（対応操作のJSON）
+  If records or tags cannot be verified, use a different empty output folder.
+Example: boombox-export --dry-run --playlist "Mix"
+Common options before the operation
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

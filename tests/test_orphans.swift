@@ -117,13 +117,13 @@ private final class Fixture {
         try check(hold.index.differences.contains(row(81, nil, false).id))
         let report = OrphanReport(hold)
         let review = report.review.joined(separator: "\n")
-        try check(review.contains("プレイリストだけ") && review.contains("保持") && review.contains("一覧\\tA"))
+        try check(review.contains("Playlist-only") && review.contains("kept") && review.contains("一覧\\tA"))
         try check(review.contains(row(68, nil, true).id) && review.contains(orphanDisplay(paths[68])))
         try check(hold.index.playlistOnly == [row(68, nil, true).id])
         let removed = OrphanSnapshot(references: f.rows.filter { !($0.music && $0.playlistID != nil) })
         let withoutList = try OrphanDiagnosis(hold.tree, removed)
         try check(withoutList.candidates.map(\.path) == [paths[68]])
-        try check(report.details.contains { $0.hasPrefix("KEEP ") && $0.contains("別名.wav") && $0.contains("使用中") })
+        try check(report.details.contains { $0.hasPrefix("KEEP ") && $0.contains("別名.wav") && $0.contains("In use") })
         try check(report.details.contains { $0.hasPrefix("REF ") && $0.contains("一覧\\tA") && $0.contains("FEDCBA9876543210") && $0.contains("Music/user") })
         try check(report.details.allSatisfy { !$0.contains("\n") })
         try check(report.details.contains { $0.hasPrefix("REF ") && $0.contains("iTunesLibrary/user") })
@@ -163,7 +163,7 @@ private final class Fixture {
         try check(try g.events().filter { $0.status == .moved && $0.destination != nil }.count == 2)
         try check(g.messages.contains { $0.hasPrefix("MOVED [1/2] ") })
         try check(g.messages.contains { $0.hasPrefix("MOVED [2/2] ") })
-        try check(g.messages.contains { $0.hasPrefix("SUMMARY 承認後の処理時間 ") })
+        try check(g.messages.contains { $0.hasPrefix("SUMMARY Time after approval ") })
         let stats = try g.events().last?.timings
         for (key, n) in ["approved":1, "prepareIndex":1, "preMove":2, "validate":2, "index":3,
                          "trash":2, "verifyMove":2, "journal":6, "postMove":1] {
@@ -246,8 +246,8 @@ private final class Fixture {
         failOp.trash = { _ in throw OrphanError("Trash refused") }
         try check(try failOp.run(failed.all()) == 1 && fm.fileExists(atPath: keep))
         try check(try failed.events().map(\.status).starts(with: [.moving, .failed, .kept]))
-        try check(failed.messages.contains { $0.hasPrefix("SUMMARY 音源 移動済み 0 / 保持 0 / 未処理 0 / 失敗 1") })
-        try check(failed.messages.contains { $0.hasPrefix("SUMMARY フォルダ 移動済み 0 / 保持 1 / 未処理 0 / 失敗 0") })
+        try check(failed.messages.contains { $0.hasPrefix("SUMMARY Audio moved 0 / kept 0 / pending 0 / failed 1") })
+        try check(failed.messages.contains { $0.hasPrefix("SUMMARY Folder moved 0 / kept 1 / pending 0 / failed 0") })
         for mode in ["interrupt", "lost-response", "journal", "new-live-reference"] {
             let fixture = try Fixture(work)
             let first = try fixture.put("a.wav")
@@ -270,11 +270,11 @@ private final class Fixture {
             if mode == "new-live-reference" { continue }
             try check(fixture.moves == [first] && fm.fileExists(atPath: second))
             if mode == "journal" {
-                try check(fixture.messages.contains { $0.contains("記録失敗") && $0.contains("file:") })
+                try check(fixture.messages.contains { $0.contains("Journal failed") && $0.contains("file:") })
             } else {
                 let states = try fixture.events().map(\.status)
                 try check(states.contains(.moved) && states.contains(.pending))
-                try check(fixture.messages.contains { $0.hasPrefix("SUMMARY 音源 移動済み 1 / 保持 0 / 未処理 1 / 失敗 0") })
+                try check(fixture.messages.contains { $0.hasPrefix("SUMMARY Audio moved 1 / kept 0 / pending 1 / failed 0") })
                 try check(try fixture.diagnose().candidates.map(\.path) == [second])
             }
         }
@@ -358,8 +358,8 @@ private final class Fixture {
             try check(events.filter { $0.status == .moving }.map(\.path) == [first])
             try check(events.filter { $0.status == .pending }.map(\.path) == remaining)
             for path in remaining { try check(try Data(contentsOf: URL(fileURLWithPath: path)) == wave) }
-            try check(f.messages.contains { $0.hasPrefix("ERROR [2/3] ") && $0.contains("参照情報が変化") })
-            try check(f.messages.contains { $0.hasPrefix("SUMMARY 音源 移動済み 1 / 保持 0 / 未処理 2 / 失敗 0") })
+            try check(f.messages.contains { $0.hasPrefix("ERROR [2/3] ") && $0.contains("references changed") })
+            try check(f.messages.contains { $0.hasPrefix("SUMMARY Audio moved 1 / kept 0 / pending 2 / failed 0") })
         }
         print("PASS JXA location and ID changes leave the affected and subsequent units pending without a move attempt")
 
@@ -393,9 +393,9 @@ private final class Fixture {
             try check(f.messages.contains { $0.hasPrefix("KEEP [2/2] ") })
             let kept = try f.events().filter { $0.status == .kept }
             try check(kept.count == 1 && kept[0].path == plan.units[1].path)
-            if link { try check(kept[0].message == "使用中" && (try f.diagnose()).busy == 1) }
-            let prefix = folder ? "SUMMARY フォルダ 移動済み 0" : "SUMMARY 音源 移動済み 1"
-            try check(f.messages.contains { $0.hasPrefix(prefix + " / 保持 1 / 未処理 0 / 失敗 0") })
+            if link { try check(kept[0].message == "In use" && (try f.diagnose()).busy == 1) }
+            let prefix = folder ? "SUMMARY Folder moved 0" : "SUMMARY Audio moved 1"
+            try check(f.messages.contains { $0.hasPrefix(prefix + " / kept 1 / pending 0 / failed 0") })
         }
         print("PASS live path retargeting via symlink/hard link, same-size replacement and new folder content between moves")
     }
@@ -435,7 +435,7 @@ private final class Fixture {
             let decisions = events.filter { $0.status == .kept || $0.status == .moved }.map {
                 $0.status.rawValue + String($0.path.dropFirst(f.root.path.count)) + $0.message
             }
-            let summaries = f.messages.filter { $0.hasPrefix("SUMMARY 音源 ") || $0.hasPrefix("SUMMARY フォルダ ") }
+            let summaries = f.messages.filter { $0.hasPrefix("SUMMARY Audio ") || $0.hasPrefix("SUMMARY Folder ") }
             try check(summaries.count == 2)
             if batch { try check(decisions + summaries == strictResult) }
             else { strictResult = decisions + summaries }
@@ -525,9 +525,9 @@ private final class Fixture {
             }
             let rc = try op.run(f.all())
             try check(rc == (mode == "cancel final" ? 130 : 1))
-            try check(f.messages.contains { $0.contains("復旧") && $0.contains(song) })
-            try check(!f.messages.contains { $0.contains("一括処理 照合完了") })
-            if mode == "cancel final" { try check(!f.messages.contains { $0.hasPrefix("INFO 再照合") }) }
+            try check(f.messages.contains { $0.contains("Recovery") && $0.contains(song) })
+            try check(!f.messages.contains { $0.contains("batch verified") })
+            if mode == "cancel final" { try check(!f.messages.contains { $0.hasPrefix("INFO Recheck ") }) }
         }
         print("PASS batch never claims completion on unknown destination, interrupted verification or final journal failure")
     }
@@ -604,7 +604,7 @@ private final class Fixture {
             try check(moved.map(\.path) == f.moves)
             for event in moved {
                 guard let dest = event.destination else { throw OrphanError("missing recovery destination") }
-                try check(f.messages.contains { $0.contains("復旧") && $0.contains(event.path) && $0.contains(dest.path) })
+                try check(f.messages.contains { $0.contains("Recovery") && $0.contains(event.path) && $0.contains(dest.path) })
                 let bytes = mode == "destination" && event.path == first ? Data("replaced".utf8) : wave
                 try check(!fm.fileExists(atPath: event.path) && (try Data(contentsOf: dest)) == bytes)
             }
@@ -645,7 +645,7 @@ private final class Fixture {
                     }
                     return value
                 }
-            } catch let error as OrphanError { rejected = error.message.contains("解決中") }
+            } catch let error as OrphanError { rejected = error.message.contains("during resolution") }
             try check(switched && rejected)
             try check(try OrphanLinkRoute.capture(alias) != before)
         }
@@ -725,20 +725,20 @@ private final class Fixture {
             let events = try f.events()
             let moved = events.filter { $0.status == .moved }
             try check(moved.map(\.path) == expected && events.last?.timings?["index"]?.calls == 2)
-            try check(f.messages.contains { $0.contains("一括処理 照合完了") } == stable)
+            try check(f.messages.contains { $0.contains("batch verified") } == stable)
             try check(f.messages.contains { $0.hasPrefix("ERROR ") } == !stable)
-            try check(events.last?.message.contains("一括処理 照合完了") == stable)
+            try check(events.last?.message.contains("batch verified") == stable)
             if stable { continue }
-            let reason = "一括処理中に参照先の実体またはリンクが変化しました"
+            let reason = "A reference or link changed during batch processing."
             try check(f.messages.contains { $0.hasPrefix("ERROR ") && $0.contains(reason) })
             try check(events.last?.message.contains(reason) == true)
-            try check(events.last?.message.contains("シンボリックリンク") == true && events.last?.message.contains(ref) == true)
-            try check(f.messages.contains { $0.hasPrefix("ERROR ") && $0.contains("シンボリックリンク") && $0.contains(ref) })
-            try check(f.messages.contains { $0.contains("一括処理 異常あり") })
-            try check(events.last?.message.contains("一括処理 異常あり") == true)
+            try check(events.last?.message.contains("Symlink") == true && events.last?.message.contains(ref) == true)
+            try check(f.messages.contains { $0.hasPrefix("ERROR ") && $0.contains("Symlink") && $0.contains(ref) })
+            try check(f.messages.contains { $0.contains("batch anomaly") })
+            try check(events.last?.message.contains("batch anomaly") == true)
             for event in moved {
                 guard let dest = event.destination else { throw OrphanError("missing recovery destination") }
-                try check(f.messages.contains { $0.contains("復旧") && $0.contains(event.path) && $0.contains(dest.path) })
+                try check(f.messages.contains { $0.contains("Recovery") && $0.contains(event.path) && $0.contains(dest.path) })
                 try check(!fm.fileExists(atPath: event.path) && fm.fileExists(atPath: dest.path))
                 if event.path != parent { try check(try Data(contentsOf: dest) == wave) }
             }
@@ -793,7 +793,7 @@ private final class Fixture {
             try check(index == replies.count && queries == 1 && f.moves.isEmpty)
             let logs = try fm.contentsOfDirectory(atPath: f.logs.path)
             try check(logs.count == 1 && logs[0].hasPrefix("diagnosis-"))
-            try check(count("INFO 詳細診断ログ ") == 1 && count("INFO 整理候補") == 1 && count("1 [") == 1)
+            try check(count("INFO Detailed diagnostic log ") == 1 && count("INFO All cleanup candidates") == 1 && count("1 [") == 1)
             try check(count("ABORT ") == (plan == nil ? 1 : 0))
             return plan
         }
@@ -805,16 +805,16 @@ private final class Fixture {
         let mistakes = Array<String?>(repeating: "al", count: 30)
         let inputs = mistakes + ["４", "１", " Ｂ ", "３", " ２，３ ", "yse", "a", "　ＹｅＳ "]
         guard let picked = try interact(f, inputs) else { throw OrphanError("missing revised plan") }
-        try check(count("移動する候補") == mistakes.count + 4 && count("実行しますか") == 4)
-        try check(count("入力エラー") == mistakes.count + 1 && screen.filter { $0.hasPrefix("入力エラー") }.allSatisfy { $0.contains("例") })
-        try check(count("入力を確認") == 2 && count("移動できる項目がありません") == 1)
-        try check(count("KEEP 音源が未選択") == 1 && count("確認 音源") == 2 && count("TRASH予定") == 3)
-        try check(screen.contains { $0.hasPrefix("確認 音源 1件 / フォルダ 1件 / 付随ファイル 1件 / 合計 128 bytes") })
+        try check(count("Move which candidates?") == mistakes.count + 4 && count("Proceed?") == 4)
+        try check(count("Invalid input") == mistakes.count + 1 && screen.filter { $0.hasPrefix("Invalid input") }.allSatisfy { $0.contains("example") })
+        try check(count("Enter y to move") == 2 && count("No movable items") == 1)
+        try check(count("KEEP Required audio not selected") == 1 && count("Confirm audio") == 2 && count("TRASH planned") == 3)
+        try check(screen.contains { $0.hasPrefix("Confirm audio 1 / folders 1 / other files 1 / total 128 bytes") })
         try check(screen.filter { $0.contains("note.txt") }.count == 2)
         try check(picked.units.map(\.path) == [second, f.root.appendingPathComponent("B").path])
         try check(try f.operation.run(picked) == 0 && f.moves == picked.units.map(\.path))
         try check(fm.fileExists(atPath: first))
-        print("PASS \(count("入力エラー")) selection errors, \(count("入力を確認")) confirmation errors, back, missing dependency, 1 diagnosis, 1 log, revised plan only")
+        print("PASS \(count("Invalid input")) selection errors, \(count("Enter y to move")) confirmation errors, back, missing dependency, 1 diagnosis, 1 log, revised plan only")
 
         for cancel: String? in ["", "　 ", "n", " No ", "ｎＯ", "cancel", "　ＣＡＮＣＥＬ ", nil] {
             for confirmation in [false, true] {
@@ -822,13 +822,13 @@ private final class Fixture {
                 let path = try f.put("song.wav")
                 let inputs = confirmation ? ["a", "ye", cancel] : ["all!", cancel]
                 try check(try interact(f, inputs) == nil)
-                try check(count("確認 音源") == (confirmation ? 1 : 0) && fm.fileExists(atPath: path))
+                try check(count("Confirm audio") == (confirmation ? 1 : 0) && fm.fileExists(atPath: path))
             }
         }
         let back = try Fixture(work)
         let original = try back.put("original.wav")
         try check(try interact(back, ["a", "b", "y", nil]) == nil)
-        try check(count("実行しますか") == 1 && count("入力エラー") == 1 && fm.fileExists(atPath: original))
+        try check(count("Proceed?") == 1 && count("Invalid input") == 1 && fm.fileExists(atPath: original))
         print("PASS cancel and EOF at both prompts, no stale approval after back, no moves or journals")
 
         for newReference in [true, false] {
@@ -852,10 +852,10 @@ private final class Fixture {
             let plan = try interact(f, ["a", "b", "2", answer], batch: true)
             let warnings = screen.indices.filter {
                 let line = screen[$0]
-                return line.contains("一括") && line.contains("Music") && line.contains("登録") && line.contains("編集")
+                return line.contains("batch") && line.contains("Music") && line.contains("add") && line.contains("edit")
             }
-            let lists = screen.indices.filter { screen[$0].hasPrefix("確認 音源") }
-            let prompts = screen.indices.filter { screen[$0].hasPrefix("実行しますか") }
+            let lists = screen.indices.filter { screen[$0].hasPrefix("Confirm audio") }
+            let prompts = screen.indices.filter { screen[$0].hasPrefix("Proceed?") }
             try check(warnings.count == 2 && lists.count == 2 && prompts.count == 2)
             for i in 0..<2 { try check(lists[i] < warnings[i] && warnings[i] < prompts[i]) }
             try check((plan != nil) == (answer == "y"))
@@ -918,16 +918,16 @@ private final class Fixture {
             let plan = try d.present(logs: fixture.logs, trash: false, metrics: metrics, read: { _ in reads += 1; return nil },
                                      output: { lines.append($0) })
             try check(plan == nil && reads == 0)
-            guard let location = lines.firstIndex(where: { $0.hasPrefix("INFO 詳細診断ログ ") }) else {
+            guard let location = lines.firstIndex(where: { $0.hasPrefix("INFO Detailed diagnostic log ") }) else {
                 throw OrphanError("Missing diagnostic log path")
             }
-            let file = String(lines[location].dropFirst("INFO 詳細診断ログ ".count))
+            let file = String(lines[location].dropFirst("INFO Detailed diagnostic log ".count))
             let log = try String(contentsOfFile: file, encoding: .utf8).components(separatedBy: "\n")
             try check(stages.count == 2 && stages.allSatisfy { $0.hasPrefix("INFO ") })
             try check(log.contains { $0.hasPrefix("PERF scan calls=1 ") } && log.contains { $0.hasPrefix("PERF index calls=1 ") })
             try check(!lines.contains { $0.hasPrefix("PERF ") })
             try check(log[1...location].elementsEqual(lines.prefix(location)))
-            try check(log.suffix(2) == ["END 診断完了", ""])
+            try check(log.suffix(2) == ["END Scan complete", ""])
             try check(!lines.contains { $0.hasPrefix("REF ") || $0.hasPrefix("KEEP ") })
             return (lines, log)
         }
@@ -939,8 +939,8 @@ private final class Fixture {
         }
         let (screen, details) = try display(many)
         try check(queries == 2 && small.count == screen.count)
-        try check(screen.contains { $0.contains("使用中 120件") })
-        try check(screen.contains { $0.contains("未参照音源 0ファイル") && $0.contains("フォルダ 0件") })
+        try check(screen.contains { $0.contains("in use 120") })
+        try check(screen.contains { $0.contains("Unreferenced audio files 0") && $0.contains("folders including conditional candidates 0") })
         try check(details.filter { $0.hasPrefix("REF ") }.count == many.rows.count)
         try check(details.filter { $0.hasPrefix("KEEP ") }.count == 120)
         try check(details.allSatisfy { !$0.contains("\t") && !$0.contains("\r") })
@@ -963,19 +963,19 @@ private final class Fixture {
         mixed.rows += Array(repeating: row(4, nil, true, list: true), count: 10)
         let (visible, log) = try display(mixed)
         let text = visible.joined(separator: "\n")
-        for phrase in ["API側のみ・対象ルート内", "API側のみ・対象ルート外", "API側のみ・場所不明",
-                       "位置不明 3", "位置不一致 1", "参照先不在 2パス", "クラウド", "保持",
-                       "試\\n験\\u{001B}.wav", "歌\\t詞.txt", "先に移動", "必要な音源移動 1件"] {
-            try check(text.contains(phrase))
+        for phrase in ["API only, inside", "API only, outside", "API only, cloud references with unknown scope",
+                       "unknown location 3", "location mismatch 1", "Missing paths 2", "cloud", "kept",
+                       "試\\n験\\u{001B}.wav", "歌\\t詞.txt", "Move first", "prerequisite tracks 1"] {
+            if !text.contains(phrase) { throw OrphanError("Missing review text: \(phrase)") }
         }
         for n in [1, 2, 4, 5] {
             let id = row(n, nil, false).id
             try check(visible.filter { $0.hasPrefix("  ID=" + id) }.count == 1)
         }
         for n in [3, 6] { try check(!text.contains(row(n, nil, false).id)) }
-        try check(visible.contains { $0.contains("iTunesLibrary/ライブラリ") && $0.contains(outside) && $0.contains("参照先不在") })
-        try check(visible.contains { $0.contains("Music/ライブラリ") && $0.contains("クラウド位置不明") })
-        try check(visible.contains { $0.contains("参照 9件省略") })
+        try check(visible.contains { $0.contains("iTunesLibrary/library") && $0.contains(outside) && $0.contains("Missing target") })
+        try check(visible.contains { $0.contains("Music/library") && $0.contains("Unknown cloud location") })
+        try check(visible.contains { $0.contains("References omitted including duplicates 9") })
         try check(log.filter { $0.hasPrefix("REF ") }.count == mixed.rows.count)
         try check(!text.contains("\u{1B}") && !log.joined().contains("\u{1B}"))
         let list = Array(visible.drop(while: { !$0.hasPrefix("1 [") }))
@@ -987,7 +987,7 @@ private final class Fixture {
                                       output: { prompts.append($0) })
         try check(cancelled == nil && answers.isEmpty && prompts.last?.hasPrefix("ABORT") == true)
         try check(prompts.filter { $0.contains("歌\\t詞.txt") }.count == 2)
-        try check(prompts.filter { $0.contains("先に移動") }.count == 2)
+        try check(prompts.filter { $0.contains("Move first") }.count == 2)
         try check(fm.fileExists(atPath: inside))
         answers = ["1-2", "TRASH"]
         let approved = try d.present(logs: mixed.logs, trash: true, read: { _ in answers.removeFirst() }, output: { _ in })
@@ -1008,8 +1008,8 @@ private final class Fixture {
         _ = try folder.put("Folder/memo.txt")
         for n in 1...12 { folder.rows.append(row(n, outside, false)) }
         let (brief, full) = try display(folder)
-        try check(brief.contains { $0.hasPrefix("1 [フォルダ") })
-        try check(brief.contains { $0.contains("7曲ID省略") })
+        try check(brief.contains { $0.hasPrefix("1 [Folder") })
+        try check(brief.contains { $0.contains("More track IDs omitted 7") })
         try check(full.filter { $0.hasPrefix("REF ") }.count == 14)
         let invalid = folder.directory.appendingPathComponent("not-a-directory")
         try Data("keep".utf8).write(to: invalid)
@@ -1027,11 +1027,11 @@ private final class Fixture {
         do {
             _ = try OrphanDiagnosis.read(path: folder.root.path, logs: incomplete) { throw OrphanError("取得失敗\nテスト") }
             throw OrphanError("unexpected success")
-        } catch { try check(error.localizedDescription.contains("未完了の診断ログ") && error.localizedDescription.contains("取得失敗")) }
+        } catch { try check(error.localizedDescription.contains("incomplete diagnostic log") && error.localizedDescription.contains("取得失敗")) }
         let entries = try fm.contentsOfDirectory(at: incomplete, includingPropertiesForKeys: nil)
         try check(entries.count == 1)
         let failure = try String(contentsOf: entries[0], encoding: .utf8)
-        try check(!failure.contains("SUMMARY") && failure.contains("取得失敗\\nテスト") && failure.hasSuffix("END 診断未完了\n"))
+        try check(!failure.contains("SUMMARY") && failure.contains("取得失敗\\nテスト") && failure.hasSuffix("END Scan incomplete\n"))
         print("PASS folder alone, truncation count, log failure before selection, no false empty success")
     }
 

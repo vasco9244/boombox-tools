@@ -25,7 +25,7 @@ codesign --force --sign - "$out/libexec/native-io"
 install -m 644 packaging/display.sh "$out/libexec/"
 install -m 755 packaging/boombox-convert packaging/boombox-writesd "$out/libexec/"
 shared=(src/common/{messages,subprocess,audio_conversion,audio_media,audio_verify,music_import}.swift src/import_file.swift)
-cp packaging/messages.en.json src/music_import_bridge.js "$out/Resources/"
+cp src/music_import_bridge.js "$out/Resources/"
 cp packaging/help/*.txt "$out/Resources/help/"
 install -m 644 LICENSE THIRD_PARTY_NOTICES.md "$out/Resources/"
 for kind in file video; do

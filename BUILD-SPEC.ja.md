@@ -67,3 +67,5 @@ bash scripts/ci.sh "$(cat VERSION)"
 1.3.0以降の各正式版は、ソースや下書きを含む最初の外部送信より前に、数値版原本と最終bottleで[輸出管理・公知特例の確認](distribution/README.ja.md#輸出管理と公知特例)を済ませる。再開時も所定のソース送信・公開処理を通す。最新規定、検証済みの内容と対応ソースを確認し、公開後の匿名再取得結果を非公開で保存する。過去版への遡及適用はしない。開発ビルドと通常のCIに実際の判定記録は不要。
 
 `bash distribution/tests/release-builder.sh` と `bash distribution/tests/release.sh` をオフラインで実行し、隔離、適用版の境界、ローカルへのソース送信、所有者承認、記録の欠落・改変、公開中断と再開、匿名取得の照合を試す。CIでも原本とbottleへの非公開情報の混入を検査する。
+
+1.4.0以降のCLIヘルプは英語10件です。日英の許可用途説明は各9件。`tests/test_language.sh` ではOS言語を変え、同じ英語表示、旧引数の拒否、機械出力を検査します。表示の再生試験は `bash tests/test_presentation.sh` で単独実行できます。

@@ -77,12 +77,12 @@ var compiled = b
 compiled.albumCompilation = true
 let mixed = try resolve([a, compiled], snapshot([row(compiled), row(a)]))
 try check(mixed.map(\.albumCompilation) == [false, true], "per-track compilation flags follow IDs")
-try reject("selected track compilation changed", "コンピレーション") {
+try reject("selected track compilation changed", "compilation flag") {
     var changed = row(b)
     changed["compilation"] = true
     _ = try resolve([a, b], snapshot([row(a), changed]))
 }
-try reject("same-name album compilation changed with identical album artist", "不一致") {
+try reject("same-name album compilation changed with identical album artist", "membership") {
     var changed = row(peer)
     changed["compilation"] = true
     _ = try selected.resolved(in: [other, selected], lookup: snapshot([changed, row(a)]))
@@ -92,56 +92,56 @@ compiledPeer.albumCompilation = true
 let sibling = album([compiledPeer], id: other.id)
 let distinct = try selected.resolved(in: [sibling, selected], lookup: snapshot([row(a), row(compiledPeer)]))
 try check(distinct.tracks.map(\.id) == [a.id], "different compilation flags on two consistent same-name albums")
-try reject("same-name album compilation changed from true to false", "不一致") {
+try reject("same-name album compilation changed from true to false", "membership") {
     _ = try selected.resolved(in: [sibling, selected], lookup: snapshot([row(a), row(peer)]))
 }
 for (label, invalid) in [("missing", nil), ("null", NSNull()), ("zero", 0), ("one", 1),
                          ("string", "false"), ("array", [])] as [(String, Any?)] {
     var malformed = row(a)
     malformed["compilation"] = invalid
-    try reject("invalid compilation: " + label, "不正") {
+    try reject("invalid compilation: " + label, "Invalid") {
         _ = try resolve([a], snapshot([malformed]))
     }
 }
 let one = try selected.resolved(in: [other, selected], lookup: snapshot([row(peer), row(a)]))
 try check(one.collection.id == selected.id && one.tracks.map(\.id) == [a.id],
           "same album name, title and numbers cannot override album membership")
-try reject("same-name album membership changed", "不一致") {
+try reject("same-name album membership changed", "membership") {
     var moved = row(peer)
     moved["albumArtist"] = "Changed"
     _ = try selected.resolved(in: [other, selected], lookup: snapshot([moved, row(a)]))
 }
-try reject("one media ID in two same-name albums", "不一致") {
+try reject("one media ID in two same-name albums", "Ambiguous") {
     let ambiguous = album([a], id: other.id)
     _ = try selected.resolved(in: [selected, ambiguous], lookup: snapshot([row(a)]))
 }
-try reject("genuine duplicate numbers", "番号重複") {
+try reject("genuine duplicate numbers", "Duplicate number") {
     _ = try resolve([a, peer], snapshot([row(a), row(peer)]))
 }
 var missing = b
 missing.originalTrack = 0
-try reject("missing number after reconciliation", "番号欠落") {
+try reject("missing number after reconciliation", "Missing number") {
     _ = try resolve([a, missing], snapshot([row(a), row(missing)]))
 }
-try reject("new Music row without API membership", "不一致") {
+try reject("new Music row without API membership", "membership") {
     _ = try resolve([a], snapshot([row(a), row(b)]))
 }
-try reject("still present under another album", "不一致") {
+try reject("still present under another album", "still exists") {
     _ = try resolve([a, b], snapshot([row(a)], checks: [["id": b.id, "count": 1]]))
 }
-try reject("all rows explicitly absent", "0曲") {
+try reject("all rows explicitly absent", "No tracks left") {
     _ = try resolve([a], snapshot([], checks: [absent(a)]))
 }
-try reject("missing global lookup", "不正") { _ = try resolve([a, b], snapshot([row(a)])) }
-try reject("wrong ID in zero-match confirmation", "不正") {
+try reject("missing global lookup", "Invalid") { _ = try resolve([a, b], snapshot([row(a)])) }
+try reject("wrong ID in zero-match confirmation", "Invalid") {
     _ = try resolve([a, b], snapshot([row(a)], checks: [absent(peer)]))
 }
-try reject("duplicate zero-match confirmation", "不正") {
+try reject("duplicate zero-match confirmation", "Invalid") {
     _ = try resolve([a, b], snapshot([row(a)], checks: [absent(b), absent(b)]))
 }
-try reject("duplicate media ID in Music", "不正") { _ = try resolve([a], snapshot([row(a), row(a)])) }
-try reject("duplicate media ID in API", "不一致") { _ = try resolve([a, a], snapshot([row(a)])) }
-try reject("failed query cannot be treated as zero", "取得") {
+try reject("duplicate media ID in Music", "Invalid") { _ = try resolve([a], snapshot([row(a), row(a)])) }
+try reject("duplicate media ID in API", "mismatch") { _ = try resolve([a, a], snapshot([row(a)])) }
+try reject("failed query cannot be treated as zero", "Could not read") {
     _ = try resolve([a]) { _, _ in throw Failure(message: "I/O error") }
 }
 
@@ -154,12 +154,12 @@ var seconds = row(trimmed)
 seconds["finish"] = 1.125009
 try check(try resolve([trimmed], snapshot([seconds])).count == 1, "Music seconds rounded to API milliseconds")
 seconds["finish"] = 1.126
-try reject("one millisecond change to an explicit finish", "不一致") {
+try reject("one millisecond change to an explicit finish", "disagree") {
     _ = try resolve([trimmed], snapshot([seconds]))
 }
 seconds = row(a)
 seconds["finish"] = a.totalTime + 1
-try reject("a later finish is not an unset finish", "不一致") {
+try reject("a later finish is not an unset finish", "disagree") {
     _ = try resolve([a], snapshot([seconds]))
 }
 let cloud = Track(title: "Protected", id: "0000000000000C01", protected: true, song: true,
@@ -175,19 +175,19 @@ let changes: Row = ["title": "Changed", "artist": "B", "album": "New", "albumArt
 for key in changes.keys.sorted() {
     var changed = row(a)
     changed[key] = changes[key]
-    try reject("same media ID with changed " + key, "不一致") {
+    try reject("same media ID with changed " + key, key == "album" ? "membership" : "disagree") {
         _ = try resolve([a], snapshot([changed]))
     }
 }
-for (status, reason) in [("denied", "権限"), ("timeout", "タイムアウト"), ("failed", "取得"), ("changed", "不一致")] {
+for (status, reason) in [("denied", "denied"), ("timeout", "timed out"), ("failed", "Could not read"), ("changed", "changed")] {
     try reject("Music " + status, reason) {
         _ = try resolve([a]) { _, _ in try JSONSerialization.data(withJSONObject: ["status": status]) }
     }
 }
-try reject("invalid JSON", "不正") { _ = try resolve([a]) { _, _ in Data("{".utf8) } }
+try reject("invalid JSON", "Invalid") { _ = try resolve([a]) { _, _ in Data("{".utf8) } }
 var malformed = row(a)
 malformed.removeValue(forKey: "location")
-try reject("missing location field", "不正") { _ = try resolve([a], snapshot([malformed])) }
+try reject("missing location field", "Invalid") { _ = try resolve([a], snapshot([malformed])) }
 
 let playlist = MusicCollection(kind: .playlist, id: "0000000000000B01", name: albumName, artist: "",
                                items: [], syntheticTracks: [a, b, a])

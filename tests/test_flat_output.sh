@@ -68,7 +68,7 @@ mkdir '通常の出力' '指定した 出力先'
     "$bin/boombox-record" --self-test-flat-output "$fixture/Second.m4a" --playlist Fixture
 )
 check_flat_files "$work/通常の出力"
-"$bin/boombox-record" --self-test-flat-output "$fixture/Second.m4a" --playlist Fixture '指定した 出力先'
+"$bin/boombox-record" --self-test-flat-output "$fixture/Second.m4a" --output '指定した 出力先' --playlist Fixture
 "$bin/boombox-export" --self-test-flat-output "$fixture" --output '指定した 出力先' --playlist Fixture
 check_flat_files "$work/指定した 出力先"
 echo 'PASS default and explicit directories, 001–003 and both reports at the root'

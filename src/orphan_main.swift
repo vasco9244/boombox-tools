@@ -9,11 +9,11 @@ import Darwin
         let batch = trash && args.dropFirst().first == "--batch"
         guard args.count == (batch ? 3 : trash ? 2 : 1), let path = args.last, !path.isEmpty, !path.hasPrefix("-"),
               (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-            error(ui("使い方: boombox-orphans [--trash [--batch]] <メディアフォルダ>"))
+            error("Usage: boombox-orphans [--trash [--batch]] <media-folder>")
             exit(2)
         }
         if trash && (isatty(STDIN_FILENO) != 1 || isatty(STDOUT_FILENO) != 1) {
-            error(ui("ゴミ箱移動には端末で一覧の確認と対話入力が必要です"))
+            error("Moving items to Trash requires interactive review in a terminal.")
             exit(2)
         }
         do {
@@ -22,7 +22,7 @@ import Darwin
             func display(_ line: String) { print(line); fflush(stdout) }
             let metrics = OrphanMetrics()
             let diagnosis = try OrphanDiagnosis.read(path: path, logs: logs, metrics: metrics, progress: display)
-            display(ui("INFO 診断結果を集計し、詳細ログを保存しています"))
+            display("INFO Summarizing results and writing detailed log.")
             guard let plan = try diagnosis.present(logs: logs, trash: trash, batch: batch, metrics: metrics,
                 read: { prompt in
                     print(prompt, terminator: " ")

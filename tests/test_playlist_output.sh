@@ -78,16 +78,16 @@ fail() {
     "$@" > rejected.out 2> rejected.err || rc=$?
     if [[ $rc != 1 ]]; then cat rejected.err >&2; echo "Expected failure: $*" >&2; exit 1; fi
 }
-state_fail() { fail "$@"; grep -Eq 'ERROR .*プレイリスト|ERROR .*通常ファイル' rejected.err; }
+state_fail() { fail "$@"; grep -Eq 'ERROR .*[Pp]laylist|ERROR .*regular file' rejected.err; }
 pass() { echo "PASS $*"; }
 
 for kind in export record; do
     normal "$kind" missing --dry-run 2> plan.log
-    grep -Fq "コンピレーション予定: " plan.log
+    grep -Fq "Planned compilation " plan.log
     grep -Fq "季節" plan.log
     [[ ! -e missing ]]
 done
-call export --album "単独盤" album
+call export --output album --album "単独盤"
 [[ -f "album/001 春 #1 & 100% +.m4a" && -z $(find album -name '*.m3u8') ]]
 mkdir flat
 (cd flat; call export --playlist "季節")
@@ -96,7 +96,7 @@ normal record flat
 check "flat/$list" "$one" "$two" "$three"
 normal record groups --collection-folder --from 2 --limit 1
 check "groups/季節/$list" "$two"
-call export --collection-folder --playlist "季節" groups
+call export --output groups --collection-folder --playlist "季節"
 diff <(jq -S . "flat/$state") <(jq -S . "groups/季節/$state")
 mkdir moved
 mv flat "moved/新しい 場所"
@@ -111,8 +111,8 @@ mv flat "moved/新しい 場所"
     [[ $i == 3 ]]
 )
 # Keep mobile acceptance kits free of state, local paths and diagnostics.
-call record --playlist "再登場" repeat-mobile
-call export --playlist "再登場" repeat-mobile
+call record --output repeat-mobile --playlist "再登場"
+call export --output repeat-mobile --playlist "再登場"
 again='./003 春 #1 & 100% +.m4a'
 check repeat-mobile/playlist-00000000000000B6.m3u8 "$one" "$two" "$again"
 same_audio repeat-mobile/"$one" "$fixture/A.m4a"
@@ -142,7 +142,7 @@ if [[ -n $evidence ]]; then
     done
     pass 'mobile evidence contains two sets of three verified tracks'
 fi
-call export --playlist "繰返" repeated
+call export --output repeated --playlist "繰返"
 long=$(jq -nr '"長"*60')
 check repeated/playlist-B2.m3u8 "$one" "./002 $long.wav" './003 春 #1 & 100% +.m4a'
 same_audio "$fixture/A.wav" "repeated/002 $long.wav"
@@ -159,8 +159,8 @@ same_audio "separators/001 X_Y_Z.m4a" fixture/A.m4a
 # It must never become a completed song or displace a valid later copy.
 jq '.[0].tracks[0] += {file:"A.wav",seconds:4,start:3}' original > fixture/catalog.json
 fail normal export empty-trim
-grep -q '^001 ERROR ' rejected.err
-grep -q '^SUMMARY コピー 1曲 / スキップ 1曲 / コピー失敗 1曲' rejected.err
+grep -q '^001 FAILED ' rejected.err
+grep -q '^SUMMARY SAVED 1 / VERIFIED 0 / EXCLUDED 1 / FAILED 1 / PENDING 0' rejected.err
 [[ ! -e 'empty-trim/001 春 #1 & 100% +.wav' ]]
 check "empty-trim/$list" "$three"
 same_audio "empty-trim/$three" fixture/C.m4a
@@ -168,15 +168,15 @@ cp original fixture/catalog.json
 pass 'Unicode-safe entries and empty trimmed audio rejection'
 
 mkdir none
-call export --playlist "録音のみ" none 2>none.log
+call export --output none --playlist "録音のみ" 2>none.log
 [[ ! -e none/playlist-B4.m3u8 ]]
-grep -q 'プレイリスト .*未完成 1件 SKIP DRM付き 1件' none.log
+grep -q 'Playlist .*pending 1 EXCLUDED DRM protected × 1' none.log
 mkdir collisions
 cp fixture/C.m4a "collisions/$one"
 cp fixture/A.m4a "collisions/$three"
 fail normal export collisions
 [[ ! -e collisions/$list ]]
-grep -q 'プレイリスト .*未完成 3件 .*ERROR コピー先に同名ファイルがあります 2件.*SKIP DRM付き 1件' rejected.err
+grep -q 'Playlist .*pending 3 EXCLUDED DRM protected × 1, FAILED Destination already exists × 2' rejected.err
 normal record absent --from 3
 [[ ! -e absent ]]
 # A misplaced --dry-run must never be consumed as a device or output path.
@@ -185,7 +185,7 @@ reject_record_options() {
     call record "$@" >invalid.out 2>invalid.err || rc=$?
     [[ $rc == 2 && ! -s invalid.out && ! -e ./--dry-run ]]
     grep -q 'ERROR' invalid.err
-    [[ -z $(grep -E 'TEST Play|SUMMARY 完了' invalid.err) ]]
+    [[ -z $(grep -E 'TEST Play|SUMMARY SAVED' invalid.err) ]]
 }
 for flags in '--test --limit 2' '--limit 2 --test' '--test --seconds 3' '--seconds 3 --test' \
              '--limit 2 --limit 1' '--seconds 3 --seconds 4' '--from 2 --from 1'; do
@@ -200,15 +200,15 @@ reject_record_options --resume missing --from 1
 reject_record_options --resume missing --test
 for flags in '--test' '--limit 1 --test --seconds 10' '--seconds 10 --test --limit 1'; do
     call record --dry-run $flags --playlist-id B3 >test-plan
-    [[ $(grep -c ' RECORD ' test-plan) == 1 ]]
-    grep -q '^001 RECORD ' test-plan
+    [[ $(grep -c ' PENDING ' test-plan) == 1 ]]
+    grep -q '^001 PENDING ' test-plan
 done
 call record --dry-run --from 2 --test --playlist-id B3 >test-plan
-[[ $(grep -c ' RECORD ' test-plan) == 1 ]]
-grep -q '^002 RECORD ' test-plan
+[[ $(grep -c ' PENDING ' test-plan) == 1 ]]
+grep -q '^002 PENDING ' test-plan
 for flags in '--seconds 3 --limit 2' '--limit 2 --seconds 3'; do
     call record --dry-run $flags --playlist-id B3 >test-plan
-    [[ $(grep -c ' RECORD ' test-plan) == 2 ]]
+    [[ $(grep -c ' PENDING ' test-plan) == 2 ]]
 done
 pass 'record preview shape, conflicting options in both orders, misplaced --dry-run, resume restrictions'
 for flag in --test '--seconds 1'; do
@@ -248,7 +248,7 @@ check "clean/$list" "$two"
 rm "clean/$two"
 normal record clean --from 3 2>missing.log
 check "clean/$list"
-grep -q '未完成 3件' missing.log
+grep -q 'pending 3' missing.log
 pass 'initial zero, preview and sample isolation, resume after sample, completed resume, missing and empty files, last reference removed'
 
 # Only the first copy fails; unrelated existing audio must not enter the list.
@@ -258,14 +258,14 @@ cp fixture/C.m4a "partial/$two"
 fail normal export partial
 check "partial/$list" "$three"
 cmp "partial/$one" fixture/C.m4a
-fail call record --playlist "部分" interrupted
+fail call record --output interrupted --playlist "部分"
 check interrupted/playlist-B3.m3u8 './001 夏 の 音.m4a'
 cp fixture/B.m4a fixture/D.m4a
 call record --resume interrupted/record-session-*.json
 check interrupted/playlist-B3.m3u8 './001 夏 の 音.m4a' './002 冬.m4a'
 jq '.[3].tracks[0].start=0.5' original > fixture/catalog.json
 fail call record --resume interrupted/record-session-*.json
-grep -q '再生範囲' rejected.err
+grep -q 'Check order, bounds and files' rejected.err
 check interrupted/playlist-B3.m3u8 './001 夏 の 音.m4a' './002 冬.m4a'
 cp original fixture/catalog.json
 pass 'partial copy failure, unrelated files, interrupted recording session and later resume'
@@ -275,8 +275,8 @@ pass 'partial copy failure, unrelated files, interrupted recording session and l
 for reply in '{"start":0,"seconds":2}' '{"start":0,"stop":"0","seconds":2}' \
     '{"start":0,"stop":2.01,"seconds":2}' '{"start":-0.001,"stop":0,"seconds":2}'; do
     printf '%s\n' "$reply" > fixture/playback-001.json
-    fail call record --playlist "録音のみ" no-stop
-    grep -q '再生範囲' rejected.err
+    fail call record --output no-stop --playlist "録音のみ"
+    grep -Eq 'playback bounds|playback range' rejected.err
     [[ -z $(grep 'TEST Play' rejected.err) && ! -e no-stop/playlist-B4.m3u8 && ! -e 'no-stop/001 夏 の 音.m4a' ]]
 done
 
@@ -296,7 +296,7 @@ for reply in \
     '{"start":0.25,"seconds":2}'; do
     printf '%s\n' "$reply" > fixture/playback-002.json
     if [[ ! -e $range_state ]]; then
-        fail call record --playlist "部分" ranges
+        fail call record --output ranges --playlist "部分"
         journals=(ranges/record-session-*.json)
         [[ ${#journals[@]} == 1 && -f ${journals[0]} ]]
         journal=${journals[0]}
@@ -306,7 +306,8 @@ for reply in \
         fail call record --resume "$journal"
         [[ -z $(grep 'TEST Play' rejected.err) ]]
     fi
-    for msg in 再生範囲 予定 実際; do grep -q "$msg" rejected.err; done
+    if [[ $reply == *stop* ]]; then grep -q 'playback bounds' rejected.err; else grep -q 'Cannot read playback range' rejected.err; fi
+    for msg in planned actual; do grep -q "$msg" rejected.err; done
     jq -e '.pending==null and (.finished|keys)==["001"]' "$journal" >/dev/null
     jq -e '(.completed|keys)==["001"]' "$range_state" >/dev/null
     cmp first-state "$range_state"
@@ -348,9 +349,9 @@ for phase in finished pending renamed; do
     for change in 'del(.verifiedRange)' '.verifiedRange.start=0.5 | .verifiedRange.end=2'; do
         jq "$field |= ($change)" "$source" > "$journal"
         fail call record --dry-run --resume "$journal"
-        grep -q '再生範囲' rejected.err
+        grep -Eq 'playback bounds|playback range' rejected.err
         fail call record --resume "$journal"
-        grep -q '再生範囲' rejected.err
+        grep -Eq 'playback bounds|playback range' rejected.err
         [[ -z $(grep 'TEST Play' rejected.err) ]]
 
         cmp previous-state "$range_state"
@@ -390,7 +391,7 @@ for ((i=0; i<100; i++)); do [[ ! -e started ]] || break; sleep 0.05; done
 kill -TERM "$pid"
 rc=0; wait "$pid" || rc=$?
 [[ $rc == 130 || $rc == 143 ]]
-grep -q 'ABORT' stopping.log
+grep -Eq 'ABORT|INTERRUPTED' stopping.log
 check "stopping/$list" "$one"
 same_audio fixture/A.m4a "stopping/$one"
 [[ ! -e "stopping/$three" ]]
@@ -407,7 +408,7 @@ for change in 'reverse' '.[0:2]' '.[1].start=0.5' '.[0].stop=1.5'; do
 done
 cp original fixture/catalog.json
 jq '.[5].name="季節"' original > fixture/catalog.json
-state_fail call record --playlist-id B5 changed
+state_fail call record --output changed --playlist-id B5
 [[ ! -e changed/$two && ! -e changed/.playlist-B5.json ]]
 cmp before "changed/$state"
 cp original fixture/catalog.json
@@ -467,7 +468,7 @@ for dir in blocked swapped; do
     var s = stat()
     guard stat(CommandLine.arguments[1], &s)==0 else {exit(1)}
     print("{\"inode\":\(s.st_ino),\"size\":\(s.st_size),\"seconds\":\(s.st_mtimespec.tv_sec),\"nanos\":\(s.st_mtimespec.tv_nsec)}")' "$file" > stamp
-    jq --slurpfile st stamp '{signature,pending:{"001":(.completed["001"]|{filename,stamp:($st[0]+{hash:.sha256})})}}' "$dir/$state" > "$dir/.playlist-$id.copies.json"
+    jq --slurpfile st stamp '{signature,compilation,pending:{"001":(.completed["001"]|{filename,stamp:($st[0]+{hash:.sha256})})}}' "$dir/$state" > "$dir/.playlist-$id.copies.json"
 done
 normal record blocked --from 3
 [[ ! -e blocked/.playlist-$id.copies.json ]]

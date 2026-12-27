@@ -1,25 +1,17 @@
-使い方: boombox-tracks [--album | --playlist] [名前]
-  --format text|tsv|json  画面用一覧、タブ区切りの表、またはJSON（JSONは非対話）
-  --non-interactive       候補が複数のときは入力を求めず停止
-  --list                  候補一覧（textまたはJSON）
-  --album-id ID           アルバムIDを指定
-  --playlist-id ID        プレイリストIDを指定
-既定のtextは曲順・曲名・演奏時間・元音源の形式・処理予定を表示し、末尾に総演奏時間と録音予定時間を出します。
---format tsv は曲ID・判定理由も含む見出し付きの表を1曲1行で出力します。集計（時間は秒）は標準エラーに出ます。
-  boombox-tracks --format tsv --playlist "選曲" > tracks.tsv
-確定できない項目は「不明」、JSONでは null です。
-同名候補が複数なら種類・アーティスト・曲数を表示して選択します。
-アルバムはディスク・トラック番号順。全曲のディスク番号が未設定ならトラック番号順です。
-アルバム選択後に「ミュージック」の曲情報と照合します。--list の曲数は照合前の件数です。
-トラック番号の未設定、ディスク番号の設定・未設定の混在、同じディスク内の番号重複があれば停止します。
-オプションは名前より前に指定してください。非対話で候補が複数なら停止します。
+List tracks, source format, durations, planned actions and totals.
+Usage: boombox-tracks [OPTIONS] [NAME]
+  --album / --playlist restrict by type. --album-id ID / --playlist-id ID disambiguate.
+  --list shows candidates before reconciliation. Put options before the name.
+  Albums are checked against Music and ordered by disc then track. All discs may
+  be unset. Mixed discs, missing or duplicate numbers and ambiguous unattended
+  selections stop. Playlist order follows the library, including repeats.
+  --non-interactive refuses ambiguous names.
+  --format text|tsv|json (default text). TSV includes IDs and reasons. Totals
+  go to stderr for TSV. Unknown JSON values are null. JSON is noninteractive.
+  --list accepts text or JSON. --events first streams one selection as JSONL
+  without --format or --list. Check Music access before selecting.
 
---capabilities  対応する操作と通信仕様をJSONで表示します。
---events  先頭に指定すると逐次JSONを出力します。アルバムまたはプレイリスト1件の曲順と処理予定を通知します。--format、--list とは併用できません。
-
-例: boombox-tracks --playlist "Mix"
-共通指定（操作の前）
-  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
-  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
-  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
-  --help / --version / --capabilities（対応操作のJSON）
+Example: boombox-tracks --playlist "Mix"
+Common options before the operation
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

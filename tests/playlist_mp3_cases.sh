@@ -14,7 +14,7 @@ packets() { ff "$@" -map 0:a:0 -c copy -f hash -hash sha256 -; }
 run() {
     local command=$1 dir=$2
     shift 2
-    "$bin/boombox-$command" --language en --self-test-catalog "$work/fixture" --playlist-id AB --output "$dir" "$@"
+    "$bin/boombox-$command" --self-test-catalog "$work/fixture" --playlist-id AB --output "$dir" "$@"
 }
 "$bin/boombox-config" --playlist-album-artist DJ
 for version in 4 3; do
@@ -99,18 +99,22 @@ jq -cS 'del(.checksum) | .completed={}' full/.playlist-AB.json >unsigned
 sum=$(tr -d '\n' <unsigned | shasum -a 256 | awk '{print $1}')
 for dir in good bad identical; do
     jq --arg sum "$sum" '.checksum=$sum' unsigned >"$dir/.playlist-AB.json"
-    jq --slurpfile copy "$dir.stamp" '{signature,pending:{"001":$copy[0]}}' unsigned >"$dir/.playlist-AB.copies.json"
+    jq --slurpfile copy "$dir.stamp" '{signature,compilation,pending:{"001":$copy[0]}}' unsigned >"$dir/.playlist-AB.copies.json"
 done
 run export good --dry-run
-run export identical --dry-run
-run record identical --dry-run
+cp -R good no-settings
+jq 'del(.compilation)' good/.playlist-AB.copies.json >no-settings/.playlist-AB.copies.json
 # Same plan, canonical TCMP=1 but a second TXXX:compilation=0 on track 004.
 jq -cS --slurpfile copy stale.stamp '.completed["004"]={filename:$copy[0].filename,sha256:$copy[0].stamp.hash}' unsigned >completed
 sum=$(tr -d '\n' <completed | shasum -a 256 | awk '{print $1}')
 jq --arg sum "$sum" '.checksum=$sum' completed >stale/.playlist-AB.json
-for dir in bad stale; do
+for dir in bad identical stale no-settings; do
     shasum -a 256 "$dir"/*.mp3 "$dir"/.playlist-AB*.json >held
-    if [[ $dir == bad ]]; then message='Pending copy'; else message='Cannot save and verify compilation tags'; fi
+    case $dir in
+        stale) message='Cannot save and verify compilation tags' ;;
+        no-settings) message='Missing or mismatched pending copy settings' ;;
+        *) message='Pending copy' ;;
+    esac
     for cmd in record export; do
         for step in preview execute; do
             rc=0

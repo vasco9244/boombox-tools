@@ -1,10 +1,10 @@
 [English](EVENTS.md) / [日本語](EVENTS.ja.md)
 
-# 1.3.0 のコマンド連携
+# 1.4.0 のコマンド連携
 
 各コマンドを引数配列で起動し、まず単独の `--capabilities` で製品版、コミット、パッケージの通信仕様 `schemas` と、そのコマンドで使える逐次操作 `events` を得る。これだけでは設定を作らず、アプリや外部サイトに接続せず、媒体や許可も調べない。版や操作が未対応なら実行を見送り、対応する製品を選び直す。旧版の能力は推定しない。
 
-対応コマンドで `--events` が先頭の場合、`--language` の不正値・重複、`--quiet` と `--verbose` の競合・重複でも `started`、`error`、最後に1回の `result` を返します。操作は `invalid`、エラーコードと理由は `usage.invalid`、終了値は2です。
+対応コマンドで `--events` が先頭の場合、廃止した言語指定、`--quiet` と `--verbose` の競合・重複でも `started`、`error`、最後に1回の `result` を返します。操作は `invalid`、エラーコードと理由は `usage.invalid`、終了値は2です。
 
 ## 操作別対応表
 
@@ -31,11 +31,11 @@
 boombox-tracks --events --playlist "試験"
 boombox-export --events --dry-run --album "試験"
 boombox-record --events --dry-run --playlist "試験"
-boombox-config --events --resolve --for convert --dry-run --aac
-boombox-config --events --resolve --for writesd --dry-run --aac --shuffle
+boombox-config --events --resolve --for convert --dry-run --format aac
+boombox-config --events --resolve --for writesd --dry-run --format aac --shuffle
 boombox-config --events --validate Player '{"format":"flac","volume":"MUSIC"}'
-boombox-convert --events --dry-run --aac
-(cd converted && boombox-writesd --events --dry-run --aac)
+boombox-convert --events --dry-run --format aac
+(cd converted && boombox-writesd --events --dry-run --format aac)
 ```
 
 先頭に1回だけ `--events`。形式指定や一覧表示との併用は不可（configの設定一覧は対応）。曖昧なら対話に入らず停止する。通常のオプション順、ID指定、形式と上限の意味は[CLI仕様](CLI-SPEC.ja.md)に従う。export・record・convert で `--dry-run` を外すと実際に処理する。writesd の逐次出力は `--dry-run` 必須。未対応の入口は実行前に終了2。引数をシェルコマンドに連結しない。

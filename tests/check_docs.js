@@ -18,12 +18,12 @@ function run(args) {
         requireThat(section, f+' missing first-use checks (#9)');
         section = section.split(/^#+ /m)[0];
         var rows = section.split('\n').filter(function(line){return /^\|/.test(line);});
-        var operations = ['tracks','export --dry-run','orphans','record --dry-run','record --direct --test'];
+        var operations = ['tracks','export --dry-run','orphans','record --dry-run','record --test'];
         var columns = (rows[0] || '').split('|');
         requireThat(rows.length===operations.length+2 && columns.length===6 &&
-                    (ja?/日本語OS.*--language en/:/Japanese OS.*--language en/).test(columns[3]) &&
-                    (ja?/英語OS.*--language ja/:/English OS.*--language ja/).test(columns[4]),
-                    f+' expected five operations in both CLI languages');
+                    (ja?/日本語OS.*英語CLI/:/Japanese OS.*English CLI/).test(columns[3]) &&
+                    (ja?/英語OS.*英語CLI/:/English OS.*English CLI/).test(columns[4]),
+                    f+' expected five operations in both OS languages');
         operations.forEach(function(op, i){
             var cells = rows[i+2].split('|');
             requireThat(cells.length===6 && cells[1].trim()==='`'+op+'`', f+' first-use row '+op);
@@ -33,8 +33,8 @@ function run(args) {
             requireThat(section.indexOf(term)>=0, f+' first-use checks lack '+term);
         });
         requireThat(section.split('\n').some(function(line){
-            return line.indexOf('BlackHole')>=0 && line.indexOf('NSMicrophoneUsageDescription')>=0 &&
-                   line.indexOf(ja?'対象外':'out of scope')>=0;
+            return line.indexOf('NSMicrophoneUsageDescription')>=0 &&
+                   line.indexOf(ja?'マイク許可を要求しない':'no microphone prompt')>=0;
         }), f+' missing virtual-input exclusion');
     }
     function check(file,ja) {
@@ -64,15 +64,15 @@ function run(args) {
         if(file==='tests/MANUAL.md') firstUse(f,body,ja);
         if(file==='README.md'){
             contact(f,s);
-            ['--language','--dry-run','--resume','--reset','--profile','Various Artists','SCR-B2','converted/','M3U8','brew install','brew upgrade','brew uninstall'].forEach(function(token){
+            ['--preferences','--dry-run','--resume','--reset','--profile','Various Artists','SCR-B2','converted/','M3U8','brew install','brew upgrade','brew uninstall'].forEach(function(token){
                 requireThat(s.indexOf(token)>=0,f+' lacks '+token);
             });
             s.split('\n').forEach(function(line){
                 var match=line.match(/^boombox-([\w-]+)\s/);
                 if(!match) return;
-                var both=['.txt','.en.txt'].map(function(suffix){return read('packaging/help/boombox-'+match[1]+suffix);});
+                var help=read('packaging/help/boombox-'+match[1]+'.txt');
                 (line.match(/--[a-z][-a-z]*/g)||[]).forEach(function(opt) {
-                    requireThat(both.every(function(t){return t.indexOf(opt)>=0;}),f+' invalid example '+line);
+                    requireThat(help.indexOf(opt)>=0,f+' invalid example '+line);
                 });
             });
         }

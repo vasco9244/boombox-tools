@@ -1,10 +1,10 @@
 [English](EVENTS.md) / [日本語](EVENTS.ja.md)
 
-# Interoperability in 1.3.0
+# Interoperability in 1.4.0
 
 Start a command with an argument array. Query `--capabilities` alone for command, version, commit, schemas and supported events. This needs no settings writes, permission checks, media, application launch or network. Do not guess earlier capabilities.
 
-For a supported command with `--events` first, invalid or duplicate `--language` and conflicting or repeated `--quiet` / `--verbose` still produce `started`, `error` and exactly one `result`. The operation is `invalid`, the code and reason are `usage.invalid` and the exit status is 2.
+For a supported command with `--events` first, retired language options and conflicting or repeated `--quiet` / `--verbose` still produce `started`, `error` and exactly one `result`. The operation is `invalid`, the code and reason are `usage.invalid` and the exit status is 2.
 
 ## Supported operations
 
@@ -30,11 +30,11 @@ Place `--events` first, optionally adjacent to common display flags. Use separat
 boombox-tracks --events --playlist "Mix"
 boombox-export --events --dry-run --album "Mix"
 boombox-record --events --dry-run --playlist "Mix"
-boombox-config --events --resolve --for convert --dry-run --aac
-boombox-config --events --resolve --for writesd --dry-run --aac --shuffle
+boombox-config --events --resolve --for convert --dry-run --format aac
+boombox-config --events --resolve --for writesd --dry-run --format aac --shuffle
 boombox-config --events --validate Player '{"format":"flac","volume":"MUSIC"}'
-boombox-convert --events --dry-run --aac
-(cd converted && boombox-writesd --events --dry-run --aac)
+boombox-convert --events --dry-run --format aac
+(cd converted && boombox-writesd --events --dry-run --format aac)
 ```
 
 ## Receiving events

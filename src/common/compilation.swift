@@ -42,7 +42,7 @@ struct Compilation: Codable, Equatable {
     }
 
     private func unsupportedMovie(_ file: URL) -> Failure {
-        return Failure(message:ui("M4Aのメタデータ形式（mdtaなど）には対応していないため、コンピレーションタグを保存できません: \(file.lastPathComponent)"))
+        return Failure(message:"Cannot save compilation tags in this unsupported M4A metadata layout (such as mdta): \(file.lastPathComponent)")
     }
 
     @discardableResult
@@ -61,7 +61,7 @@ struct Compilation: Codable, Equatable {
         catch { throw unsupportedMovie(file) }
         if requireCompilation {
             do { try Cover.verifyMovieFlag(bytes, items: items) }
-            catch { throw Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
+            catch { throw Failure(message:"Cannot save and verify compilation tags for \(file.lastPathComponent)") }
         }
         guard preserveItems, let items else { return nil }
         return bytes.subdata(in: items)
@@ -72,7 +72,7 @@ struct Compilation: Codable, Equatable {
         do { try verifyTags(file, ordinal, demuxer: "mov") }
         catch {
             try cancellation.check()
-            throw Failure(message:ui("録音済み音源のコンピレーションタグを確認できません: \(file.lastPathComponent)。元の音源と記録を復元するか、別の空の保存先を指定してください"))
+            throw Failure(message:"Cannot verify the compilation tags of \(file.lastPathComponent). Restore the original audio and records or choose another empty folder.")
         }
     }
 
@@ -84,7 +84,7 @@ struct Compilation: Codable, Equatable {
         guard let probe = paths.lazy.filter({ $0.hasPrefix("/") })
             .map({ URL(fileURLWithPath:String($0)).appendingPathComponent(name) })
             .first(where:{ FileManager.default.isExecutableFile(atPath:$0.path) }) else {
-            throw Failure(message:ui("\(name)が必要です。Homebrew等でFFmpegを導入してください"))
+            throw Failure(message:"Missing \(name). Install FFmpeg with Homebrew.")
         }
         let output = try ImportProcesses.output(probe, [
             "-v","quiet","-protocol_whitelist","file","-format_whitelist",demuxer,
@@ -96,7 +96,7 @@ struct Compilation: Codable, Equatable {
         else { throw Cover.Issue.invalid }
     }
 
-    private func id3(_ data:Data, _ position:Int, checkingLegacy: Bool = false) throws -> Data {
+    private func id3(_ data:Data, _ position:Int) throws -> Data {
         let tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
         let aliases: Set<String> = ["ALBUM","ALBUM ARTIST","ALBUMARTIST","ALBUM_ARTIST",
                                     "TRACK","TRACKNUMBER","TRACKTOTAL","TOTALTRACKS",
@@ -119,13 +119,6 @@ struct Compilation: Codable, Equatable {
                 guard data[offset+9] == 0 else { throw Cover.Issue.unsupported }
                 let field = try CompilationFlag.userText(data[offset+10..<next])
                 replace = tags[field.name] != nil || aliases.contains(field.name) || CompilationFlag.matches(field.name)
-                // Previous builds could leave a second, matching "1".
-                // Accept that on recovery, but never emit it in a new file.
-                if checkingLegacy && CompilationFlag.matches(field.name),
-                   let text = String(data:field.value, encoding:field.codec),
-                   text.trimmingCharacters(in:CharacterSet(charactersIn:"\0")) == "1" {
-                    replace = false
-                }
             }
             if !replace { body += data[offset..<next] }
             offset = next
@@ -165,7 +158,7 @@ struct Compilation: Codable, Equatable {
         return result
     }
 
-    private func flac(_ data:Data,_ ordinal:Int, checkingLegacy: Bool = false) throws -> Data {
+    private func flac(_ data:Data,_ ordinal:Int, verify: Bool = false) throws -> Data {
         guard data.starts(with:"fLaC".utf8) else { throw Cover.Issue.invalid }
         let tags = ["ALBUM":album, "ALBUMARTIST":artist, "COMPILATION":"1", "TRACKNUMBER":"\(ordinal)/\(count)",
                     "TRACKTOTAL":"\(count)", "DISCNUMBER":"1/1", "DISCTOTAL":"1"]
@@ -193,14 +186,7 @@ struct Compilation: Codable, Equatable {
                     for _ in 0..<n {
                         let item = try field()
                         let key = String(decoding:item.prefix(while:{$0 != 61}),as:UTF8.self).uppercased()
-                        if CompilationFlag.matches(key) {
-                            // Retain only a matching legacy alias during read-only
-                            // verification. New exports always have one standard field.
-                            if checkingLegacy, key != "COMPILATION", let split = item.firstIndex(of:61),
-                               CompilationFlag.active(String(decoding:item[(split+1)...],as:UTF8.self)) {
-                                values.append(item)
-                            }
-                        } else if !replace.contains(key) { values.append(item) }
+                        if !CompilationFlag.matches(key) && !replace.contains(key) { values.append(item) }
                     }
                     guard cursor == end else { throw Cover.Issue.invalid }
                 } else {
@@ -215,7 +201,7 @@ struct Compilation: Codable, Equatable {
                 output += try Self.bytes(body.count,3) + body
             } else { output += data[pos..<end] }
             if last && end < data.count {
-                if checkingLegacy {
+                if verify {
                     guard output == data.prefix(end) else { throw Cover.Issue.invalid }
                     return data
                 }
@@ -287,13 +273,13 @@ struct Compilation: Codable, Equatable {
         let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
         guard bytes.starts(with: "ID3".utf8) else { throw Cover.Issue.invalid }
         let end = 10 + (try Self.int(bytes, at: 6, sync: true))
-        guard end < bytes.count, try id3(bytes.prefix(end), ordinal, checkingLegacy: true) == bytes.prefix(end)
+        guard end < bytes.count, try id3(bytes.prefix(end), ordinal) == bytes.prefix(end)
         else { throw Cover.Issue.invalid }
         try verifyTags(file, ordinal, demuxer: "mp3")
     }
 
     // Recovery cannot trust a hash alone. Check the five fields in the
-    // published file, including copies from journals without an owner.
+    // published file against the original compilation settings.
     func verifyCopy(_ file:URL, ordinal:Int) throws {
         let ext = file.pathExtension.lowercased()
         do {
@@ -305,7 +291,7 @@ struct Compilation: Codable, Equatable {
             }
         } catch {
             try cancellation.check()
-            throw Failure(message:ui("保存待ちのコピーと出力計画が異なります。別の出力先を指定してください"))
+            throw Failure(message:"Pending copy belongs to another plan. Choose a different folder.")
         }
     }
 
@@ -319,18 +305,18 @@ struct Compilation: Codable, Equatable {
             if ext == "mp3" { try verifyMP3(file, ordinal: ordinal) }
             else if ext == "flac" {
                 let bytes = try Data(contentsOf:file, options:.mappedIfSafe)
-                _ = try flac(bytes, ordinal, checkingLegacy:true)
+                _ = try flac(bytes, ordinal, verify:true)
             }
             else { try verifyTags(file, ordinal, demuxer: "mov") }
         }
         catch {
             try cancellation.check()
-            throw Failure(message: ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)"))
+            throw Failure(message: "Cannot save and verify compilation tags for \(file.lastPathComponent)")
         }
     }
 
     func apply(_ file:URL, ext:String, ordinal:Int, expected:stat? = nil, originalItems:Data? = nil) throws -> stat {
-        func failure() -> Failure { Failure(message:ui("コンピレーションタグを保存・照合できません: \(file.lastPathComponent)")) }
+        func failure() -> Failure { Failure(message:"Cannot save and verify compilation tags for \(file.lastPathComponent)") }
         let isMovie = ["mp4","m4a","alac"].contains(ext.lowercased())
         func inspect(_ url:URL) throws -> stat {
             var s = stat()

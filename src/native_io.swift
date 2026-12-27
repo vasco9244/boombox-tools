@@ -20,17 +20,17 @@ private func audioPeak(gain: Double, attempt: Int) -> Int32 {
     while interrupted == 0 {
         let bytes = samples.withUnsafeMutableBytes { fread($0.baseAddress!, 1, $0.count, stdin) }
         if interrupted != 0 { return 128 + interrupted }
-        if ferror(stdin) != 0 { return fail(ui("音声復号データの読み込み")) }
+        if ferror(stdin) != 0 { return fail("Read decoded audio") }
         if bytes == 0 { break }
         guard bytes % MemoryLayout<Float>.size == 0 else {
-            note(ui("ERROR 音声の復号サンプルが不完全です"))
+            note("ERROR Incomplete decoded samples.")
             return 1
         }
         let n = bytes / MemoryLayout<Float>.size
         for i in 0..<n {
             let value = abs(samples[i])
             guard value.isFinite else {
-                note(ui("ERROR 音声の復号結果に非有限のサンプルがあります"))
+                note("ERROR Non-finite decoded samples.")
                 return 1
             }
             peak = max(peak, value)
@@ -40,11 +40,11 @@ private func audioPeak(gain: Double, attempt: Int) -> Int32 {
     }
     if interrupted != 0 { return 128 + interrupted }
     guard count > 0 else {
-        note(ui("ERROR 音声の復号結果が空です"))
+        note("ERROR Empty decoded audio.")
         return 1
     }
     if peak == 0 && attempt > 1 {
-        note(ui("ERROR 超過していた曲が補正後に無音になりました"))
+        note("ERROR Peak correction produced silence.")
         return 1
     }
 
@@ -142,7 +142,7 @@ private func completeM4A(_ fd: Int32, fileSize: Int) -> Bool {
         // Check the unsigned length before conversion or offset addition.
         guard size >= headerSize, size <= UInt64(remaining) else {
             if media {
-                note(ui("ERROR M4Aのmdatサイズが不正です（位置 \(offset) / 宣言 \(size) / 残り \(remaining) バイト）"))
+                note("ERROR Invalid M4A mdat size at \(offset) (declared \(size) / remaining \(remaining) bytes)")
             }
             return false
         }
@@ -182,7 +182,7 @@ private func completePackets(_ path: String, mp3: Bool) -> Bool {
             guard count > 0, let declared = field("nb_frames=") else { return false }
             // Fragmented MP4 and raw MP3 can lack a global packet count.
             if declared != "N/A", Int(declared) != count {
-                note(ui("ERROR 音声パケット数が一致しません（宣言 \(declared) / 実読 \(count)）"))
+                note("ERROR Packet count mismatch (declared \(declared) / read \(count))")
                 return false
             }
             finished = true
@@ -442,7 +442,7 @@ private func saveAudio(_ source: String, _ target: String, copyDigest: String? =
     // since the converter's last check of the relative output path.
     let noLinks = checkInput == nil ? O_NOFOLLOW : O_NOFOLLOW_ANY
     var out = open(target, O_WRONLY | O_CREAT | O_EXCL | noLinks, 0o666)
-    guard out >= 0 else { return fail(ui("保存先の新規作成")) }
+    guard out >= 0 else { return fail("Create new output") }
     var owned = stat()
     var known = false
     var complete = false
@@ -452,19 +452,19 @@ private func saveAudio(_ source: String, _ target: String, copyDigest: String? =
         if out >= 0 { known = fstat(out, &owned) == 0 }
         var current = stat()
         if !complete && known && lstat(target, &current) == 0 && current.st_dev == owned.st_dev && current.st_ino == owned.st_ino {
-            if unlink(target) != 0 { note(ui("ERROR 不完全な出力を削除できません: ") + target) }
+            if unlink(target) != 0 { note("ERROR Cannot remove incomplete output  " + target) }
         }
         if out >= 0 { close(out) }
     }
     var hash = SHA256()
     let input = open(source, O_RDONLY | (checkInput == nil ? 0 : O_NOFOLLOW_ANY))
-    guard input >= 0 else { return fail(ui("入力ファイル")) }
+    guard input >= 0 else { return fail("Input file") }
     defer { close(input) }
     var buffer = [UInt8](repeating: 0, count: 65536)
     while interrupted == 0 {
         let count = buffer.withUnsafeMutableBytes { read(input, $0.baseAddress, $0.count) }
         if count == 0 { break }
-        if count < 0 { if errno == EINTR && interrupted == 0 { continue }; return fail(ui("読み込み")) }
+        if count < 0 { if errno == EINTR && interrupted == 0 { continue }; return fail("Read") }
         if copyDigest != nil {
             buffer.withUnsafeBytes { hash.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0.prefix(count))) }
         }
@@ -472,28 +472,28 @@ private func saveAudio(_ source: String, _ target: String, copyDigest: String? =
         while offset < count && interrupted == 0 {
             let written = buffer.withUnsafeBytes { write(out, $0.baseAddress!.advanced(by: offset), count - offset) }
             if written < 0 && errno == EINTR && interrupted == 0 { continue }
-            guard written > 0 else { return fail(ui("書き込み"), written == 0 ? EIO : errno) }
+            guard written > 0 else { return fail("Write", written == 0 ? EIO : errno) }
             offset += written
         }
     }
     guard interrupted == 0 else { return 128 + interrupted }
     if let copyDigest, Data(hash.finalize()).base64EncodedString() != copyDigest {
-        note(ui("ERROR 無変換コピーの内容が入力音源と一致しません"))
+        note("ERROR Unmodified copy differs from input.")
         return 1
     }
     guard fsync(out) == 0 else { return fail("fsync") }
-    guard fstat(out, &owned) == 0 else { return fail(ui("保存先の確認")) }
+    guard fstat(out, &owned) == 0 else { return fail("Check destination") }
     known = true
     let result = close(out); out = -1
     guard result == 0 else { return fail("close") }
     guard interrupted == 0 else { return 128 + interrupted }
     var current = stat()
-    guard lstat(target, &current) == 0 else { return fail(ui("保存先の最終確認")) }
+    guard lstat(target, &current) == 0 else { return fail("Final destination check") }
     guard current.st_dev == owned.st_dev && current.st_ino == owned.st_ino else {
-        return fail(ui("保存中に出力先が変更されました"), ESTALE)
+        return fail("Destination changed during save.", ESTALE)
     }
     if let checkInput, !checkInput() {
-        note(ui("ERROR 保存中に入力音源が変更されたか、確認できなくなりました"))
+        note("ERROR Input changed or became unavailable during save.")
         return 1
     }
     complete = true
@@ -519,7 +519,7 @@ if (args.count == 2 && args[0] == "mp3-prepare") || (args.count == 3 && args[0] 
             print(tag.compilation.map { $0 ? "1" : "0" } ?? "unset",
                   tag.restored ? "restored" : "original", tag.digest)
         }
-    } catch { note(ui("ERROR MP3のタグまたは表紙を確認できません")); exit(1) }
+    } catch { note("ERROR Cannot verify MP3 tags or artwork"); exit(1) }
     exit(interrupted == 0 ? 0 : 128 + interrupted)
 }
 if args.count == 3 && args[0] == "check-packets" && ["AAC", "ALAC", "MP3"].contains(args[1]) {
@@ -545,10 +545,10 @@ do {
         exit(saveAudio(args[1], args[2], copyDigest: digest) { (try? inspectInput(args[3], expected: args[4]).key) == key })
     }
 } catch is InputChanged {
-    note(ui("ERROR 入力音源が変更されたため、この曲を保存しません"))
+    note("ERROR Input changed. Track not saved.")
     exit(1)
 } catch {
-    note(ui("ERROR 入力音源の確認または一時コピーに失敗しました（\(error.localizedDescription)）"))
+    note("ERROR Input verification or staging failed (\(error.localizedDescription))")
     exit(interrupted == 0 ? 1 : 128 + interrupted)
 }
 if args.count == 3 && args[0] == "audio-peak",

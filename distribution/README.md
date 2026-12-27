@@ -24,7 +24,7 @@ These tests simulate releases offline. Check raw archive, final bottle, embedded
 
 ## Isolated Homebrew
 
-Use a dedicated installation with matching dependencies. Check name collisions, the origin and trust scope of the tap, clean installation, upgrade from the previous version, reinstall, inspection and removal. Compare actual keg contents to the expanded payload and check 10 public links, both help languages and all 10 localized permission keys. Run brew test. EVIDENCE must be new and PORT reserved for the fixture.
+Use a dedicated installation with matching dependencies. Check name collisions, the origin and trust scope of the tap, clean installation, upgrade from the previous version, reinstall, inspection and removal. Compare actual keg contents to the expanded payload and check 10 public links, English help and all nine permission keys per language. Run brew test. EVIDENCE must be new and PORT reserved for the fixture.
 
 ```bash
 bash distribution/tests/test-release-homebrew.sh --installed "$ISOLATED_BREW" "$EVIDENCE" "$PORT" "$CANDIDATE"

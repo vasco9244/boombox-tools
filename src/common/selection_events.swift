@@ -31,6 +31,6 @@ extension Events {
         finish(code)
     }
     func coverWarning(_ code: String) {
-        issue(code,ui("表紙を反映できなかったため元の音声と画像を保持します"),warning:true)
+        issue(code,"Could not apply artwork. Keeping original audio and image.",warning:true)
     }
 }
