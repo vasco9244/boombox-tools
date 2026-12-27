@@ -164,6 +164,8 @@ for n in 1 2; do
 done
 echo 'PASS English UI, stored settings, machine output, TTY, display modes and audio'
 bash "$root/tests/test_presentation.sh"
+# CLI integration: compare displayed exclusions with events and copied files.
+bash "$root/tests/test_copy_only_exclusion.sh"
 
 # Even if a retired option gets accepted, keep the trial away from real libraries.
 mkdir rejected
