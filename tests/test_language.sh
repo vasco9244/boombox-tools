@@ -141,6 +141,18 @@ for lang in ja en; do
         grep -Fx 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 1 / FAILED 1 / PENDING 0' failure.log
     )
 done
+# The event for an unsuccessful encode is audio.conversion. The diagnostic
+# additionally explains which playback limit the encoded file exceeded.
+(
+    mkdir bitrate
+    cd bitrate
+    ffmpeg -v error -nostdin -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 noise.flac
+    rc=0
+    "$bin/boombox-convert" --max-bitrate 32 2>failed || rc=$?
+    [[ $rc == 1 ]] || exit 1
+    grep -Fq '[audio.bitrate]' failed
+    grep -Fx 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 0 / FAILED 1 / PENDING 0' failed
+)
 cmp config-en config-ja
 cmp en-dir/audio ja-dir/audio
 cp ja-dir/1.flac fixture/

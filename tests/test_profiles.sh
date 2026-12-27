@@ -207,12 +207,24 @@ media -i target/noise.flac -c:a aac -b:a 256k small-aac/song.m4a
 cp target/noise.flac vbr/
 (cd target; "$convert" --bitrate 192 --max-bitrate 192
  ffprobe -v error -show_streams -of json converted/noise.mp3 | check '.streams[0].bit_rate=="192000"')
-(cd vbr; reject "$convert" --max-bitrate 32
- grep -Fq '[audio.bitrate]' failed
- grep -Fq 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 0 / FAILED 1 / PENDING 0' failed
+(cd vbr; rc=0
+ "$convert" --events --max-bitrate 32 >events 2>log || rc=$?
+ [[ $rc == 1 ]] || exit 1
+ jq -es '
+    (.[-1] | .type=="result" and .data.exit_code==1 and .data.counts=={failed:1}
+     and .data.artifacts==[]) and
+    ([.[] | select(.type=="item_finished") | .data | [.state,.reason_code]]
+     ==[["failed","audio.conversion"]])
+ ' events >/dev/null
  [[ ! -e converted/noise.mp3 ]] || exit 1)
 (cd small-aac; reject "$convert" --format aac --max-bitrate 192
  [[ ! -e converted/song.m4a ]] || exit 1
- "$convert" --format aac --copy-only --max-bitrate 192 2>plan.log
- grep -Fq '[audio.bitrate]' plan.log; [[ ! -e converted/song.m4a ]] || exit 1)
+ "$convert" --events --format aac --copy-only --max-bitrate 192 >events 2>plan.log
+ jq -es '
+    (.[-1] | .type=="result" and .data.exit_code==0 and .data.counts=={excluded:1}
+     and .data.artifacts==[]) and
+    ([.[] | select(.type=="item_finished") | .data | [.state,.reason_code]]
+     ==[["excluded","audio.bitrate"]])
+ ' events >/dev/null
+ [[ ! -e converted/song.m4a ]] || exit 1)
 echo 'PASS contradictory rates, actual VBR ceiling, AAC target and copy-only'
