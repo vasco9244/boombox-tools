@@ -9,7 +9,7 @@ trap 'echo "language test line $LINENO" >&2' ERR
 cd "$work"
 export HOME="$work/home" XDG_CONFIG_HOME="$work/config"
 mkdir "$HOME" fixture
-reject() { local r=0; "$@" >out 2>err || r=$?; [[ $r == 2 ]]; }
+reject() { local r=0; "$@" >out 2>err || r=$?; [[ $r == 2 ]] || exit 1; }
 cfg=$bin/boombox-config
 export LC_MESSAGES=ja_JP.UTF-8 LANG=en_US.UTF-8
 unset LC_ALL
@@ -28,7 +28,7 @@ for entry in "$bin"/*; do
 done
 reject "$bin/boombox-tracks" --format json --language en --list
 jq -e '.type=="result" and .data.exit_code==2 and .data.errors[0].code=="usage.invalid"' out >/dev/null
-[[ ! -s err ]]
+[[ ! -s err ]] || exit 1
 reject "$cfg" --set-language en
 reject "$cfg" --clear-language
 reject "$cfg" --language xx
@@ -39,7 +39,7 @@ common_failure() {
     local entry=$1 option=$2
     shift 2
     reject "$entry" --events "$@"
-    [[ $(wc -l <out) -eq 3 ]]
+    [[ $(wc -l <out) -eq 3 ]] || exit 1
     jq -es --arg command "${entry##*/}" --arg option "$option" '
         .[0].run_id as $id |
         ($id|length)>0 and all(.[]; .command==$command and .schema_version=="2.0" and .run_id==$id)
@@ -56,12 +56,12 @@ for entry in "$bin"/boombox-{config,convert,export,record,tracks,writesd}; do
     done
     common_failure "$entry" --quiet --quiet --verbose --dry-run
     reject "$entry" --quiet --verbose --dry-run
-    [[ ! -s out && $(cat err) == 'ERROR Unsupported or conflicting options. Check --help.' ]]
+    [[ ! -s out && $(cat err) == 'ERROR Unsupported or conflicting options. Check --help.' ]] || exit 1
 done
 common_failure "$cfg" Unsupported --set-language en
 common_failure "$cfg" Unsupported --clear-language
-[[ ! -e "$pkg/Resources/messages.en.json" ]]
-[[ $(find "$pkg/Resources/help" -name '*.txt' | wc -l) == 10 ]]
+[[ ! -e "$pkg/Resources/messages.en.json" ]] || exit 1
+[[ $(find "$pkg/Resources/help" -name '*.txt' | wc -l) -eq 10 ]] || exit 1
 for lang in ja en; do
     if [[ $lang == ja ]]; then export LC_ALL=ja_JP.UTF-8; else export LC_ALL=en_US.UTF-8; fi
     (
@@ -69,7 +69,7 @@ for lang in ja en; do
         # Never capture the suggested account name in logs.
         printf 'artist\n\n' | "$cfg" >/dev/null
         printf 'artist\nNickname\nn\n' | "$cfg" >/dev/null
-        [[ ! -e $XDG_CONFIG_HOME/boombox-tools/config.json ]]
+        [[ ! -e $XDG_CONFIG_HOME/boombox-tools/config.json ]] || exit 1
         printf 'artist\nNickname\ny\n' | "$cfg" >/dev/null
         "$cfg" --preferences | jq -e '.artist_configured and .playlist_album_artist=="Nickname"'
     )
@@ -86,7 +86,7 @@ for lang in ja en; do
         cd "$lang-dir"
         run() { "$bin/boombox-convert" "$@"; }
         run >empty 2>empty.err
-        [[ ! -s empty ]]
+        [[ ! -s empty ]] || exit 1
         grep 'SUMMARY SAVED 0 / EXISTING 0' empty.err
         names='Check names' legacy='Old work/ remains' existing='Review existing audio in converted/'
         if grep -Fq "$legacy" empty.err; then exit 1; fi
@@ -97,8 +97,8 @@ for lang in ja en; do
         run --verbose --dry-run >pre 2>detail
         grep '^PENDING ' detail
         run >out 2>log
-        [[ ! -s out && $(cat converted/1.mp3) == keep ]]
-        [[ $(grep -c '^INFO \[1/1\]' log) -ge 2 ]]
+        [[ ! -s out && $(cat converted/1.mp3) == keep ]] || exit 1
+        [[ $(grep -c '^INFO \[1/1\]' log) -ge 2 ]] || exit 1
         grep -Fx 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' log
         if grep -Eq $'\033|\r' log; then exit 1; fi
         run --quiet >out 2>quiet
@@ -108,15 +108,15 @@ for lang in ja en; do
         # Both names must be checked, even when only one output is new.
         cp 1.flac converted/1.flac
         run --format flac >out 2>names.log
-        [[ ! -s out && $(grep -Fxc "INFO [2/2] $names" names.log) == 1 ]]
-        [[ $(grep -c '^INFO \[1/1\]' names.log) == 2 ]]
+        [[ ! -s out && $(grep -Fxc "INFO [2/2] $names" names.log) == 1 ]] || exit 1
+        [[ $(grep -c '^INFO \[1/1\]' names.log) == 2 ]] || exit 1
         grep -Fx 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' names.log
         grep -Fq "$existing" names.log
         if grep -Fq "$legacy" names.log || grep -Eq $'\033|\r' names.log; then exit 1; fi
         mkdir WoRk
         /usr/bin/script -q tty.log /bin/bash -c 'test -t 2 && "$1" --format flac --dry-run' \
             _ "$bin/boombox-convert" "$lang" </dev/null >/dev/null
-        [[ $(grep -Fc "INFO [2/2] $names" tty.log) == 1 && $(grep -Fc "$legacy" tty.log || :) == 0 ]]
+        [[ $(grep -Fc "INFO [2/2] $names" tty.log) == 1 && $(grep -Fc "$legacy" tty.log || :) == 0 ]] || exit 1
         "$bin/boombox-convert" --events --quiet --format flac --dry-run >events 2>diagnostics
         if grep -Fq "$names" diagnostics; then exit 1; fi
         jq -es '[.[] | select(.type=="progress" and .data.stage=="names") | [.data.completed,.data.total]]
@@ -126,9 +126,19 @@ for lang in ja en; do
         cp 'converted/2 日本 "語".mp3' excluded/only.mp3
         cd excluded
         "$bin/boombox-convert" --events --format flac --dry-run >events 2>diagnostics
-        [[ $(grep -Fxc "INFO [0/0] $names" diagnostics) == 1 ]]
+        [[ $(grep -Fxc "INFO [0/0] $names" diagnostics) == 1 ]] || exit 1
         jq -es '[.[] | select(.type=="progress" and .data.stage=="names") | [.data.completed,.data.total]]
                  == [[0,0]] and .[-1].data.reason=="all_excluded"' events >/dev/null
+        # Human diagnostics belong here, not in the integrity and profile checks.
+        run --format flac --passthrough none 2>lossless.log
+        grep -Fx 'EXCLUDED ./only.mp3 [convert.lossy_to_lossless] MP3 → FLAC' lossless.log
+        head -c "$(( $(stat -f %z only.mp3) - 1 ))" only.mp3 > partial.mp3
+        rc=0
+        run --format aac 2>failure.log || rc=$?
+        [[ $rc == 1 ]] || exit 1
+        grep -Fx 'FAILED [audio.invalid] Decode or length check failed for ./partial.mp3' failure.log
+        grep -Fx 'EXCLUDED ./only.mp3 [convert.mp3_to_aac] MP3 → AAC' failure.log
+        grep -Fx 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 1 / FAILED 1 / PENDING 0' failure.log
     )
 done
 cmp config-en config-ja
@@ -144,7 +154,7 @@ for n in 1 2; do
         show >"list-$lang"
         "$bin/boombox-tracks" --verbose --self-test-catalog "$work/fixture" --playlist Mix >"detail-$lang" 2>"details-$lang"
         cmp "list-$lang" "detail-$lang"
-        [[ $(grep -Fc '] ID 11 /' "details-$lang") == "$n" ]]
+        [[ $(grep -Fc '] ID 11 /' "details-$lang") == "$n" ]] || exit 1
         grep -Fq '{0}' "list-$lang"
     done
     cmp json-ja json-en
@@ -169,7 +179,7 @@ old() {
                 jq -es 'map(select(.type=="result"))|length==1 and
                     .[0].data.status=="failed" and .[0].data.exit_code==2 and .[0].data.artifacts==[]' out >/dev/null
             fi
-            [[ ! -e settings && ! -e output && ! -e converted ]]
+            [[ ! -e settings && ! -e output && ! -e converted ]] || exit 1
         done
     done
 }
@@ -188,5 +198,5 @@ for kind in convert writesd; do
 done
 for arg in --reverse -r -s; do old writesd "$arg"; done
 old writesd --descending --shuffle
-[[ -z $(find . ! -name . ! -name out ! -name err -print) ]]
+[[ -z $(find . ! -name . ! -name out ! -name err -print) ]] || exit 1
 echo 'PASS rejected obsolete and conflicting arguments, including events'

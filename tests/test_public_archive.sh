@@ -117,7 +117,7 @@ for change in custom-scheme receipt-tap sbom-tap sbom-url sbom-identity sbom-lic
     jq --arg k "vasco9244/boombox-tools/$product" --arg sha "$(public_hash "$work/$change/$stem.tar.gz")" \
         '.[$k].bottle.tags.arm64_golden_gate.sha256=$sha' "$work/bottles/$stem.json" > "$work/$change/$stem.json"
     refuse bash scripts/prepare-public-bottle.sh "$work/stage" "$work/$change" "$work/rejected"
-    [[ ! -e $work/rejected ]]
+    [[ ! -e $work/rejected ]] || exit 1
 done
 
 # The full accepted delivery is private. Final bytes are identical to the
@@ -136,7 +136,7 @@ case "$1 $2" in
     'rev-list -1') echo "$TEST_MAIN ${TEST_PARENTS:-$TEST_TAG}" ;;
     'diff-tree -r') printf '%s\n' "${TEST_PATHS:-Formula/boombox-tools.rb}" ;;
     'ls-tree '*) printf '%s blob %s\tFormula/boombox-tools.rb\n' "${TEST_MODE:-100644}" "$TEST_TAG" ;;
-    'cat-file blob') [[ $3 == "$TEST_MAIN:Formula/boombox-tools.rb" ]]; cat "$TEST_FORMULA" ;;
+    'cat-file blob') [[ $3 == "$TEST_MAIN:Formula/boombox-tools.rb" ]] || exit 1; cat "$TEST_FORMULA" ;;
     *) exit 2 ;;
 esac
 GIT
@@ -157,10 +157,10 @@ refuse promote "$work/accepted.json" "$work/promoted"
 for change in '.bottle_sha256="different"' '.commit="other"' '.manual="pending"' '.checks |= del(.[0])' '.checks |= del(.[1])' '.checks |= del(.[2])'; do
     jq "$change" "$work/accepted.json" > "$work/wrong.json"
     refuse promote "$work/wrong.json" "$work/rejected"
-    [[ ! -e $work/rejected ]]
+    [[ ! -e $work/rejected ]] || exit 1
 done
 TEST_MAIN=other refuse promote "$work/accepted.json" "$work/rejected"
-[[ ! -e $work/rejected ]]
+[[ ! -e $work/rejected ]] || exit 1
 
 # Owner review is a separate path. A reviewed commit may be the final
 # commit itself. Exercise the actual delivery gate, including private proof.
@@ -183,7 +183,7 @@ for change in 'del(.review)' 'del(.method)' '.method="unknown"' '.version="0.0.0
     '.revalidation.upgrade="failed"' 'del(.revalidation.virtual_media)' '.untested=[]'; do
     jq "$change" "$work/reviewed.json" > "$work/wrong.json"
     refuse promote "$work/wrong.json" "$work/rejected"
-    [[ ! -e $work/rejected ]]
+    [[ ! -e $work/rejected ]] || exit 1
 done
 mv "$work/review.md" "$work/proof"
 refuse promote "$work/reviewed.json" "$work/rejected"
@@ -195,7 +195,7 @@ for change in 'del(.regression)' 'del(.regression.results[-1])' '.regression.res
     '.regression.results[-1].status="FAIL"' 'del(.suites[0])'; do
     jq "$change" "$work/ci.json" > "$work/stage/verification.json"
     refuse promote "$work/accepted.json" "$work/rejected"
-    [[ ! -e $work/rejected ]]
+    [[ ! -e $work/rejected ]] || exit 1
 done
 jq '.automated="failed"' "$work/ci.json" > "$work/stage/verification.json"
 refuse promote "$work/accepted.json" "$work/rejected"
@@ -219,7 +219,7 @@ TEST_PATHS=$'Formula/boombox-tools.rb\nREADME.md' refuse retry "$work/rejected"
 TEST_MODE=100755 refuse retry "$work/rejected"
 TEST_MODE=120000 refuse retry "$work/rejected"
 TEST_FORMULA="$work/good-recipe" refuse retry "$work/rejected"
-[[ ! -e $work/rejected ]]
+[[ ! -e $work/rejected ]] || exit 1
 retry "$work/rechecked"
 diff -qr "$work/promoted" "$work/rechecked"
 accepted_stage="$work/by-review" retry "$work/rechecked-review"
@@ -244,7 +244,7 @@ tar -xpf "$work/ready/$stem.tar.gz" -C "$work/tampered"
 entries=("$work/tampered/$product/$version/libexec/bin/"*)
 entry=${entries[0]}
 mode=$(stat -f %Lp "$entry")
-[[ $mode == 755 ]]
+[[ $mode == 755 ]] || exit 1
 chmod 700 "$entry"
 bash packaging/create-public-archive.sh "$work/changed-mode.tgz" "$work/tampered" "$product/$version"
 refuse audit "$work/changed-mode.tgz"

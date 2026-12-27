@@ -14,9 +14,17 @@ run() {
     shift 5
     local excluded=0
     if [[ ( $dir == mixed || $dir == full ) && ${2:-} == aac ]]; then excluded=2; fi
-    (cd "$dir" && "$cli" "$@") > "$dir.log" 2>&1 || rc=$?
-    [[ $rc == "$code" && -z $(find "$dir" -name '.boombox-*' -print) ]]
-    grep -Fx "SUMMARY SAVED ${saved} / EXISTING ${kept} / EXCLUDED ${excluded} / FAILED ${failed} / PENDING 0" "$dir.log"
+    (cd "$dir" && "$cli" --events "$@") > "$dir.events" 2> "$dir.log" || rc=$?
+    [[ $rc == "$code" && -z $(find "$dir" -name '.boombox-*' -print) ]] || exit 1
+    jq -es --argjson rc "$code" --argjson saved "$saved" --argjson kept "$kept" \
+        --argjson failed "$failed" --argjson excluded "$excluded" '
+        ({saved:$saved,existing:$kept,excluded:$excluded,failed:$failed} |
+            with_entries(select(.value>0))) as $expected |
+        (.[-1] | .type=="result" and .data.exit_code==$rc and .data.counts==$expected and
+            (.data.artifacts | length)==$saved and all(.data.artifacts[]; .verified==true)) and
+        ([.[] | select(.type=="item_finished") | .data.state] |
+            group_by(.) | map({key:.[0],value:length}) | from_entries)==$expected
+    ' "$dir.events" >/dev/null
 }
 
 # A demuxer can reach clean EOF at a packet boundary despite an intact index.
@@ -45,16 +53,20 @@ shasum -a 256 mixed/*.* mixed/converted/* > before
 run mixed 1 4 1 8
 cmp mixed/untagged.mp3 mixed/converted/untagged.mp3
 cmp mixed/tiny.mp3 mixed/converted/tiny.mp3
-[[ -s mixed/converted/short.mp3 && -s mixed/converted/ok.mp3 ]]
+[[ -s mixed/converted/short.mp3 && -s mixed/converted/ok.mp3 ]] || exit 1
 # Even inputs outside the requested output format must pass integrity checks.
 run mixed 1 2 1 8 --format aac
-[[ $(grep -c '^ERROR \[audio.invalid\].*\.mp3$' mixed.log) == 4 ]]
-[[ $(grep -c '^EXCLUDE .*\[convert.mp3_to_aac\]' mixed.log) == 2 ]]
-for f in cut-vbr cut-cbr partial-vbr partial-cbr; do
-    grep -F "[audio.invalid]" mixed.log | grep -F "./$f.mp3"
-done
+jq -es '
+    def inputs($state;$code):
+        [.[] | select(.type=="item_finished") | .data |
+         select(.state==$state and .reason_code==$code) | .source | split("/")[-1]] | sort;
+    (inputs("failed";"audio.invalid") | map(select(endswith(".mp3"))))==
+        ["cut-cbr.mp3","cut-vbr.mp3","partial-cbr.mp3","partial-vbr.mp3"] and
+    inputs("excluded";"convert.mp3_to_aac")==["tiny.mp3","untagged.mp3"]
+' mixed.events >/dev/null
+[[ ! -e mixed/converted/tiny.m4a && ! -e mixed/converted/untagged.m4a ]] || exit 1
 cmp mixed/short.m4a mixed/converted/short.m4a
-[[ -s mixed/converted/ok.m4a && -z $(find mixed/converted \( -name 'cut-*' -o -name 'partial-*' \) -print) ]]
+[[ -s mixed/converted/ok.m4a && -z $(find mixed/converted \( -name 'cut-*' -o -name 'partial-*' \) -print) ]] || exit 1
 shasum -a 256 -c before
 run full 0 4 0 0
 run full 0 2 0 0 --format aac
@@ -83,17 +95,17 @@ for name in single multi; do
 done
 shasum -a 256 fragments/*.m4a > fragments.sha
 run fragments 1 2 0 2 --format aac
-[[ $(grep -c 'mdat size' fragments.log) == 2 ]]
+[[ $(grep -c 'mdat size' fragments.log) == 2 ]] || exit 1
 run fragments 1 2 0 2
-[[ $(grep -c 'mdat size' fragments.log) == 2 ]]
+[[ $(grep -c 'mdat size' fragments.log) == 2 ]] || exit 1
 for name in single multi; do
     cmp "fragments/$name.m4a" "fragments/converted/$name.m4a"
-    [[ -s "fragments/converted/$name.mp3" ]]
+    [[ -s "fragments/converted/$name.mp3" ]] || exit 1
 done
 shasum -a 256 fragments/converted/* >> fragments.sha
 run fragments 1 0 2 2 --format aac
 run fragments 1 0 2 2
-[[ -z $(find fragments/converted -name 'cut-*' -print) ]]
+[[ -z $(find fragments/converted -name 'cut-*' -print) ]] || exit 1
 shasum -a 256 -c fragments.sha
 echo 'PASS fragmented AAC, single and later mdat cuts, both modes, continuation and retry'
 
@@ -127,7 +139,7 @@ printf '\000\000\000\001mdat\000' >> boxes/partial.m4a
 shasum -a 256 boxes/*.m4a > boxes.sha
 run boxes 1 3 0 4 --format aac
 for name in extended eof nested; do cmp "boxes/$name.m4a" "boxes/converted/$name.m4a"; done
-for name in overrun overflow undersized partial; do [[ ! -e "boxes/converted/$name.m4a" ]]; done
+for name in overrun overflow undersized partial; do [[ ! -e "boxes/converted/$name.m4a" ]] || exit 1; done
 shasum -a 256 -c boxes.sha
 echo 'PASS extended and EOF sizes, embedded marker, one-byte overrun, UInt64 overflow, short headers'
 
@@ -149,8 +161,8 @@ for f in rates/*.flac; do
     declared=$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,duration_ts -of json "$m4a" |
         jq -er --arg rate "$out" '.streams[0] | select(.sample_rate==$rate) | .duration_ts')
     bytes=$(media -i "$m4a" -map 0:a:0 -f f32le - | wc -c)
-    (( bytes == declared * 8 ))
-    (( declared == frames*out/hz || declared == (frames*out+hz-1)/hz ))
+    (( bytes == declared * 8 )) || exit 1
+    (( declared == frames*out/hz || declared == (frames*out+hz-1)/hz )) || exit 1
     echo "PASS $hz Hz $frames -> $out Hz $declared frames"
 done
 shasum -a 256 -c rates.sha
@@ -184,7 +196,7 @@ for hz in 96000 192000; do
         mkdir "$dir"
         cp "rates/$hz-$((hz+1)).flac" "$dir/in.flac"
         BOOMBOX_TOOLS_PATH="$work/hooks:$PATH" FAULT=$fault run "$dir" 1 0 0 1 --format aac
-        [[ ! -e "$dir/converted/in.m4a" ]]
+        [[ ! -e "$dir/converted/in.m4a" ]] || exit 1
         if [[ $fault == duration ]]; then
             grep -Fq 'AAC format or length check failed' "$dir.log"
         else

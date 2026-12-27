@@ -81,13 +81,13 @@ case "$name" in
     exfat)
         source "$here/image_identity.sh"
         volume=BB$(/usr/bin/uuidgen | cut -c1-8)
-        [[ $volume =~ ^BB[A-F0-9]{8}$ ]]
+        [[ $volume =~ ^BB[A-F0-9]{8}$ ]] || exit 1
         card_image="$work/card.dmg"
         card="$work/mount"
         stage create-exfat
         /usr/bin/hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname "$volume" "$card_image" ||
             blocked 'Cannot create exFAT image'
-        [[ -f $card_image && ! -L $card_image && ! -e $card && ! -L $card ]]
+        [[ -f $card_image && ! -L $card_image && ! -e $card && ! -L $card ]] || exit 1
         stage attach-exfat
         attach_attempted=1
         /usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$card" "$card_image" ||

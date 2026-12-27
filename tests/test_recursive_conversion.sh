@@ -79,7 +79,7 @@ fi
 grep -Fxq 'SUMMARY SAVED 0 / EXISTING 12 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$work/repeat.log" || fail 'repeat run did not skip every existing output'
 grep -Fq 'Nothing new saved' "$work/repeat.log"
 grep -Fxq '(cd ./converted && boombox-writesd --dry-run)' "$work/repeat.log"
-[[ ! -e "$tree/converted/converted" && ! -e "$tree/converted/converted/work" ]]
+[[ ! -e "$tree/converted/converted" && ! -e "$tree/converted/converted/work" ]] || exit 1
 index=0
 for input in "${inputs[@]}"; do
     cmp "$work/backups/$index.mp3" "$tree/converted/${input%.*}.mp3"
@@ -155,17 +155,17 @@ for name in work Work WORK; do
         grep -Fq "converted/$name/Album/01.mp3" plan
         "$cli" --events --dry-run >events
         jq -se '.[-1].data.counts.planned==1' events
-        [[ ! -e converted ]]
+        [[ ! -e converted ]] || exit 1
         "$cli" --events >saved
         jq -se '.[-1].data.counts.saved==1' saved
         file="converted/$name/Album/01.mp3"
-        [[ -s $file ]]
+        [[ -s $file ]] || exit 1
         cp "$file" before
         "$cli" 2>repeat
         grep -Fq "EXISTING 1" repeat
         cmp before "$file"
         cmp "$work/seed/sample.flac" "$name/Album/01.flac"
-        [[ ! -e converted/converted ]]
+        [[ ! -e converted/converted ]] || exit 1
     )
 done
 printf 'not an audio file\n' > "$work/bad-input"

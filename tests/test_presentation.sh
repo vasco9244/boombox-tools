@@ -8,9 +8,17 @@ cd "$tmp"
 cat > main.swift <<'SWIFT'
 import Foundation
 for count in [2,3] {
+    var lines = [String]()
     TrackResults.stoppedRecording(targets:Array(1...count),width:3,saved:[1],verified:[],
         skipped:0,stopped:2,cancelled:false,uncertain:false,samples:false,
-        details:"details",session:"session.json",report:{ print($0) })
+        details:"details",session:"session.json",report:{ lines.append($0) })
+    // Count per scenario: a duplicate must never mask a missing hint elsewhere.
+    let hint = "INFO Check the cause. Preview with --dry-run --resume before resuming full recording with --resume. Session: session.json"
+    guard lines.filter({ $0.contains("--resume") }) == [hint] else {
+        fputs("Expected one retry hint for \(count) tracks\n", stderr)
+        exit(1)
+    }
+    lines.forEach { print($0) }
 }
 for uncertain in [true,false] {
     TrackResults.stoppedRecording(targets:[1,2,3,4],width:3,saved:[2],verified:[1],
@@ -43,7 +51,6 @@ for pending in 0 1; do
     grep -Fx "SUMMARY SAVED 1 / VERIFIED 0 / EXCLUDED 0 / FAILED 1 / PENDING $pending" "$file"
 done
 grep -Fx 'INFO SAVED [001] / PENDING [003]' "$file"
-[[ $(grep -c 'Check the cause.*--dry-run --resume.*Session: session.json' "$file") == 2 ]]
 grep -F 'WARN Save status uncertain' "$file"
 for state in INTERRUPTED UNCONFIRMED; do
     grep -Fx "SUMMARY SAVED 1 / VERIFIED 1 / EXCLUDED 1 / FAILED 0 / PENDING 1 / $state 1" "$file"

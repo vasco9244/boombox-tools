@@ -12,11 +12,11 @@ export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/config"
 reject() { if "$@" >failed 2>&1; then echo "Unexpected success $*" >&2; exit 1; fi; }
 check() { /usr/bin/jq -e "$1" >/dev/null; }
 path=$("$config" --path)
-[[ $path == "$XDG_CONFIG_HOME/boombox-tools/config.json" && ! -e "$XDG_CONFIG_HOME" ]]
-[[ $(XDG_CONFIG_HOME=relative "$config" --path) == "$HOME/.config/boombox-tools/config.json" ]]
+[[ $path == "$XDG_CONFIG_HOME/boombox-tools/config.json" && ! -e "$XDG_CONFIG_HOME" ]] || exit 1
+[[ $(XDG_CONFIG_HOME=relative "$config" --path) == "$HOME/.config/boombox-tools/config.json" ]] || exit 1
 "$resolver" resolve convert | check '.format=="mp3" and .quality=="V0" and .volume=="SCR-B2" and .order=="ascending"'
 "$config" --list
-[[ ! -e "$XDG_CONFIG_HOME" ]]
+[[ ! -e "$XDG_CONFIG_HOME" ]] || exit 1
 cat > import.json <<'EOF'
 {"schema_version":1,"default_profile":"One","profiles":{
 "One":{"format":"mp3","order":"shuffle","layout":"flat","volume":"TEST","volume_uuid":"12345678-1234-1234-1234-123456781234"},
@@ -87,7 +87,7 @@ media -f lavfi -i sine=r=48000:d=1 -c:a flac mix/C.flac
     grep -Fq 'MP3, AAC, ALAC, FLAC' plan
     "$convert" --events --format mp3 --copy-only >events
     for f in low.m4a A.m4a B.mp3 C.flac; do cmp "$f" "converted/$f"; done
-    [[ ! -e converted/high.m4a ]]
+    [[ ! -e converted/high.m4a ]] || exit 1
     jq -se '.[-1].data.counts.saved==4 and .[-1].data.counts.excluded==1' events >/dev/null
     echo 'PASS interactive copy-only, switching, cancellation and four unchanged formats'
 )
@@ -103,7 +103,7 @@ media -f lavfi -i sine=r=48000:d=1 -c:a flac mix/C.flac
     args=(--format mp3 --passthrough aac,flac --channels preserve --max-bitrate 192 --max-sample-rate 48000 --max-bit-depth 24)
     "$convert" --profile "$name" --bitrate 128 "${args[@]}" >out 2>log
     cmp C.flac converted/C.flac
-    [[ ! -s out && ! -e UNEXPECTED ]]
+    [[ ! -s out && ! -e UNEXPECTED ]] || exit 1
     quoted=$(jq -rn --arg n "$name" '$n | @sh')
     grep -Fxq "(cd ./converted && boombox-writesd --dry-run --profile $quoted ${args[*]})" log
     "$resolver" resolve writesd --dry-run --profile "$name" "${args[@]}" |
@@ -125,14 +125,23 @@ shasum -a 256 -c before)
 for target in alac flac; do
     mkdir "$target"
     cp mix/{A.m4a,B.mp3,C.flac,low.m4a} "$target/"
-    (cd "$target"; "$convert" --format "$target" --passthrough none 2>log
-    [[ $(grep -c '^EXCLUDE .*convert.lossy_to_lossless' log) == 2 ]]
-    [[ ! -e converted/A.m4a && ! -e converted/A.flac && ! -e converted/B.flac && ! -e converted/B.m4a ]]
-    if [[ $target == flac ]]; then [[ -s converted/low.flac ]]; else [[ -s converted/C.m4a ]]; fi)
+    (cd "$target"; "$convert" --events --format "$target" --passthrough none >events 2>log
+    jq -es '
+        (.[-1] | .type=="result" and .data.exit_code==0 and
+         .data.counts=={saved:2,excluded:2} and (.data.artifacts|length)==2 and
+         all(.data.artifacts[]; .verified==true)) and
+        ([.[] | select(.type=="item_finished") | .data |
+         select(.state=="excluded" and .reason_code=="convert.lossy_to_lossless") |
+         .source | split("/")[-1]] | sort)==["A.m4a","B.mp3"]
+    ' events >/dev/null
+    [[ ! -e converted/A.m4a && ! -e converted/A.flac && ! -e converted/B.flac && ! -e converted/B.m4a ]] || exit 1
+    ext=flac
+    if [[ $target == alac ]]; then ext=m4a; fi
+    [[ -s converted/low.$ext && -s converted/C.$ext ]] || exit 1)
 done
 mkdir collision
 cp mix/B.mp3 collision/song.mp3; cp mix/C.flac collision/song.flac
-(cd collision; "$convert" --format alac --passthrough none; [[ -s converted/song.m4a ]])
+(cd collision; "$convert" --format alac --passthrough none; [[ -s converted/song.m4a ]] || exit 1)
 mkdir cbr capped passthrough
 cp mix/{B.mp3,C.flac} cbr/
 media -f lavfi -i sine=r=48000:d=1 -c:a libmp3lame -b:a 128k cbr/quiet.mp3
@@ -141,10 +150,10 @@ cp cbr/*.mp3 capped/; cp cbr/*.mp3 passthrough/
 ffprobe -v error -show_streams -of json converted/C.mp3 | check '.streams[0].bit_rate=="192000"')
 (cd capped; "$convert" --profile One --bitrate 192 --max-bitrate 192; cmp quiet.mp3 converted/quiet.mp3
 ffprobe -v error -show_streams -of json converted/B.mp3 | check '.streams[0].bit_rate=="192000"')
-(cd passthrough; "$convert" --copy-only --max-bitrate 192; cmp quiet.mp3 converted/quiet.mp3; [[ ! -e converted/B.mp3 ]])
+(cd passthrough; "$convert" --copy-only --max-bitrate 192; cmp quiet.mp3 converted/quiet.mp3; [[ ! -e converted/B.mp3 ]] || exit 1)
 mkdir channels
 media -f lavfi -i 'sine=d=1,pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0' -c:a flac channels/six.flac
-(cd channels; "$convert" --channels exclude; [[ ! -e converted/six.flac ]]
+(cd channels; "$convert" --channels exclude; [[ ! -e converted/six.flac ]] || exit 1
 "$convert" --channels preserve; cmp six.flac converted/six.flac
 "$convert" --format alac --channels stereo
 ffprobe -v error -show_streams -of json converted/six.m4a | check '.streams[0]|.channels==2 and .duration_ts==44100')
@@ -165,7 +174,7 @@ mkdir fat-source fat-target
     if copy_tree "$PWD/fat-source" "$PWD/fat-target" ascending 2>size.log; then exit 1; fi
     grep -F '[media.file_size]' size.log
 )
-[[ ! -e fat-target/long.mp3 ]]
+[[ ! -e fat-target/long.mp3 ]] || exit 1
 echo 'PASS FAT boundary before copy'
 
 mkdir caponly
@@ -201,9 +210,9 @@ cp target/noise.flac vbr/
 (cd vbr; reject "$convert" --max-bitrate 32
  grep -Fq '[audio.bitrate]' failed
  grep -Fq 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 0 / FAILED 1 / PENDING 0' failed
- [[ ! -e converted/noise.mp3 ]])
+ [[ ! -e converted/noise.mp3 ]] || exit 1)
 (cd small-aac; reject "$convert" --format aac --max-bitrate 192
- [[ ! -e converted/song.m4a ]]
+ [[ ! -e converted/song.m4a ]] || exit 1
  "$convert" --format aac --copy-only --max-bitrate 192 2>plan.log
- grep -Fq '[audio.bitrate]' plan.log; [[ ! -e converted/song.m4a ]])
+ grep -Fq '[audio.bitrate]' plan.log; [[ ! -e converted/song.m4a ]] || exit 1)
 echo 'PASS contradictory rates, actual VBR ceiling, AAC target and copy-only'

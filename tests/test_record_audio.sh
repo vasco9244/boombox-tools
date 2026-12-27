@@ -37,9 +37,9 @@ compare_audio() {
 catalog Over Safe Positive Negative Bounds One Tail
 record --output full --playlist Fixture 2>full.log
 grep -F '001 Reducing all channels by 1.897127 dB' full.log
-[[ $(grep -c 'prevent clipping' full.log) == 5 ]]
-[[ $(grep -c 'PCM verified' full/record-details-*.log) == 7 ]]
-[[ $(grep -c '^peak=.*gain=' full/record-details-*.log) == 7 ]]
+[[ $(grep -c 'prevent clipping' full.log) == 5 ]] || exit 1
+[[ $(grep -c 'PCM verified' full/record-details-*.log) == 7 ]] || exit 1
+[[ $(grep -c '^peak=.*gain=' full/record-details-*.log) == 7 ]] || exit 1
 jq -e '.completed|length==7' full/.playlist-C1.json
 compare_audio 'full/001 Over.m4a' Over 48000 reduce
 compare_audio 'full/002 Safe.m4a' Safe 44100 unity
@@ -53,11 +53,11 @@ for opt in --test '--seconds 1'; do
     dir="$opt-take"
     # shellcheck disable=SC2086
     record $opt --output "./$dir" --playlist Fixture 2>sample.log
-    [[ ! -e ./"$dir"/playlist-C1.m3u8 ]]
+    [[ ! -e ./"$dir"/playlist-C1.m3u8 ]] || exit 1
     compare_audio ./"$dir"/.boombox-record-*/'001 Over.m4a' Over 48000 reduce
     record --resume ./"$dir"/record-session-*.json 2>resume.log
     compare_audio ./"$dir"/'001 Over.m4a' Over 48000 reduce
-    [[ $(grep -c 'PCM verified' ./"$dir"/record-details-*.log) == 2 ]]
+    [[ $(grep -c 'PCM verified' ./"$dir"/record-details-*.log) == 2 ]] || exit 1
     jq -e '.completed["001"].filename=="001 Over.m4a"' ./"$dir"/.playlist-C1.json
 done
 
@@ -93,7 +93,7 @@ for fault in Silent Tiny Nan Infinite Empty Broken mismatch interrupt; do
     rc=0
     FAULT=$fault BOOMBOX_TOOLS_PATH="$PWD/mock:$PATH" record --output "$fault" --playlist Fixture 2>failure.log || rc=$?
     if [[ $rc != "$expected" ]]; then cat failure.log; exit 1; fi
-    [[ -s "$fault/001 Safe.m4a" && ! -e "$fault/002 $label.m4a" ]]
+    [[ -s "$fault/001 Safe.m4a" && ! -e "$fault/002 $label.m4a" ]] || exit 1
     cmp "catalog/$label.caf" "$fault"/.boombox-record-*/raw/002.caf
     jq -e '(.finished|keys)==["001"] and .pending==null' "$fault"/record-session-*.json >/dev/null
     jq -e '[.completed[].filename]==["001 Safe.m4a"]' "$fault/.playlist-C1.json"
@@ -130,7 +130,7 @@ ffmpeg -v error -nostdin -i 'full/001 Over.m4a' -i cover.png -map 0:a -map 1:v -
         .format.tags | .title=="Over" and .artist=="Fixture" and .album=="Range" and .track=="1/7" and .disc=="1/1" and .compilation=="1" and .album_artist=="Various Artists"' >/dev/null
     ffmpeg -v error -xerror -nostdin -i "$mp3" -map 0:v:0 -c:v copy -frames:v 1 -f image2pipe - | cmp - ../cover.png
     ffmpeg -v error -xerror -nostdin -i "$mp3" -map 0:a:0 -f s16le - >decoded
-    [[ $(wc -c <decoded) -eq $((12000*2*2)) ]]
+    [[ $(wc -c <decoded) -eq $((12000*2*2)) ]] || exit 1
 )
 echo 'PASS MP3 source, decode, duration, numbering, tags and cover'
 bash "$root/tests/record_failure.sh"

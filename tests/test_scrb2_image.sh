@@ -3,14 +3,14 @@
 set -euo pipefail
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
-    --playlist) [[ $# == 4 ]]; audio=$(cd "$3" && pwd -P); out=$4 ;;
-    --collisions|--events) [[ $# == 3 ]]; out=$3 ;;
+    --playlist) [[ $# == 4 ]] || exit 1; audio=$(cd "$3" && pwd -P); out=$4 ;;
+    --collisions|--events) [[ $# == 3 ]] || exit 1; out=$3 ;;
     *) fail 'usage: --collisions WRITE NEW_EVIDENCE | --playlist WRITE MP3_DIRECTORY NEW_EVIDENCE' ;;
 esac
 mode=$1
 cli=$2
 here=$(cd "$(dirname "$0")" && pwd -P)
-[[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]]
+[[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]] || exit 1
 volume=BB$(/usr/bin/uuidgen | cut -c1-8)
 [[ $volume =~ ^BB[A-F0-9]{8}$ ]] || fail 'invalid temporary volume name'
 card=/Volumes/$volume
@@ -415,14 +415,14 @@ printf 'REGISTER\n' | "$cfg" --register Capped
 (cd capped; "${real_cli%/*}/boombox-convert" --profile Capped
  cd converted; [[ -s f.mp3 && -s a.mp3 ]]
  "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/same-profile.log" 2>&1
- [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]]
+ [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]] || exit 1
  cp ../a.m4a extra.m4a
  "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/extra.log" 2>&1
  grep -Eq 'EXCLUDE .*audio.bitrate.*extra.m4a' "$out/extra.log"
- [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]])
+ [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]] || exit 1)
 echo 'PASS measured rates on converted files and exclusions on the same registered profile'
 plan --format aac; plan --format alac; plan --format flac
-for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/$format.log") == 1 ]]; done
+for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/$format.log") == 1 ]] || exit 1; done
 grep -q '^PLAN .*two.m4a' "$out/aac.log"
 grep -q '^PLAN .*three.m4a' "$out/alac.log"
 grep -q '^PLAN .*four.flac' "$out/flac.log"
@@ -440,7 +440,7 @@ plan --profile Mix
 # The preview is human-readable. Verify the resolved layout and every actual target.
 "$cfg" --events --resolve --for writesd --profile Mix | jq -se 'any(.. | objects; .layout?=="flat")' >/dev/null
 grep -Fq 'INFO Layout flat' "$out/Mix.log"
-[[ $(grep -c '^PLAN ' "$out/Mix.log") == 3 ]]
+[[ $(grep -c '^PLAN ' "$out/Mix.log") == 3 ]] || exit 1
 for n in 001 002 003; do
     grep -F " → $card/$n " "$out/Mix.log" | grep -Eq '/[0-9]{3} [^/]+$'
 done
@@ -462,7 +462,7 @@ mkdir -p many/A many/B
 for ((i=1;i<200;i++)); do cp "$work/old.mp3" "many/A/$i.mp3"; done
 verify_card
 (cd many; "$cli" --volume "$volume" --dry-run --shuffle) > "$out/199.log" 2>&1
-[[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]]
+[[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]] || exit 1
 cp "$work/sentinel.mp3" many/B/1.mp3
 run_cli "$input/many" two-hundred approve --shuffle
 verify_card

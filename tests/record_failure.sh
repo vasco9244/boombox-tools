@@ -6,7 +6,7 @@ if [[ $# == 0 ]]; then
     dest=$(mktemp -d "${TMPDIR:-/tmp}/record-failure.XXXXXXXX")
     trap 'rm -rf -- "$dest"' EXIT
 else
-    [[ $# == 1 && $1 == /* && ! -e $1 ]]
+    [[ $# == 1 && $1 == /* && ! -e $1 ]] || exit 1
     dest=$1
     mkdir "$dest"
 fi
@@ -42,7 +42,7 @@ for n in 2 3; do
     first="$dir/out/001 Track1.m4a"
     stat -f '%d:%i:%m:%z' "$first" >"$dir/first"
     cmp fx/Test.m4a "$first"
-    [[ ! -e "$dir/out/002 Track2.m4a" && ! -e "$dir/out/003 Track3.m4a" ]]
+    [[ ! -e "$dir/out/002 Track2.m4a" && ! -e "$dir/out/003 Track3.m4a" ]] || exit 1
     jq -e '(.finished|keys)==["001"] and .pending==null' "$journal" >/dev/null
     cut -f1,2 "$tsv" | cmp - <(printf 'number\tstatus\n001\tRECORD\n002\tERROR\n')
     cp "$journal" "$dir/failed.json"
@@ -86,5 +86,5 @@ call 1 take --test --album-id "$album" --output "$dir/out"
 grep -Fx 'TEST Play 001' "$dir/take.err"
 jq -se '.[-1].data.counts.failed==1' "$dir/take.out"
 jq -e '.finished=={} and .pending==null' "$dir/out"/record-session-*.json >/dev/null
-[[ -z $(find "$dir/out" -type f -name '*.m4a' -print) ]]
+[[ -z $(find "$dir/out" -type f -name '*.m4a' -print) ]] || exit 1
 echo 'PASS failed capture never saved as a sample'

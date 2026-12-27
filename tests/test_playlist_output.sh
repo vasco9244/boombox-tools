@@ -11,7 +11,7 @@ work=$(cd "$work" && pwd -P)
 evidence=
 if [[ $# == 2 && $1 == --evidence ]]; then
     evidence=$2
-    [[ $evidence == /* && ! -e $evidence && ! -L $evidence ]]
+    [[ $evidence == /* && ! -e $evidence && ! -L $evidence ]] || exit 1
 elif [[ $# != 0 ]]; then exit 2; fi
 cd "$work"
 export XDG_CONFIG_HOME="$work/config"
@@ -183,9 +183,9 @@ normal record absent --from 3
 reject_record_options() {
     local rc=0
     call record "$@" >invalid.out 2>invalid.err || rc=$?
-    [[ $rc == 2 && ! -s invalid.out && ! -e ./--dry-run ]]
+    [[ $rc == 2 && ! -s invalid.out && ! -e ./--dry-run ]] || exit 1
     grep -q 'ERROR' invalid.err
-    [[ -z $(grep -E 'TEST Play|SUMMARY SAVED' invalid.err) ]]
+    [[ -z $(grep -E 'TEST Play|SUMMARY SAVED' invalid.err) ]] || exit 1
 }
 for flags in '--test --limit 2' '--limit 2 --test' '--test --seconds 3' '--seconds 3 --test' \
              '--limit 2 --limit 1' '--seconds 3 --seconds 4' '--from 2 --from 1'; do
@@ -200,20 +200,20 @@ reject_record_options --resume missing --from 1
 reject_record_options --resume missing --test
 for flags in '--test' '--limit 1 --test --seconds 10' '--seconds 10 --test --limit 1'; do
     call record --dry-run $flags --playlist-id B3 >test-plan
-    [[ $(grep -c ' PENDING ' test-plan) == 1 ]]
+    [[ $(grep -c ' PENDING ' test-plan) == 1 ]] || exit 1
     grep -q '^001 PENDING ' test-plan
 done
 call record --dry-run --from 2 --test --playlist-id B3 >test-plan
-[[ $(grep -c ' PENDING ' test-plan) == 1 ]]
+[[ $(grep -c ' PENDING ' test-plan) == 1 ]] || exit 1
 grep -q '^002 PENDING ' test-plan
 for flags in '--seconds 3 --limit 2' '--limit 2 --seconds 3'; do
     call record --dry-run $flags --playlist-id B3 >test-plan
-    [[ $(grep -c ' PENDING ' test-plan) == 2 ]]
+    [[ $(grep -c ' PENDING ' test-plan) == 2 ]] || exit 1
 done
 pass 'record preview shape, conflicting options in both orders, misplaced --dry-run, resume restrictions'
 for flag in --test '--seconds 1'; do
     normal record samples $flag
-    [[ ! -e samples/$list && ! -e samples/$state ]]
+    [[ ! -e samples/$list && ! -e samples/$state ]] || exit 1
 done
 normal export clean
 cp "clean/$state" clean-state

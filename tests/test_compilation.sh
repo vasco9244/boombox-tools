@@ -95,8 +95,8 @@ for lang in ja en; do
     if [[ $lang == en ]]; then export LANG=en_US.UTF-8; fi
     rc=0
     "$bin/boombox-export" --self-test-catalog "$work/fixtures" --playlist-id AB --output layouts 2>layout.log || rc=$?
-    [[ $rc == 1 && $(grep -Ec '^00[24] FAILED .*mdta' layout.log) == 2 ]]
-    [[ ! -e 'layouts/002 Moon.m4a' && ! -e 'layouts/004 Moon.m4a' && ! -e layouts/.playlist-AB.copies.json ]]
+    [[ $rc == 1 && $(grep -Ec '^00[24] FAILED .*mdta' layout.log) == 2 ]] || exit 1
+    [[ ! -e 'layouts/002 Moon.m4a' && ! -e 'layouts/004 Moon.m4a' && ! -e layouts/.playlist-AB.copies.json ]] || exit 1
     jq -e '(.completed|keys)==["001","003"]' layouts/.playlist-AB.json >/dev/null
     if [[ $lang == ja ]]; then
         shasum -a 256 layouts/*.m4a layouts/.playlist-AB.json > kept

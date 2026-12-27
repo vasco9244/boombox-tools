@@ -51,7 +51,12 @@ run_case() {
             (.stage!="" and .reason!="" and .untested!="" and .retry!="") end)
     ' "$report/summary.json" >/dev/null
     grep -q '^test_independent.sh ' "$id/called"
-    if bash tests/regression.sh verify "$report"; then [[ $rc == 0 ]]; else [[ $rc != 0 ]]; fi
+    local verified=0
+    bash tests/regression.sh verify "$report" || verified=$?
+    if (( (rc == 0) != (verified == 0) )); then
+        echo "$id: run exit=$rc, verify exit=$verified" >&2
+        exit 1
+    fi
     printf 'PASS %s exit=%s ' "$id" "$rc"
     jq -c '{status,checks,suites,eligible}' "$report/summary.json"
 }
@@ -75,7 +80,7 @@ run_case mixed 1 1 1 'aac48000 exfat' test_aac.sh
 run_case partial_error 1 0 1 aac44100 crash
 run_case recovered 0 0 0 '' ''
 cmp normal/called recovered/called
-[[ $(wc -l < recovered/called) -eq 4 ]]
+[[ $(wc -l < recovered/called) -eq 4 ]] || exit 1
 cp "$report/results.jsonl" saved
 for change in 'del(.[-1])' '.+[.[-1]]' '.[0].cleanup="FAIL"' '.[-1].exit=124'; do
     jq -sc "$change | .[]" saved > "$report/results.jsonl"
@@ -108,7 +113,7 @@ case $1 in
         jq -n --arg img "$(<"$TMPDIR/attached")" --arg m "$(<"$TMPDIR/mount-name")" '
           {images:[{"image-path":$img,"system-entities":[{"dev-entry":"/dev/disk991s1","mount-point":$m}]}]}' ;;
     detach)
-        [[ $3 == /dev/disk991s1 ]]
+        [[ $3 == /dev/disk991s1 ]] || exit 1
         echo "$3" >> "$TMPDIR/detached"
         [[ $FAULT != detach ]] || exit 1
         rm "$TMPDIR/attached" ;;
@@ -129,11 +134,11 @@ for fault in create attach interrupt identity detach; do
         detach) cleanup=FAIL ;;
     esac
     [[ $rc == "$expected" && $(<"$TMPDIR/probe.cleanup") == "$cleanup" ]] || { cat "$TMPDIR/log"; exit 1; }
-    if [[ $fault != create ]]; then [[ $(<"$TMPDIR/detached") == /dev/disk991s1 ]]; fi
+    if [[ $fault != create ]]; then [[ $(<"$TMPDIR/detached") == /dev/disk991s1 ]] || exit 1; fi
     if [[ $cleanup == PASS ]]; then
-        [[ ! -e $TMPDIR/attached && -z $(find "$TMPDIR" -name 'boombox-probe.*' -print) ]]
+        [[ ! -e $TMPDIR/attached && -z $(find "$TMPDIR" -name 'boombox-probe.*' -print) ]] || exit 1
     else
-        [[ -f $TMPDIR/attached && -f $(<"$TMPDIR/attached") ]]
+        [[ -f $TMPDIR/attached && -f $(<"$TMPDIR/attached") ]] || exit 1
     fi
     echo "PASS exfat $fault exit=$rc cleanup=$cleanup"
 done

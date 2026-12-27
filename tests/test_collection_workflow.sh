@@ -5,7 +5,7 @@ same_audio() {
     local a b
     a=$(ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -c copy -f hash -hash sha256 -)
     b=$(ffmpeg -nostdin -v error -i "$2" -map 0:a:0 -c copy -f hash -hash sha256 -)
-    [[ $a == SHA256=* && "$a" == "$b" ]]
+    [[ $a == SHA256=* && "$a" == "$b" ]] || exit 1
 }
 pkg=${BOOMBOX_TEST_PACKAGE:?}
 bin=$(cd "$pkg/bin" && pwd -P)
@@ -18,7 +18,7 @@ out="$work/out"
 proof="$work/evidence"
 if [[ $# == 2 && $1 == --evidence ]]; then
     proof=$2
-    [[ $proof == /* && ! -e $proof && ! -L $proof ]]
+    [[ $proof == /* && ! -e $proof && ! -L $proof ]] || exit 1
 elif [[ $# != 0 ]]; then exit 2; fi
 mkdir "$proof"
 cd "$work"
@@ -96,11 +96,19 @@ jq -e '.type=="result" and .data.errors[0].code=="selection.ambiguous" and (.dat
 rejected 2 query --plan --playlist-id "$p"
 jq -e '.data.reason=="usage" and .data.exit_code==2 and .data.errors[0].code=="usage.invalid"' "$work/rejected.out" >/dev/null
 rejected 2 call tracks --plan --playlist-id "$p"
-[[ ! -s "$work/rejected.out" ]]
+[[ ! -s "$work/rejected.out" ]] || exit 1
 grep -q -- 'Unknown option --plan' "$work/rejected.err"
 rejected 2 call tracks --format tsv --list
-[[ ! -s "$work/rejected.out" && -s "$work/rejected.err" ]]
+[[ ! -s "$work/rejected.out" && -s "$work/rejected.err" ]] || exit 1
 pass "1/8 noninteractive collection discovery and round-trip IDs for identically named albums"
+
+# Before recording, planning must not create a lock or an output folder.
+lock="$fixture/recording.lock"
+[[ ! -e "$lock" && ! -L "$lock" ]] || exit 1
+for command in export record; do
+    call "$command" --collection-folder --dry-run --output "$work/no-output" --playlist-id "$p" >/dev/null
+    [[ ! -e "$work/no-output" && ! -e "$lock" && ! -L "$lock" ]] || exit 1
+done
 
 # Never swallow a misplaced preview flag as a path and start writing audio.
 mkdir "$work/invalid-destination"
@@ -114,7 +122,7 @@ mkdir "$work/invalid-destination"
     for command in export record; do
         "$bin/boombox-$command" -h > "$work/help-short"
         "$bin/boombox-$command" --help > "$work/help-long"
-        [[ -s "$work/help-short" ]]
+        [[ -s "$work/help-short" ]] || exit 1
         cmp "$work/help-short" "$work/help-long"
         for flag in -h --help --dry-run; do
             rejected 2 call "$command" --playlist 選曲 "$flag"
@@ -125,7 +133,7 @@ mkdir "$work/invalid-destination"
         # Parsing must fail before any library lookup, even if the catalog is missing.
         rejected 2 "$bin/boombox-$command" --self-test-catalog "$work/absent" --playlist 選曲 -h
     done
-    [[ -z $(ls -A) ]]
+    [[ -z $(ls -A) ]] || exit 1
 
     # A literal folder named -h is still accessible via an explicit relative path.
     call export --output ./-h --playlist 選曲
@@ -248,6 +256,13 @@ call tracks --format text --playlist-id "$edge" > "$work/edge.txt"
 printf 'Total duration  unknown\nRecording time     0:01\n' | cmp - <(tail -n 2 "$work/edge.txt")
 jq -e '.data.total_duration_seconds==null and .data.items[-1].duration_seconds==null and
     .data.items[-1].source_sample_format==null' "$proof/edge.json" >/dev/null
+# Real runs against the synthetic catalog leave a lock. Planning must preserve it.
+lock_state() {
+    [[ -f "$lock" && ! -L "$lock" ]] || exit 1
+    stat -f '%d:%i:%.9Fm:%.9Fc:%z' "$lock"
+    shasum -a 256 "$lock"
+}
+lock_state > "$work/lock-before"
 for args in "$p:playlist" "$edge:edge"; do
     id=${args%:*}; prefix=${args#*:}
     for command in export record; do
@@ -265,7 +280,8 @@ jq -e '.data.recording_duration_seconds==0' "$proof/album-b.json" >/dev/null
 for command in export record; do
     call "$command" --collection-folder --dry-run --output "$work/no-output" --playlist-id "$p" >/dev/null
 done
-[[ ! -e "$work/no-output" && ! -e "$fixture/recording.lock" ]]
+[[ ! -e "$work/no-output" && ! -L "$work/no-output" ]] || exit 1
+lock_state | cmp - "$work/lock-before"
 pass "4/8 recording-only duration, zero, Music playback bounds and read-only planning"
 
 jq -se 'map(.data.track_count)|add==3' "$proof/album-a.json" "$proof/album-b.json" >/dev/null
@@ -281,7 +297,7 @@ folderB="$out/同名 [album-$b]"
 cmp "$fixture/First.m4a" "$folderA/001 First.m4a"
 cmp "$fixture/Second.m4a" "$folderA/002 Second.m4a"
 cmp "$fixture/Third.m4a" "$folderB/001 Third.m4a"
-[[ $(find "$out" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 2 ]]
+[[ $(find "$out" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 2 ]] || exit 1
 call export --collection-folder --output "$out" --album-id 00000000000000A3
 cmp "$fixture/First.m4a" "$out/単独盤/001 First.m4a"
 pass "6/8 two distinct album folders with original numbered pre-conversion audio"
@@ -290,7 +306,7 @@ dest="$out/選曲"
 call record --collection-folder --output "$out" --playlist-id "$p"
 call export --collection-folder --output "$out" --playlist-id "$p"
 for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
-[[ $(find "$dest" -name '*.m4a' | wc -l) -eq 3 ]]
+[[ $(find "$dest" -name '*.m4a' | wc -l) -eq 3 ]] || exit 1
 pass "7/8 mixed-album playlist exports 001/003 and records 002 into one named folder"
 
 mkdir "$work/outside" "$work/unsafe"
@@ -299,9 +315,9 @@ for command in export record; do
     rejected 1 call "$command" --collection-folder --output "$work/unsafe" --playlist-id "$p"
     rejected 1 call "$command" --collection-folder --output "$out" --playlist-id "$p"
 done
-[[ -z $(ls -A "$work/outside") ]]
+[[ -z $(ls -A "$work/outside") ]] || exit 1
 call export --collection-folder --output "$work/unsafe" --playlist-id "$edge"
-[[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]]
+[[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]] || exit 1
 for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
 mkdir "$work/flat"
 (
@@ -313,7 +329,7 @@ mkdir "$work/flat"
 for pair in '001 First' '002 Second' '003 Third'; do cmp "$dest/$pair.m4a" "$work/flat/$pair.m4a"; done
 for directory in "$dest" "$work/flat"; do
     sessions=("$directory"/record-session-*.json)
-    [[ ${#sessions[@]} == 1 ]]
+    [[ ${#sessions[@]} == 1 ]] || exit 1
     call record --dry-run --resume "${sessions[0]}" > "$proof/resume-dry.txt"
     grep -q '002 VERIFIED .*Completed' "$proof/resume-dry.txt"
     call record --resume "${sessions[0]}"
@@ -336,7 +352,7 @@ for mode in preview run; do
     if grep -Fq 'TEST Play' "$work/rejected.err"; then exit 1; fi
     cmp "$state" "$work/complete.json"
     cmp "${journal[0]}" "$work/interrupted.json"
-    [[ ! -e "$dest/002 Second.m4a" ]]
+    [[ ! -e "$dest/002 Second.m4a" ]] || exit 1
 done
 # Model a real interruption before the recording with a production checkpoint
 # from the identical export. Verify that only the missing take differs.
@@ -345,7 +361,7 @@ diff -u <(jq -S 'del(.checksum,.completed["002"])' "$state") <(jq -S 'del(.check
 cp "$work/before-record.json" "$state"
 call record --dry-run --resume "${journal[0]}" > "$proof/interrupted-dry.txt"
 cmp "$state" "$work/before-record.json"
-[[ ! -e "$dest/002 Second.m4a" ]]
+[[ ! -e "$dest/002 Second.m4a" ]] || exit 1
 call record --resume "${journal[0]}"
 cmp "$work/before-resume.m4a" "$dest/002 Second.m4a"
 diff -u <(jq -S . "$work/complete.json") <(jq -S . "$state")
