@@ -25,7 +25,17 @@ refuse() {
 pack "$work/stage/$raw"
 digest=$(public_hash "$work/stage/$raw")
 printf '%s  %s\n' "$digest" "$raw" > "$work/stage/SHA256SUMS"
-jq --arg sha "$digest" '{version,commit,sha256:$sha,automated:"passed",manual:"unverified"}' "$work/pkg/manifest.json" > "$work/stage/verification.json"
+# Simulate complete test results only in the offline delivery fixture.
+(
+    source tests/regression.sh
+    report=$work
+    for name in "${checks[@]}"; do record CHECK "$name" PASS 0 fixture '' '' '' PASS; done
+    for name in "${suites[@]}"; do record SUITE "test_$name" PASS 0 complete '' '' ''; done
+    finish_run full
+) > "$work/fixture.log"
+jq --arg sha "$digest" --slurpfile summary "$work/summary.json" '
+    {version,commit,sha256:$sha,automated:"passed",manual:"unverified",regression:$summary[0],
+     suites:[$summary[0].results[]|select(.kind=="SUITE")|.name]}' "$work/pkg/manifest.json" > "$work/stage/verification.json"
 bash scripts/audit-public-archives.sh --raw "$work/stage/$raw" "$product" "$version"
 cp -Rp "$work/pkg" "$work/leak"
 echo 'fixture' > "$work/leak/Resources/export-compliance.json"
@@ -181,6 +191,12 @@ printf '%s\n' "Changed review for $commit" > "$work/review.md"
 refuse promote "$work/reviewed.json" "$work/rejected"
 mv "$work/proof" "$work/review.md"
 cp "$work/stage/verification.json" "$work/ci.json"
+for change in 'del(.regression)' 'del(.regression.results[-1])' '.regression.results[0].status="BLOCKED"' \
+    '.regression.results[-1].status="FAIL"' 'del(.suites[0])'; do
+    jq "$change" "$work/ci.json" > "$work/stage/verification.json"
+    refuse promote "$work/accepted.json" "$work/rejected"
+    [[ ! -e $work/rejected ]]
+done
 jq '.automated="failed"' "$work/ci.json" > "$work/stage/verification.json"
 refuse promote "$work/accepted.json" "$work/rejected"
 refuse promote "$work/reviewed.json" "$work/rejected"

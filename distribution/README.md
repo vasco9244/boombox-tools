@@ -2,6 +2,10 @@
 
 # Distribution and acceptance
 
+## Regression gate
+
+From 1.4.0 the bottle builder and local promotion (including a publication retry) check the complete CI record. Run `bash tests/regression.sh verify-record "$candidate/verification.json"` from the candidate checkout with an absolute candidate path. The independent checks and all required suites must match the inventory and pass. Missing, duplicated, FAIL or BLOCKED results stop delivery. Keep the original evidence private. After [recovery](../tests/MANUAL.md#regression-results), repeat CI for the intended version and verify the new record before proceeding. This does not grant manual acceptance or permission to publish.
+
 ## Existing releases
 
 Keep the existing public history. Prepare the reviewed product commit on local main with source tag `vX.Y.Z`. Retain the previous Formula until assets are verified. The distribution tag `boombox-tools-vX.Y.Z` belongs to the same product commit. Never publish development branches, approval records or private evidence. Do not recreate the initial history on an update. For historical 1.0.1 setup only, `scripts/prepare-initial-history.sh` takes a new absolute directory and does not push or tag.

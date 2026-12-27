@@ -1,8 +1,28 @@
 [English](MANUAL.md) / [日本語](MANUAL.ja.md)
 
-# Acceptance tests for 1.3.0
+# Acceptance tests for 1.4.0
 
 Use approved dedicated data. Actual Music writes, recording and device erasure require permission covering that test. Use the exact final bottle for any hardware claims about library, convert and write-sd. Never substitute simulations or older releases. For explicitly authorized [acceptance by review](../distribution/README.md#acceptance) leave manual unverified.
+
+## Regression results
+
+Use a new absolute output directory for each run. No Music library or physical device is needed. From the checkout run
+
+```bash
+mkdir -p build
+out="$PWD/build/check-$(uuidgen)"
+bash tests/regression.sh preflight "$out"
+jq '.checks, .results' "$out/summary.json"
+bash tests/test_preflight.sh
+```
+
+Check the following independently in the logs.
+
+- `aac44100` and `aac48000` each use a synthetic stereo WAV and afconvert. Confirm the encoded format and rate. If either is unavailable, run the remaining cases of `test_aac`. The missing Core Audio padding, PCM and exact copy checks remain outstanding for that rate.
+- `adts` uses fixed synthetic silence with a checked digest. Confirm AudioToolbox open, decoder query and decoded frames independently of both encoders. If unavailable, run the other `test_orphan_tree` checks. The product must still recognize ADTS after recovery.
+- `exfat` creates a new temporary image. Match backing path, device, disk image protocol, mount, format and label. Check detach and cleanup, including partial attachment and interruption. Inspect retained scratch space if cleanup fails. Never detach by volume name. Run `test_event_media` only with a working image environment.
+
+For the full run, inspect `evidence/regression/summary.json` and each named log. Exit 0 requires PASS. Exit 2 means BLOCKED by an independent prerequisite. Exit 1 means FAIL, including an abnormal test, inconsistent evidence or cleanup failure. FAIL takes precedence. Interrupts retain signal status. Partial suites use internal exit 77 and cannot pass. An unexpected 77 is a failure. Check the target, stage, reason, untested scope and retry instructions. The offline test exercises individual and combined failures, product mismatch, interruption, missing results and recovery. Restore the prerequisite and rerun the full [build](../BUILD-SPEC.md#development) without exclusions. Compare actual suite results independently of diagnostic wording.
 
 ## Integration tests
 

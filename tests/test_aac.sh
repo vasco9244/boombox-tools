@@ -6,7 +6,7 @@ package=${BOOMBOX_TEST_PACKAGE:-"$root/build/dev-current"}
 cli="$(cd "$package/bin" && pwd -P)/boombox-convert"
 mkdir -p "$root/build/tests"
 work=$(mktemp -d "$root/build/tests/aac.XXXXXXXX")
-trap 'rc=$?; if ((rc)); then tail -20 "$work"/*.log >&2 || :; fi; rm -rf -- "$work"' EXIT
+trap 'rc=$?; if ((rc && rc != 77)); then tail -20 "$work"/*.log >&2 || :; fi; rm -rf -- "$work"' EXIT
 cd "$work"
 media() { ffmpeg -nostdin -v error -xerror -n "$@"; }
 mkdir -p in/album bad/converted hooks
@@ -88,19 +88,33 @@ rc=0; (cd bad && "$cli" --events --aac) > bad.jsonl 2> bad.log || rc=$?
 cmp in/pass.M4A bad/A.m4a
 # Core Audio can put priming + trailing padding in duration_ts. Its valid
 # decoder output is shorter. Compare the entire file and the PCM frame count.
-mkdir core
-for rate in 44100 48000; do
-    media -f lavfi -i "sine=sample_rate=$rate:duration=1.0027" -ac 2 "$rate.wav"
-    /usr/bin/afconvert -f m4af -d aac -b 128000 "$rate.wav" "core/$rate.m4a"
+# Only the runner can request a partial check. Report it explicitly, never as success.
+enabled44100=1 enabled48000=1
+for arg in "$@"; do
+    case "$arg" in
+        --without-aac44100) enabled44100=0 ;;
+        --without-aac48000) enabled48000=0 ;;
+        *) exit 1 ;;
+    esac
 done
-(cd core && "$cli" --events --aac) > core.jsonl 2> core.log
+set --
+if ((enabled44100)); then set -- "$@" 44100; fi
+if ((enabled48000)); then set -- "$@" 48000; fi
+if (($#)); then
+    mkdir core
+    for rate in "$@"; do
+        media -f lavfi -i "sine=sample_rate=$rate:duration=1.0027" -ac 2 "$rate.wav"
+        /usr/bin/afconvert -f m4af -d aac -b 128000 "$rate.wav" "core/$rate.m4a"
+    done
+    (cd core && "$cli" --events --aac) > core.jsonl 2> core.log
 
-for rate in 44100 48000; do
-    cmp "core/$rate.m4a" "core/converted/$rate.m4a"
-    frames=$(ffprobe -v error -select_streams a:0 -show_entries stream=duration_ts -of csv=p=0 "$rate.wav")
-    jq -se --argjson n "$((frames*2))" 'any(.[];.type=="verification" and .data.over==0 and .data.samples==$n)' core.jsonl >/dev/null
-done
-echo 'PASS Core Audio AAC priming and padding, file identity and complete PCM'
+    for rate in "$@"; do
+        cmp "core/$rate.m4a" "core/converted/$rate.m4a"
+        frames=$(ffprobe -v error -select_streams a:0 -show_entries stream=duration_ts -of csv=p=0 "$rate.wav")
+        jq -se --argjson n "$((frames*2))" 'any(.[];.type=="verification" and .data.over==0 and .data.samples==$n)' core.jsonl >/dev/null
+    done
+    echo 'PASS Core Audio AAC priming and padding, file identity and complete PCM'
+fi
 mkdir conflict
 cp in/keep.MP3 conflict/A.mp3
 cp in/pass.M4A conflict/A.m4a
@@ -162,7 +176,7 @@ jq -se '.[-1].data.counts.saved==6 and any(.[];.type=="warning" and .data.code==
 jq -se '[.[]|select(.type=="result")|.data.counts.existing]==[5,6]' repeat.jsonl >/dev/null
 jq -se 'all(.[];.type!="warning")' quiet.jsonl >/dev/null
 jq -se '.[-1].data.counts=={saved:1,failed:4}' bad.jsonl >/dev/null
-jq -se '.[-1].data.counts.saved==2' core.jsonl >/dev/null
+if (($#)); then jq -se --argjson expected "$#" '.[-1].data.counts.saved==$expected' core.jsonl >/dev/null; fi
 jq -se '.[-1].data.counts.failed==2' conflict.jsonl >/dev/null
 echo 'PASS typed AAC verification, warnings, retry, skip and failure counts'
 
@@ -177,6 +191,10 @@ for n in 5 6; do grep -Fx "SUMMARY 成功 0件 / スキップ ${n}件 / 失敗 0
 [[ $(grep -c '^WARN' quiet.log || :) == 0 ]]
 grep -Fx 'SUMMARY 成功 1件 / スキップ 0件 / 失敗 4件' bad.log
 grep -F 'FLACのサンプル数が一致しません' bad.log
-grep -Fx 'SUMMARY 成功 2件 / スキップ 0件 / 失敗 0件' core.log
+if (($#)); then grep -Fx "SUMMARY 成功 $#件 / スキップ 0件 / 失敗 0件" core.log; fi
 grep -Fx 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 2件' conflict.log
 echo 'PASS Japanese AAC diagnostics'
+if (($# < 2)); then
+    touch "${BOOMBOX_PARTIAL_DONE:?}"
+    exit 77
+fi

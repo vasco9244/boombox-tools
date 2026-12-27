@@ -35,6 +35,10 @@ digest=$(shasum -a 256 < "$archive"); digest=${digest%% *}
 jq -es --arg sha "$sha" --arg v "$version" --arg d "$digest" '
     length==1 and (.[0] | .commit==$sha and .version==$v and .sha256==$d and .automated=="passed")
 ' verification.json >/dev/null
+case "$version" in
+    0.*|1.[0-3].*) ;; # Historical releases predate the structured checks.
+    *) bash "$tools/../tests/regression.sh" verify-record "$PWD/verification.json" ;;
+esac
 bottle_digest=$(shasum -a 256 < "$scratch/bottle/$bottle_name.tar.gz"); bottle_digest=${bottle_digest%% *}
 jq -es --arg sha "$sha" --arg v "$version" --arg d "$digest" --arg b "$bottle_digest" '
     length==1 and (.[0] | .commit==$sha and .sha256==$d and .bottle_sha256==$b and
