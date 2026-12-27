@@ -57,7 +57,7 @@ bash tests/test_event_media.sh
 
 ## Installation and first permissions
 
-Record source, package and bottle hashes. Inspect signed apps and localized resources before and after isolated fresh installation, upgrade and reinstall. Test links, language help and version for all ten commands, settings persistence, brew test and uninstall. Separate anonymous public retrieval from local fixtures. Never substitute a private build for the public byte stream.
+Record source, package and bottle hashes. Inspect signed apps and localized resources before and after isolated fresh installation, upgrade and reinstall. Test links, English help and version for all ten commands, settings persistence, brew test and uninstall. Separate anonymous public retrieval from local fixtures. Never substitute a private build for the public byte stream.
 
 For each OS language start without settings, configure a test profile, convert synthetic audio, preview a dedicated image, then cancel with empty and incorrect labels. Verify existing contents. Compare normal and narrow terminals and redirected output.
 

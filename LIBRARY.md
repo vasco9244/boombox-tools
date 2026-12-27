@@ -34,7 +34,7 @@ Select a single Music track before info. The text table wraps long titles, shows
 
 Use `boombox-tracks --list` for candidates or select by persistent ID. The displayed list count precedes reconciliation. Same-name selections need an explicit candidate or ID outside a terminal. Playlists retain library order and repeated IDs. Album checks compare the selected library ID with current Music membership and metadata including compilation, disc, track and location. Confirmed absent IDs alone can be omitted. Uncertain membership, failed queries or extra tracks stop the job. Within an album sort disc then track. If all disc numbers are absent, use track number. Missing tracks, mixed set and unset discs and real duplicate positions stop.
 
-Put options before a name. Provide a trailing destination or `--output PATH` once. Without a destination files go directly in the current directory. To group collections use
+Put options before a name. Specify a destination with `--output PATH` once. Without a destination files go directly in the current directory. To group collections use
 
 ```bash
 boombox-export --collection-folder --output "$parent" --album-id "$album_id"
@@ -69,7 +69,7 @@ See [verified occurrences and recovery](PLAYLIST-SPEC.md).
 
 ## Record playback
 
-If a run stops, read the final summary even in quiet mode. Keep the audio, hidden work directory, log and session together. After addressing the cause, use `boombox-record --dry-run --resume "$session"` to preview the remaining tracks. This preview cannot guarantee that playback bounds or audio will be valid at recording time. Use the original input mode with `--resume` for full tracks. To repeat a sample, run the original `--test` or `--seconds` command again. A failed sample never counts as a completed track.
+If a run stops, read the final summary even in quiet mode. Keep the audio, hidden work directory, log and session together. After addressing the cause, use `boombox-record --dry-run --resume "$session"` to preview the remaining tracks. This preview cannot guarantee that playback bounds or audio will be valid at recording time. Use `--resume` for full tracks. To repeat a sample, run the original `--test` or `--seconds` command again. A failed sample never counts as a completed track.
 
 If direct recording stops, check the numbered capture section in `record-details-*.log` and the corresponding TSV row. A gap larger than two frames in either direction stops the take. Frames received without a timestamp count towards the next expected position. A gap entirely outside the timestamped interval may be undetectable. The log alone cannot identify the device or application responsible.
 

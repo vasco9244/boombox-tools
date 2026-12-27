@@ -29,6 +29,7 @@ render() {
     bb_summary 199 1 0 0 0
     bb_summary 0 200 0 0 0
     bb_summary 1 0 2 1 3
+    bb_summary 1 0 0 0 2 1
 }
 for mode in normal verbose quiet; do
     for columns in 28 120; do
@@ -53,4 +54,5 @@ grep -Fx 'SUMMARY SAVED 1 / VERIFIED 2 / EXCLUDED 3 / FAILED 0 / PENDING 0' "$fi
 grep -Fx 'SUMMARY SAVED 199 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$file"
 grep -Fx 'SUMMARY SAVED 0 / EXISTING 200 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$file"
 grep -Fx 'SUMMARY SAVED 1 / EXISTING 0 / EXCLUDED 2 / FAILED 1 / PENDING 3' "$file"
+grep -Fx 'SUMMARY SAVED 1 / EXISTING 0 / EXCLUDED 0 / FAILED 0 / PENDING 2 / INTERRUPTED 1' "$file"
 echo 'PASS replay recording and conversion presentation without running either operation'

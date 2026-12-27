@@ -74,7 +74,7 @@ Export and recording try the same track for missing cover art. JPEG stays intact
 
 ### Choose a device and convert
 
-Built-in settings use MP3 VBR V0, volume `SCR-B2` and ascending folders. Read the device manual for capacity, filesystem, folder depth, track limits, channel count, rates and formats. For a hypothetical MP3 player with a hard 192 kbps limit, use `boombox-config --new Car`, enter the actual volume name (for example `CAR`), MP3, 192 for both target and maximum, 48000 Hz as the limit, stereo, `-` for extra passthrough, n for copy only and ascending order. A target alone leaves existing 320 kbps MP3 untouched.
+Built-in settings use MP3 VBR V0, volume `SCR-B2` and ascending folders. Read the device manual for capacity, filesystem, folder depth, track limits, channel count, rates and formats. For a hypothetical MP3 player with a hard 192 kbps limit, use `boombox-config --new Car`, choose `n` at the copy-only prompt, then `mp3`, `-` for extra passthrough, 192 for both target and maximum, 48000 Hz as the limit, no depth limit, `stereo`, the volume name (for example `CAR`) and `ascending`. A target alone leaves existing 320 kbps MP3 untouched.
 
 ```bash
 boombox-config --show Car
@@ -83,7 +83,7 @@ boombox-convert --profile Car
 (cd ./converted && boombox-writesd --profile Car --ascending --dry-run)
 ```
 
-For a 24-bit/96 kHz player, create `boombox-config --new HiRes` with FLAC, limits of 24 bits and 96000 Hz, passthrough `aac,mp3` and the actual volume name (for example `MUSIC`). For an AAC player, create `boombox-config --new Stereo` with AAC, no bitrate cap, no extra passthrough and its own volume (for example `STEREO`). Choose ascending order and allow conversion. Use a separate working folder for each device. A different folder alone still inherits the default profile, including any 192 kbps cap.
+For a 24-bit/96 kHz player, create `boombox-config --new HiRes` with `n` for copy-only, FLAC, passthrough `aac,mp3`, limits of 96000 Hz and 24 bits and the actual volume name (for example `MUSIC`). For an AAC player, create `boombox-config --new Stereo` with `n` for copy-only, AAC, no extra passthrough, no bitrate cap and its own volume (for example `STEREO`). Choose ascending order and allow conversion. Use a separate working folder for each device. A different folder alone still inherits the default profile, including any 192 kbps cap.
 
 Preview with `boombox-convert --profile HiRes --dry-run` or `boombox-convert --profile Stereo --dry-run`. Use `boombox-convert --profile HiRes` or `boombox-convert --profile Stereo` for the corresponding device. New AAC targets 256 kbps. Existing eligible AAC or MP3 of the requested kind is copied byte for byte. If an MP3 exceeds device limits such as the sample rate, the converter re-encodes it when the profile allows. No MP3 to AAC or lossy to lossless conversion. New lossy encodes are decoded in full. Overshoots trigger retries from the original. Unchanged copies warn without attenuation.
 

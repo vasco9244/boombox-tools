@@ -19,7 +19,12 @@ failure() { printf 'ERROR %s\n' "$1" >&2; }
 for opt in "$@"; do
     [[ $opt != -- ]] || break
     case $opt in
-        --language|--language=*|--set-language|--set-language=*|--clear-language) common_error=obsolete ;;
+        --language|--language=*|--set-language|--set-language=*|--clear-language)
+            # Native tracks rejects these before loading the catalog and
+            # supplies the JSON error envelope when requested.
+            if [[ $name != boombox-tracks || $event_prefix == 1 || ${1:-} == --help || ${1:-} == -h ]]; then
+                common_error=obsolete
+            fi ;;
     esac
     case "$name/$opt" in
         boombox-record/--list|boombox-export/--list|boombox-record/--devices|boombox-record/--direct|boombox-record/--device|boombox-record/--soundsource|boombox-record/--blackhole) common_error=obsolete ;;

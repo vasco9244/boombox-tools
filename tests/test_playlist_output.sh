@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real packaged commands, synthetic catalog and ALAC fixtures. No Music, capture or SD.
 set -euo pipefail
-# The text assertions below use Japanese, including in the mobile evidence run.
+# Exercise the English CLI under a Japanese locale with Unicode fixture names.
 unset LC_ALL
 export LC_MESSAGES=ja_JP.UTF-8
 bin=$(cd "${BOOMBOX_TEST_PACKAGE:?}/bin" && pwd -P)

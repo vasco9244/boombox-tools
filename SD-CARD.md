@@ -4,7 +4,7 @@
 
 ## Conversion
 
-Use a new, searchable, writable working directory. Even a preview creates a private temporary workspace. Scan recursively from the current directory, excluding top-level converted and legacy work regardless of case. Keep previous results. Emptying a folder can destroy needed sessions or finished audio. Plan different settings in separate directories.
+Use a new, searchable, writable working directory. Even a preview creates a private temporary workspace. Scan recursively from the current directory, excluding hidden entries, links and top-level converted/ regardless of case. Keep previous results. Emptying a folder can destroy needed sessions or finished audio. Plan different settings in separate directories.
 
 ```bash
 boombox-convert --dry-run --format mp3

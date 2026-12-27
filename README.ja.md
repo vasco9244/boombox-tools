@@ -145,7 +145,7 @@ boombox-convert
 
 ### AACで保存したいとき
 
-`boombox-config --new Stereo` で形式 `aac`、ビットレート上限なし、無変換の追加形式なし、無変換のみ `n`、順序 `ascending`、実際の媒体名（例 `STEREO`）を設定します。既定の機器に192 kbpsの上限があると、フォルダを変えただけでは上限が残るため、機器ごとに設定を指定します。`boombox-convert --profile Stereo --dry-run` で確認し、`boombox-convert --profile Stereo` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
+`boombox-config --new Stereo` で無変換のみ `n`、形式 `aac`、無変換の追加形式なし、ビットレート上限なし、順序 `ascending`、実際の媒体名（例 `STEREO`）を設定します。既定の機器に192 kbpsの上限があると、フォルダを変えただけでは上限が残るため、機器ごとに設定を指定します。`boombox-convert --profile Stereo --dry-run` で確認し、`boombox-convert --profile Stereo` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
 
 どちらのモードでも無変換コピーではタグ・ジャケットも含めて元の内容を保ちます。復号ピークが0 dBFSを超えても警告だけで、音量は変えません。WAV・AIFFは対象外です。[形式別の処理と注意点](SD-CARD.ja.md)を参照してください。
 
@@ -155,7 +155,7 @@ boombox-convert
 
 AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `converted/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
 
-FLAC対応機の例では `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。例では上限を96 kHz・24 bit、順序を `ascending`、無変換のみを `n` にします。実際は機器の説明書に合わせてください。`HiRes` は設定の名前です。
+FLAC対応機の例では `boombox-config --new HiRes` で最初に無変換のみを `n` とし、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。例では上限を96 kHz・24 bit、順序を `ascending` にします。実際は機器の説明書に合わせてください。`HiRes` は設定の名前です。
 
 ```sh
 boombox-config --show HiRes
@@ -178,7 +178,7 @@ boombox-convert --profile HiRes
 | デジタルオーディオプレーヤー（DAP）にSDカードを入れる | FLACは96 kHz・24 bitまで、AACとMP3にも対応 | 形式 `flac`、周波数上限96000、深度上限24、無変換に `aac,mp3` |
 | コンポでUSBメモリーを再生 | AAC-LCのM4A、アルバムごとにフォルダ分け | 形式 `aac`、順序 `ascending`。元のフォルダ構成を維持 |
 
-カーオーディオの例では、`boombox-config --new Car` を実行し、表の値とUSBメモリーの実際のボリューム名（例 `CAR`）を入力します。無変換の追加形式は `-`、無変換のみは `n`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
+カーオーディオの例では、`boombox-config --new Car` を実行し、最初に無変換のみを `n` として、表の値とUSBメモリーの実際のボリューム名（例 `CAR`）を入力します。無変換の追加形式は `-`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
 
 ```sh
 boombox-config --show Car

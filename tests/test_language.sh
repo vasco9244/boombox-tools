@@ -26,37 +26,40 @@ for entry in "$bin"/*; do
     for lang in en ja; do LANG="$lang" "$entry" --capabilities >"caps-$lang"; done
     cmp caps-en caps-ja
 done
+reject "$bin/boombox-tracks" --format json --language en --list
+jq -e '.type=="result" and .data.exit_code==2 and .data.errors[0].code=="usage.invalid"' out >/dev/null
+[[ ! -s err ]]
 reject "$cfg" --set-language en
 reject "$cfg" --clear-language
 reject "$cfg" --language xx
 reject "$cfg" --verbose --quiet --help
 # A leading --events commits the launcher to a complete failure stream,
-# including when it cannot parse the requested language or detail level.
+# including retired language flags and conflicting detail options.
 common_failure() {
-    local entry=$1 lang=$2 option=$3
-    shift 3
+    local entry=$1 option=$2
+    shift 2
     reject "$entry" --events "$@"
     [[ $(wc -l <out) -eq 3 ]]
-    jq -es --arg command "${entry##*/}" --arg lang "$lang" --arg option "$option" '
+    jq -es --arg command "${entry##*/}" --arg option "$option" '
         .[0].run_id as $id |
         ($id|length)>0 and all(.[]; .command==$command and .schema_version=="2.0" and .run_id==$id)
         and map(.seq)==[1,2,3] and map(.type)==["started","error","result"]
         and .[0].data.operation=="invalid"
         and (.[1].data | .code=="usage.invalid" and .retryable==false
-             and (.message|contains($option)) and ((.message|test("[ぁ-んァ-ヶ一-龯]"))==($lang=="ja")))
+             and (.message|contains($option)) and (.message|test("[ぁ-んァ-ヶ一-龯]")|not))
         and (.[-1].data | .status=="failed" and .reason=="usage.invalid" and .exit_code==2
              and .artifacts==[] and .counts=={})' out >/dev/null
 }
 for entry in "$bin"/boombox-{config,convert,export,record,tracks,writesd}; do
     for lang in auto ja en xx; do
-        common_failure "$entry" en Unsupported --language "$lang" --dry-run
+        common_failure "$entry" Unsupported --language "$lang" --dry-run
     done
-    common_failure "$entry" en --quiet --quiet --verbose --dry-run
+    common_failure "$entry" --quiet --quiet --verbose --dry-run
     reject "$entry" --quiet --verbose --dry-run
     [[ ! -s out && $(cat err) == 'ERROR Unsupported or conflicting options. Check --help.' ]]
 done
-common_failure "$cfg" en Unsupported --set-language en
-common_failure "$cfg" en Unsupported --clear-language
+common_failure "$cfg" Unsupported --set-language en
+common_failure "$cfg" Unsupported --clear-language
 [[ ! -e "$pkg/Resources/messages.en.json" ]]
 [[ $(find "$pkg/Resources/help" -name '*.txt' | wc -l) == 10 ]]
 for lang in ja en; do
@@ -96,7 +99,7 @@ for lang in ja en; do
         run >out 2>log
         [[ ! -s out && $(cat converted/1.mp3) == keep ]]
         [[ $(grep -c '^INFO \[1/1\]' log) -ge 2 ]]
-        grep '^SUMMARY .*1.*1.*0' log
+        grep -Fx 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' log
         if grep -Eq $'\033|\r' log; then exit 1; fi
         run --quiet >out 2>quiet
         if grep -q '^INFO \[' quiet; then exit 1; fi
@@ -107,7 +110,7 @@ for lang in ja en; do
         run --format flac >out 2>names.log
         [[ ! -s out && $(grep -Fxc "INFO [2/2] $names" names.log) == 1 ]]
         [[ $(grep -c '^INFO \[1/1\]' names.log) == 2 ]]
-        grep '^SUMMARY .*1.*1.*0' names.log
+        grep -Fx 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' names.log
         grep -Fq "$existing" names.log
         if grep -Fq "$legacy" names.log || grep -Eq $'\033|\r' names.log; then exit 1; fi
         mkdir WoRk

@@ -11,8 +11,9 @@ Usage: boombox-config [OPERATION]
   ~/.config/boombox-tools/config.json (absolute XDG_CONFIG_HOME takes priority)
   --events first supports read-only --list, --show [NAME],
   --resolve [--for convert|writesd] [OPTIONS], --check-medium [--profile NAME],
-  --validate NAME [--editing OLD | --duplicate OLD] 'JSON'. Avoid names starting with --.
+  --validate NAME [--editing OLD | --duplicate OLD] 'JSON'. Names cannot start with --.
 
+  Choose copy-only (y/n) first. With y, skip format and encoder settings.
   Copy only accepts MP3, AAC, ALAC and FLAC within limits, regardless of
   output format. Stereo conversion is unavailable in copy-only mode.
 Example: boombox-config --preferences
