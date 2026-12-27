@@ -16,8 +16,9 @@ mkdir -m 700 "$report"
 echo "Regression evidence: $report"
 supervisor_dir="$(mktemp -d "$root/build/tests/supervisor.XXXXXXXX")"
 export XDG_CONFIG_HOME="$supervisor_dir/config"
+export CLANG_MODULE_CACHE_PATH="$supervisor_dir/modules" SWIFT_MODULECACHE_PATH="$supervisor_dir/modules"
 trap 'rm -rf -- "$supervisor_dir"' EXIT
-probe_all
+probe_all full
 swiftc -swift-version 5 -O "$root/tests/supervisor.swift" -o "$supervisor_dir/native-io"
 
 run_suite() {

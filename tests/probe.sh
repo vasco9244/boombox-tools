@@ -35,6 +35,7 @@ remove_probe() {
         if grep -Fq "/${work##*/}/" "$work/list.xml"; then return 1; else [[ $? == 1 ]] || return 1; fi
         if [[ -d $card ]]; then rmdir "$card" || return 1; fi
     fi
+    if [[ $name == adts ]]; then rm -rf -- "$work/modules" || return 1; fi
     rm -f -- "$work"/* || return 1
     rmdir "$work"
 }
@@ -70,7 +71,7 @@ case "$name" in
         ;;
     adts)
         stage compile-adts
-        swiftc -swift-version 5 "$here/preflight_adts.swift" -o "$work/probe"
+        swiftc -swift-version 5 -module-cache-path "$work/modules" "$here/preflight_adts.swift" -o "$work/probe"
         stage audiotoolbox-open-decode
         rc=0
         "$work/probe" "$work/silence.aac" || rc=$?

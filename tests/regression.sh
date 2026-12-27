@@ -38,7 +38,7 @@ probe_all() {
             status=PASS reason='' remaining='' retry=''
         fi
         record CHECK "$name" "$status" "$code" "$stage" "$reason" "$remaining" "$retry" "$cleanup"
-        case $code in 129|130|143) summarize full > "$report/summary.json"; exit "$code" ;; esac
+        case $code in 129|130|143) summarize "$1" > "$report/summary.json"; exit "$code" ;; esac
     done
 }
 
@@ -78,7 +78,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case $1 in
         preflight)
             mkdir -m 700 "$report"
-            probe_all
+            probe_all preflight
             finish_run preflight ;;
         verify)
             # Recompute from the original rows even if the runner returned success.
