@@ -4,12 +4,12 @@
 
 ## Conversion
 
-Use a new, searchable, writable working directory. Even a preview creates a private temporary workspace. Scan recursively from the current directory, excluding top-level converted and legacy work regardless of case. Keep previous results. Emptying a folder can destroy needed sessions or finished audio. Plan different settings in separate directories.
+Use a new, searchable, writable working directory. Even a preview creates a private temporary workspace. Scan recursively from the current directory, excluding hidden entries, links and top-level converted/ regardless of case. Keep previous results. Emptying a folder can destroy needed sessions or finished audio. Plan different settings in separate directories.
 
 ```bash
-boombox-convert --dry-run --mp3
-boombox-convert --mp3
-(cd ./converted && boombox-writesd --dry-run --mp3)
+boombox-convert --dry-run --format mp3
+boombox-convert --format mp3
+(cd ./converted && boombox-writesd --dry-run --format mp3)
 ```
 
 | Input | MP3 target | AAC target |
@@ -18,15 +18,17 @@ boombox-convert --mp3
 | AAC in M4A | VBR V0 by default | Unchanged M4A |
 | MP3 | Unchanged MP3 when eligible | Excluded |
 
-For lossless output use `--alac` or `--flac`. Preserve rate, bit depth and channels within limits. Compare decoded audio for unchanged lossless parameters. MP3 and AAC are never promoted to lossless. Use `--passthrough aac,mp3` when the player also supports these formats. `--copy-only` forbids conversion. Choose stereo explicitly for a compatible mix or exclude multichannel tracks. Check [profile constraints](CLI-SPEC.md#personal-settings).
+For lossless output use `--format alac` or `--format flac`. Preserve rate, bit depth and channels within limits. Compare decoded audio for unchanged lossless parameters. MP3 and AAC are never promoted to lossless. Use `--passthrough aac,mp3` when the player also supports these formats. `--copy-only` forbids conversion. Choose stereo explicitly for a compatible mix or exclude multichannel tracks. Check [profile constraints](CLI-SPEC.md#personal-settings).
 
 Average AAC rate depends on music and channel count. Retain 44.1 and 48 kHz for compatible sources. If conversion needs another rate, choose a supported one within the input and device limits. Do not confuse the encoder target with a transfer ceiling. Existing MP3 outside limits may require a permitted re-encode. Unknown or excessive AAC rate under a cap excludes an unchanged AAC. A completed encode that cannot pass transfer checks fails.
 
-Output mirrors relative directories under `converted/`. Same basenames in separate folders remain distinct. Existing regular destinations are skipped without revalidation. Two inputs mapping to one new name conflict, even with different extensions. Avoid aliases, links and unsupported filesystem names. Keep inputs stationary through staging, decoding, peak retries and exclusive save. A replaced file or parent, nonregular target, read failure or collision cannot authorize overwrite. Check failed items before repeating. Preview cannot guarantee the final encode or free space at save time.
+Output mirrors relative directories under `converted/`. Same basenames in separate folders remain distinct. Existing regular destinations are skipped without revalidation. Two inputs mapping to one new name conflict, even with different extensions. Avoid aliases, links and unsupported filesystem names. Keep inputs stationary through staging, decoding, peak retries and exclusive save. A replaced file or parent, nonregular target, read failure or collision cannot authorize overwrite. Check failed items before repeating. Preview cannot guarantee the final encode or free space at save time. Conversion skips top-level `converted/`, hidden items and links. Check for old output under `work/` in the preview. It is eligible input.
+
+The final `SUMMARY` counts `SAVED`, `EXISTING`, `EXCLUDED`, `FAILED` and `PENDING` tracks across the tree. If a track was interrupted, check `INTERRUPTED` separately.
 
 ### Peak checks
 
-Check packet boundaries and declared M4A data extents through the last fragment. Decode lossy output end to end with FFmpeg mp3float or aac. Count floating samples over absolute 1 across all channels. This is a decoded sample test, not a true-peak or loudness guarantee. Original passthrough files get warnings only and remain byte-identical.
+Check packet boundaries and declared M4A data extents through the last fragment. Decode lossy output end to end with FFmpeg mp3float or aac. In normal or verbose output, `over` shows the number of samples whose absolute value exceeds 1 and the total across all channels. This is a decoded sample test, not a true-peak or loudness guarantee. Original passthrough files get warnings only and remain byte-identical.
 
 For new encodes with overshoots, re-encode from source using the same attenuation on all channels and successive margins of 0.1, 0.3 and 0.5 dB. Stop after four attempts including the initial encode. Empty or nonfinite data, decoder errors, changed length or unexpected silence prevent save. AAC frame counts, playback extent and decoded samples must agree. Compare to source count when rates match. For rate conversion allow only floor or ceiling of the scaled length. Other tracks can continue. Any failure produces exit 1. Use verbose output to diagnose a track. Exclusion due to known incompatibility is distinct from failed verification.
 
@@ -34,7 +36,7 @@ For new encodes with overshoots, re-encode from source using the same attenuatio
 
 From inside converted/, run `boombox-writesd --dry-run` with the matching profile and selection. The writer walks the actual tree, including any old work/, previous results, converted/ and matching originals below the chosen directory. It ignores conversion history and performs no transcoding. Selecting the parent can mix sources. Check actual file count and exclusion breakdown. If none qualify it identifies the medium but exits 1 without inspecting or erasing its contents. Verify the source and limits before retrying.
 
-Ascending (default) or descending (`--descending`, `--reverse`, `-r`) keeps folders. `--shuffle` or `-s` mixes all selected files once, flattens them to the volume root and prefixes sequence numbers such as `001 Song.mp3`. Distinct names may exceed the device limits once prefixed. A new run can shuffle differently. Player sorting and support for formats, folder depth and indexing vary.
+Ascending (default) or descending (`--descending`) keeps folders. `--shuffle` mixes all selected files once, flattens them to the volume root and prefixes sequence numbers such as `001 Song.mp3`. Distinct names may exceed the device limits once prefixed. A new run can shuffle differently. Player sorting and support for formats, folder depth and indexing vary.
 
 Use dedicated removable media. Back up elsewhere first. Confirm volume name, identifiers, source, target, order, space and count. Non-audio user files require a registered matching profile. Run `boombox-config --register NAME` and type REGISTER after checking it. Registration has no erase effect. A stale identity stops the operation. Check free space and device allocation unit, per-file cluster rounding, overhead and reserves. A temporary disk image of the matching type (FAT, exFAT, HFS+ or APFS) tests the post-erase namespace including file versus directory and case collisions. A removable old directory can give way to a file. Kept directories and aliases cannot.
 
@@ -51,4 +53,4 @@ boombox-writesd --dry-run --profile Radio --volume MUSIC --ascending
 boombox-writesd --events --dry-run --profile Radio --volume MUSIC --ascending
 ```
 
-With a built-in profile you can preview `boombox-convert --dry-run --aac` and check which sources would be excluded. To compare an alternate order use `--descending` or `--shuffle` in place of `--ascending`. A new shuffle can generate a new plan. Approval always applies to the current operation.
+With a built-in profile you can preview `boombox-convert --dry-run --format aac` and check which sources would be excluded. To compare an alternate order use `--descending` or `--shuffle` in place of `--ascending`. A new shuffle can generate a new plan. Approval always applies to the current operation.

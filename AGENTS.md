@@ -1,6 +1,6 @@
 # Developing Boombox Tools
 
-Boombox Tools 1.3.0 prepares music from a Mac library for portable players. One Homebrew formula provides ten commands.
+Boombox Tools 1.4.0 prepares music from a Mac library for portable players. One Homebrew formula provides ten commands.
 
 - The repository and formula are `boombox-tools`. Prefix public commands with `boombox-`. See [README](README.md) and [CLI](CLI-SPEC.md).
 - Describe operations accurately. Identify applications, permissions, dependencies, storage and network use. Preserve import and session identifiers.
@@ -13,7 +13,7 @@ Boombox Tools 1.3.0 prepares music from a Mac library for portable players. One 
 
 ## Boombox Tools の開発
 
-Boombox Tools は、Macの「ミュージック」で管理する音源からラジカセ用のSDカードを作るためのコマンド集。開発対象は `1.3.0` で、10コマンドを1つのHomebrew Formulaで配布する。
+Boombox Tools は、Macの「ミュージック」で管理する音源からラジカセ用のSDカードを作るためのコマンド集。開発対象は `1.4.0` で、10コマンドを1つのHomebrew Formulaで配布する。
 
 - リポジトリ名とFormula名は `boombox-tools`。外部コマンドにはすべて `boombox-` を付ける。コマンド名と用途の正本は [README.ja.md](README.ja.md) と [CLI仕様](CLI-SPEC.ja.md)。
 - 利用者向けの名称は操作内容で表す。動作に必要なアプリ名、権限、依存関係、データの保存先や外部通信は明示する。登録済み音源や録音セッションの識別子を一括置換しない。

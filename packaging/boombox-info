@@ -1,20 +1,13 @@
 #!/bin/zsh
 
-if (( $# == 1 )) && [[ "$1" == --help || "$1" == -h ]]; then
-    print -r -- "使い方: ${0:t}
-macOSの「ミュージック」で選択した1曲の情報を表示します。
---capabilities  対応する操作と通信仕様をJSONで表示します。逐次出力は未対応です。"; exit 0
-fi
-message() { if [[ ${BOOMBOX_UI:-} == en ]]; then print -u2 -r -- "$2"; else print -u2 -r -- "$1"; fi; }
-if (( $# != 0 )); then message 'ERROR 引数は指定できません。' 'ERROR No arguments allowed.'; exit 2; fi
+if (( $# != 0 )); then print -u2 -r -- 'ERROR No arguments allowed.'; exit 2; fi
 if ! result=$(/usr/bin/osascript <<'APPLESCRIPT'
-set english to (system attribute "BOOMBOX_UI") is "en"
 tell application "Music"
     set selectedTracks to selection
 
     if (count of selectedTracks) is not 1 then
-        if english then error "ERROR Select exactly one track in Music."
-        error "ERROR 「ミュージック」で曲を1曲だけ選択してください"
+        error "ERROR Select exactly one track in Music."
+
     end if
 
     set t to item 1 of selectedTracks
@@ -102,12 +95,12 @@ on valueText(value)
 end valueText
 APPLESCRIPT
 ); then
-    message 'ERROR 選択した曲の情報を取得できませんでした。' 'ERROR Could not read the selected track.'
+    print -u2 -r -- 'ERROR Could not read the selected track.'
     exit 1
 fi
 case "$result" in
     OK$'\n'?*|ERROR$'\n'?*) ;;
-    *) message 'ERROR 選択した曲の情報が不完全です。' 'ERROR Incomplete track information.'; exit 1 ;;
+    *) print -u2 -r -- 'ERROR Incomplete track information.'; exit 1 ;;
 esac
 outcome=${result%%$'\n'*}
 print -r -- "${result#*$'\n'}"

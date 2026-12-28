@@ -2,6 +2,10 @@
 
 # Distribution and acceptance
 
+## Regression gate
+
+From 1.4.0 the bottle builder and local promotion (including a publication retry) check the complete CI record. Run `bash tests/regression.sh verify-record "$candidate/verification.json"` from the candidate checkout with an absolute candidate path. The independent checks and all required suites must match the inventory and pass. Missing, duplicated, FAIL or BLOCKED results stop delivery. Keep the original evidence private. After [recovery](../tests/MANUAL.md#regression-results), repeat CI for the intended version and verify the new record before proceeding. This does not grant manual acceptance or permission to publish.
+
 ## Existing releases
 
 Keep the existing public history. Prepare the reviewed product commit on local main with source tag `vX.Y.Z`. Retain the previous Formula until assets are verified. The distribution tag `boombox-tools-vX.Y.Z` belongs to the same product commit. Never publish development branches, approval records or private evidence. Do not recreate the initial history on an update. For historical 1.0.1 setup only, `scripts/prepare-initial-history.sh` takes a new absolute directory and does not push or tag.
@@ -20,7 +24,7 @@ These tests simulate releases offline. Check raw archive, final bottle, embedded
 
 ## Isolated Homebrew
 
-Use a dedicated installation with matching dependencies. Check name collisions, the origin and trust scope of the tap, clean installation, upgrade from the previous version, reinstall, inspection and removal. Compare actual keg contents to the expanded payload and check 10 public links, both help languages and all 10 localized permission keys. Run brew test. EVIDENCE must be new and PORT reserved for the fixture.
+Use a dedicated installation with matching dependencies. Check name collisions, the origin and trust scope of the tap, clean installation, upgrade from the previous version, reinstall, inspection and removal. Compare actual keg contents to the expanded payload and check 10 public links, English help and all nine permission keys per language. Run brew test. EVIDENCE must be new and PORT reserved for the fixture.
 
 ```bash
 bash distribution/tests/test-release-homebrew.sh --installed "$ISOLATED_BREW" "$EVIDENCE" "$PORT" "$CANDIDATE"

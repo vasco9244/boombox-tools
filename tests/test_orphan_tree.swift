@@ -57,7 +57,8 @@ enum OrphanTreeTest {
             try folder(path)
         }
         let adts = root + "/sample.aac"
-        for path in [first, second, unicode, linked, adts] {
+        let includeADTS = !CommandLine.arguments.contains("--without-adts")
+        for path in [first, second, unicode, linked] + (includeADTS ? [adts] : []) {
             try audio(path)
         }
         for path in [queue + "/pending.aac", bundle + "/db",
@@ -99,26 +100,28 @@ enum OrphanTreeTest {
         precondition(files[safeNamed]?.kind == .folder && files[safeNamed]?.reason == nil)
         precondition(files[sub]?.kind == .folder && files[first]?.kind == .audio && files[second]?.kind == .audio)
         precondition(files[unicode]?.kind == .audio, "Unicode AIFF was not recognized")
-        // Diagnose the same synthetic file with an independent system API.
-        // This is never a substitute for the scanner's descriptor-based check.
-        let url = URL(fileURLWithPath: adts)
-        let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
-        var audioFile: AudioFileID?
-        let status = AudioFileOpenURL(url as CFURL, .readPermission, 0, &audioFile)
-        if let audioFile { AudioFileClose(audioFile) }
-        let observed = files[adts]
-        // A missing system decoder can affect raw ADTS independently of M4A.
-        // Log availability for diagnosis only. Never override the scan result.
-        var codec = kAudioFormatMPEG4AAC, decoderBytes: UInt32 = 0
-        let decoderStatus = AudioFormatGetPropertyInfo(kAudioFormatProperty_Decoders,
-            UInt32(MemoryLayout.size(ofValue: codec)), &codec, &decoderBytes)
-        let details = "ADTS sample.aac sha256=\(digest) AudioFileOpenURL=\(status) scan=\(observed?.kind.rawValue ?? "missing") decoderQuery=\(decoderStatus) decoderBytes=\(decoderBytes)"
-        guard observed?.kind == .audio else {
-            let message = "ERROR \(details) reason=\(observed?.reason ?? "unknown")\n"
-            FileHandle.standardError.write(Data(message.utf8))
-            exit(1)
+        if includeADTS {
+            // Diagnose the same synthetic file with an independent system API.
+            // This is never a substitute for the scanner's descriptor-based check.
+            let url = URL(fileURLWithPath: adts)
+            let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+            var audioFile: AudioFileID?
+            let status = AudioFileOpenURL(url as CFURL, .readPermission, 0, &audioFile)
+            if let audioFile { AudioFileClose(audioFile) }
+            let observed = files[adts]
+            // A missing system decoder can affect raw ADTS independently of M4A.
+            // Log availability for diagnosis only. Never override the scan result.
+            var codec = kAudioFormatMPEG4AAC, decoderBytes: UInt32 = 0
+            let decoderStatus = AudioFormatGetPropertyInfo(kAudioFormatProperty_Decoders,
+                UInt32(MemoryLayout.size(ofValue: codec)), &codec, &decoderBytes)
+            let details = "ADTS sample.aac sha256=\(digest) AudioFileOpenURL=\(status) scan=\(observed?.kind.rawValue ?? "missing") decoderQuery=\(decoderStatus) decoderBytes=\(decoderBytes)"
+            guard observed?.kind == .audio else {
+                let message = "ERROR \(details) reason=\(observed?.reason ?? "unknown")\n"
+                FileHandle.standardError.write(Data(message.utf8))
+                exit(1)
+            }
+            print("PASS \(details)")
         }
-        print("PASS \(details)")
         precondition(files[attachments + "/cover.jpg"]?.kind == .sidecar)
         precondition(files[attachments + "/score.pdf"]?.kind == .sidecar)
         precondition(files[attachments + "/.DS_Store"]?.kind == .sidecar && files[memo]?.kind == .sidecar)

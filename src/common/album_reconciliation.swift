@@ -6,7 +6,7 @@ typealias AlbumLookup = (String, [String]) throws -> Data
 func readMusicAlbum(_ name: String, _ ids: [String]) throws -> Data {
     struct Request: Encodable { let album: String, ids: [String] }
     guard let script = Bundle.main.url(forResource: "album_snapshot", withExtension: "js") else {
-        throw Failure(message: ui("Musicのアルバム照合用スクリプトが見つかりません"))
+        throw Failure(message: "Music album lookup script missing")
     }
     let input = try JSONEncoder().encode(Request(album: name, ids: ids))
     return try ImportProcesses.output(URL(fileURLWithPath: "/usr/bin/osascript"),
@@ -28,24 +28,24 @@ private struct AlbumSnapshot: Decodable {
             let item = value.mediaItem
             let apiAlbumArtist = item == nil ? selected.albumArtist : item?.album.albumArtist
             var fields = [String]()
-            if album != selected.name || (item != nil && item?.album.title != album) { fields.append(ui("アルバム")) }
-            if albumArtist != (apiAlbumArtist ?? "") { fields.append(ui("アルバムアーティスト")) }
-            if compilation != value.albumCompilation { fields.append(ui("コンピレーション設定")) }
-            if artist != (item?.artist?.name ?? "") { fields.append(ui("アーティスト")) }
-            if title != value.title { fields.append(ui("曲名")) }
-            if !value.song || mediaKind != "song" { fields.append(ui("メディア種別")) }
-            if disc != value.originalDisc || track != value.originalTrack { fields.append(ui("ディスク・トラック番号")) }
-            if sampleRate != value.librarySampleRate { fields.append(ui("サンプルレート")) }
-            if location != (value.location?.path ?? "") || value.location?.isFileURL == false { fields.append(ui("ファイル位置")) }
+            if album != selected.name || (item != nil && item?.album.title != album) { fields.append("album") }
+            if albumArtist != (apiAlbumArtist ?? "") { fields.append("album artist") }
+            if compilation != value.albumCompilation { fields.append("compilation flag") }
+            if artist != (item?.artist?.name ?? "") { fields.append("artist") }
+            if title != value.title { fields.append("title") }
+            if !value.song || mediaKind != "song" { fields.append("media type") }
+            if disc != value.originalDisc || track != value.originalTrack { fields.append("disc and track numbers") }
+            if sampleRate != value.librarySampleRate { fields.append("sample rate") }
+            if location != (value.location?.path ?? "") || value.location?.isFileURL == false { fields.append("file location") }
             // ITLibrary supplies milliseconds. Music reports seconds, and an
             // untrimmed finish may be the duration rather than zero.
             func equalTime(_ a: Double, _ b: Double) -> Bool {
                 (a * 1000).rounded() == (b * 1000).rounded()
             }
-            if !equalTime(duration, value.totalTime) { fields.append(ui("演奏時間")) }
-            if !equalTime(start, value.startTime) { fields.append(ui("開始時間")) }
+            if !equalTime(duration, value.totalTime) { fields.append("duration") }
+            if !equalTime(start, value.startTime) { fields.append("start time") }
             let end = finish == 0 ? duration : finish
-            if !equalTime(end, value.stopTime == 0 ? value.totalTime : value.stopTime) { fields.append(ui("終了時間")) }
+            if !equalTime(end, value.stopTime == 0 ? value.totalTime : value.stopTime) { fields.append("stop time") }
             return fields
         }
     }
@@ -65,7 +65,7 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
     let expected = Set(ids)
     guard validAlbumIdentifier(selected.id), ids.allSatisfy(validAlbumIdentifier),
           expected.count == ids.count else {
-        throw Failure(message: ui("アルバム照合の不一致: APIのアルバムID・曲IDが不正または重複しています"))
+        throw Failure(message: "Album mismatch. Invalid or duplicate album or track ID in the API.")
     }
 
     // Music's scripting dictionary has no album persistent ID. Use the title
@@ -78,7 +78,7 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
         }
         for (id, artist, compilation) in members {
             guard other.complete, validAlbumIdentifier(other.id), validAlbumIdentifier(id), owners[id] == nil else {
-                throw Failure(message: ui("アルバム照合の不一致: 同名アルバムの所属を一意に確認できません"))
+                throw Failure(message: "Ambiguous membership in albums with the same name.")
             }
             owners[id] = (other.id, artist, compilation)
         }
@@ -88,17 +88,17 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
     do { data = try lookup(selected.name, ids) }
     catch {
         try cancellation.check()
-        throw Failure(message: ui("Musicのアルバム情報の取得に失敗しました: \(error.localizedDescription)"))
+        throw Failure(message: "Could not read Music album data. \(error.localizedDescription)")
     }
     try cancellation.check()
-    let invalid = Failure(message: ui("Musicのアルバム照合で不正な応答を受け取りました"))
+    let invalid = Failure(message: "Invalid album response from Music.")
     guard let snapshot = try? JSONDecoder().decode(AlbumSnapshot.self, from: data) else { throw invalid }
     switch snapshot.status {
     case "ok": break
-    case "denied": throw Failure(message: ui("Musicを照会する権限がありません。オートメーションの許可を確認してください"))
-    case "timeout": throw Failure(message: ui("Musicのアルバム情報の取得がタイムアウトしました"))
-    case "failed": throw Failure(message: ui("Musicのアルバム情報の取得に失敗しました"))
-    case "changed": throw Failure(message: ui("アルバム照合の不一致: 照会中にMusicの曲一覧が変化しました"))
+    case "denied": throw Failure(message: "Music access denied. Check Automation permissions.")
+    case "timeout": throw Failure(message: "Music album lookup timed out.")
+    case "failed": throw Failure(message: "Could not read Music album data.")
+    case "changed": throw Failure(message: "The Music track list changed during the query.")
     default: throw invalid
     }
     guard let rows = snapshot.rows, let checks = snapshot.checks else { throw invalid }
@@ -110,7 +110,7 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
               row.location.isEmpty || row.location.hasPrefix("/") else { throw invalid }
         guard row.album == selected.name, let owner = owners[row.id],
               owner.album == selected.id || (row.albumArtist == owner.artist && row.compilation == owner.compilation) else {
-            throw Failure(message: ui("アルバム照合の不一致: Musicの曲の所属をAPIで確認できません。ライブラリの反映後に再実行してください"))
+            throw Failure(message: "The API cannot confirm album membership. Wait for the library to refresh, then retry.")
         }
         current[row.id] = row
     }
@@ -121,7 +121,7 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
     for check in checks {
         guard check.count >= 0, missing.remove(check.id) != nil else { throw invalid }
         guard check.count == 0 else {
-            throw Failure(message: ui("アルバム照合の不一致: 対象アルバムにない曲がMusicのライブラリに存在します"))
+            throw Failure(message: "A track missing from this album still exists in Music.")
         }
     }
     guard missing.isEmpty else { throw invalid }
@@ -129,10 +129,10 @@ func reconciledAlbum(_ selected: MusicCollection, tracks: [Track], catalog: [Mus
         guard let row = current[track.id] else { return false }
         let differences = row.differences(from: track, in: selected)
         guard differences.isEmpty else {
-            throw Failure(message: ui("アルバム照合の不一致: MusicとAPIで") + differences.joined(separator: ui("・")) + ui("が異なります"))
+            throw Failure(message: "Music and the API disagree on  " + differences.joined(separator: ", ") + ".")
         }
         return true
     }
-    guard !retained.isEmpty else { throw Failure(message: ui("アルバム照合後の対象が0曲のため停止しました")) }
+    guard !retained.isEmpty else { throw Failure(message: "No tracks left after album reconciliation.") }
     return retained
 }

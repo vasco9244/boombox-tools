@@ -5,7 +5,7 @@ import os
 
 enum PCMSampleFormat: String {
     case integer, float
-    var label: String { self == .integer ? ui("整数PCM") : ui("浮動小数点PCM") }
+    var label: String { self == .integer ? "Integer PCM" : "Floating-point PCM" }
 }
 
 struct SourceFormat {
@@ -61,8 +61,8 @@ struct SourceFormat {
     var textColumns: [String] {
         let number = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_US_POSIX"))
             .grouping(.never).precision(.fractionLength(0...6))
-        return [rate.map { ($0 / 1000).formatted(number) + " kHz" } ?? ui("不明"),
-                depth.map { "\($0) bit" } ?? ui("不明"), format?.label ?? ui("不明")]
+        return [rate.map { ($0 / 1000).formatted(number) + " kHz" } ?? "unknown",
+                depth.map { "\($0) bit" } ?? "unknown", format?.label ?? "unknown"]
     }
 }
 

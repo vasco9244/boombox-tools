@@ -3,14 +3,14 @@
 set -euo pipefail
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
-    --playlist) [[ $# == 4 ]]; audio=$(cd "$3" && pwd -P); out=$4 ;;
-    --collisions|--events) [[ $# == 3 ]]; out=$3 ;;
+    --playlist) [[ $# == 4 ]] || exit 1; audio=$(cd "$3" && pwd -P); out=$4 ;;
+    --collisions|--events) [[ $# == 3 ]] || exit 1; out=$3 ;;
     *) fail 'usage: --collisions WRITE NEW_EVIDENCE | --playlist WRITE MP3_DIRECTORY NEW_EVIDENCE' ;;
 esac
 mode=$1
 cli=$2
 here=$(cd "$(dirname "$0")" && pwd -P)
-[[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]]
+[[ $cli == /* && -x $cli && $out == /* && ! -e $out && ! -L $out ]] || exit 1
 volume=BB$(/usr/bin/uuidgen | cut -c1-8)
 [[ $volume =~ ^BB[A-F0-9]{8}$ ]] || fail 'invalid temporary volume name'
 card=/Volumes/$volume
@@ -22,35 +22,7 @@ export XDG_CONFIG_HOME="$work/settings"
 mkdir "$work/input"
 input="$work/input"
 card_image="$work/card.dmg"; input_image="$work/source.dmg"
-field() { /usr/bin/plutil -extract "$2" raw -o - "$1" 2>/dev/null; }
-# Match the exact backing path and its entity. Do not trust a label or a reused disk number.
-image_entity() {
-    local image=$1 mount=$2 i=0 j path where node
-    /usr/bin/hdiutil info -plist > "$work/images.plist" || return 1
-    while path=$(field "$work/images.plist" "images.$i.image-path"); do
-        if [[ $path == "$image" ]]; then
-            j=0
-            while node=$(field "$work/images.plist" "images.$i.system-entities.$j.dev-entry"); do
-                where=$(field "$work/images.plist" "images.$i.system-entities.$j.mount-point") || where=
-                if [[ $where == "$mount" ]]; then printf '%s\n' "$node"; return 0; fi
-                j=$((j+1))
-            done
-        fi
-        i=$((i+1))
-    done
-    return 1
-}
-verify_card() {
-    local node
-    node=$(image_entity "$card_image" "$card") || return 1
-    [[ $node == /dev/disk* && ! -L $card ]] || return 1
-    /usr/sbin/diskutil info -plist "$card" > "$work/card.plist" || return 1
-    [[ $(field "$work/card.plist" DeviceNode) == "$node" &&
-       $(field "$work/card.plist" BusProtocol) == 'Disk Image' &&
-       $(field "$work/card.plist" MountPoint) == "$card" &&
-       $(field "$work/card.plist" FilesystemType) == exfat &&
-       $(field "$work/card.plist" VolumeName) == "$volume" ]]
-}
+source "$here/image_identity.sh"
 cleanup() {
     local rc=$? pair image mount node
     trap - EXIT
@@ -94,10 +66,9 @@ old_intact() {
 }
 run_cli() (
     local dir=$1 label=$2 action=$3 log="$out/$2.log" pid rc=0 i
-    local prompt='と入力してください:'
+    local prompt="To approve erasure, type $volume:"
     if [[ $label == en-* ]]; then
         export LC_ALL=en_US.UTF-8
-        prompt="To approve erasure, type $volume:"
     fi
     shift 3
     cd "$dir"; verify_card || fail 'card identity changed before starting command'
@@ -138,7 +109,7 @@ run_cli() (
     elif [[ $action == change || $action == inject || $action == exchange ]]; then
         [[ $rc != 0 ]] && grep -Fq "$prompt" "$log" && ! grep -q '^START ' "$log" || fail 'changed source not rejected'
     elif [[ $action == reject ]]; then
-        [[ $rc == 1 ]] && ! grep -Eq 'と入力してください:|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
+        [[ $rc == 1 ]] && ! grep -Eq 'To approve erasure|START |COPY ' "$log" || fail "$label: expected refusal before confirmation"
     else
         [[ $rc == 0 ]] && grep -Fq "$prompt" "$log" || fail "$label: CLI failed (exit $rc)"
     fi
@@ -155,7 +126,7 @@ if [[ $mode == --playlist ]]; then
     for name in "${names[@]}"; do cmp "$audio/$name" "$card/$name"; done
     (cd "$card"; shasum -a 256 -- "${names[@]}") > "$out/on-card.sha256"
     [[ ! -e "$card/old-file.mp3" && $(cat "$card/.TemporaryItems/qa/marker") == retained ]]
-    grep -Fq 'SUMMARY コピー完了: 3曲' "$out/playlist.log"
+    grep -Fq 'SUMMARY Copies verified 3' "$out/playlist.log"
     echo 'PASS COPY 001 -> 002 -> 003; three byte comparisons' | tee "$out/result.txt"
     exit 0
 fi
@@ -216,7 +187,7 @@ mkdir long-name
 printf -v long_name '%0251d.mp3' 0
 sample 700 "long-name/$long_name"
 run_cli "$input/long-name" long-name-shuffle reject --shuffle
-grep -Fq 'コピー先に作成できない名前です' "$out/long-name-shuffle.log"
+grep -Fq 'Cannot create name' "$out/long-name-shuffle.log"
 grep -Fq "$input/long-name/$long_name" "$out/long-name-shuffle.log"
 old_intact || fail 'long shuffled name changed card before confirmation'
 
@@ -239,7 +210,7 @@ if [[ $mode == --events ]]; then
     old_intact || fail 'English cancel'
     run_cli "$input/valid" en-wrong wrong
     old_intact || fail 'English wrong name'
-    if (cd valid; "$cli" --language en --volume "$volume" </dev/null) > "$out/en-non-tty" 2>&1; then fail 'English non-TTY write'; fi
+    if (cd valid; "$cli" --volume "$volume" </dev/null) > "$out/en-non-tty" 2>&1; then fail 'English non-TTY write'; fi
     old_intact || fail 'English non-tty'
     echo 'PASS English volume identity, wrong label, cancel and non-TTY'
 fi
@@ -252,8 +223,8 @@ if [[ $mode == --events ]]; then
 fi
 run_cli "$input/change" changed-source change
 run_cli "$input/empty" empty reject
-grep -Fq '対象が0件のため削除しません' "$out/empty.log"
-if grep -Eq '既存ファイルを検査|消去範囲|元に戻りません|（行 ' "$out/empty.log"; then fail 'empty plan entered card scan'; fi
+grep -Fq 'No eligible tracks. Nothing erased' "$out/empty.log"
+if grep -Eq 'Checking existing destination files|Erase scope|not rolled back|Stopped at line ' "$out/empty.log"; then fail 'empty plan entered card scan'; fi
 old_intact || fail 'source change or empty input damaged previous contents'
 echo 'PASS empty plan, no scan or prompt, previous contents intact'
 # Inject a deterministic change inside the second input read. The harness
@@ -375,7 +346,7 @@ grep -Fq ABORT "$out/cancel.log"; old_intact || fail 'cancel changed card'
 run_cli "$input/valid" replace approve; verify_card
 for rel in track.mp3 A/song.mp3 B/song.mp3; do cmp "valid/$rel" "$card/$rel"; done
 [[ ! -e "$card/old-file.mp3" && $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
-grep -Fq 'SUMMARY コピー完了: 3曲' "$out/replace.log"
+grep -Fq 'SUMMARY Copies verified 3' "$out/replace.log"
 
 # The same basenames in separate albums must coexist in one shuffled SD root.
 shuffle_inputs=("$input/valid/track.mp3" "$input/valid/A/song.mp3" "$input/valid/B/song.mp3")
@@ -411,7 +382,7 @@ done < "$out/shuffle-copy-order.txt"
    $(cat "$card/.TemporaryItems/qa/marker") == retained && ! -e "$card/.TemporaryItems/qa/leak.mp3" ]]
 shasum -a 256 -c "$out/shuffle-sources.sha256" > "$out/shuffle-source-check.log"
 (cd "$card"; shasum -a 256 -- "${shuffle_targets[@]}") > "$out/shuffle-on-card.sha256"
-grep -Fq 'SUMMARY コピー完了: 3曲' "$out/shuffle.log"
+grep -Fq 'SUMMARY Copies verified 3' "$out/shuffle.log"
 # Profile binding, transfer and stale UUID. All media checks use the image above.
 mkdir -p library/A library/B
 cp valid/track.mp3 library/B/one.mp3
@@ -433,7 +404,7 @@ if [[ $mode == --events ]]; then
     echo 0 > "$out/matched.rc"
     jq -se '.[1].data.medium_status=="matched"' "$out/matched.jsonl"
 fi
-plan() { verify_card && (cd "$input/library" && "$cli" --volume "$volume" --dry-run "$@") > "$out/$1.log" 2>&1; }
+plan() { verify_card && (cd "$input/library" && "$cli" --volume "$volume" --dry-run "$@") > "$out/${2:-$1}.log" 2>&1; }
 mkdir capped
 ffmpeg -nostdin -v error -f lavfi -i anoisesrc=d=4:r=48000:a=0.1:seed=42 -ac 2 capped/f.flac
 ffmpeg -nostdin -v error -i capped/f.flac -c:a aac -b:a 256k capped/a.m4a
@@ -444,21 +415,21 @@ printf 'REGISTER\n' | "$cfg" --register Capped
 (cd capped; "${real_cli%/*}/boombox-convert" --profile Capped
  cd converted; [[ -s f.mp3 && -s a.mp3 ]]
  "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/same-profile.log" 2>&1
- [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]]
+ [[ $(grep -c '^PLAN ' "$out/same-profile.log") == 2 ]] || exit 1
  cp ../a.m4a extra.m4a
  "$real_cli" --volume "$volume" --dry-run --profile Capped > "$out/extra.log" 2>&1
  grep -Eq 'EXCLUDE .*audio.bitrate.*extra.m4a' "$out/extra.log"
- [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]])
+ [[ $(grep -c '^PLAN ' "$out/extra.log") == 2 ]] || exit 1)
 echo 'PASS measured rates on converted files and exclusions on the same registered profile'
-plan --aac; plan --alac; plan --flac
-for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/--$format.log") == 1 ]]; done
-grep -q '^PLAN .*two.m4a' "$out/--aac.log"
-grep -q '^PLAN .*three.m4a' "$out/--alac.log"
-grep -q '^PLAN .*four.flac' "$out/--flac.log"
+plan --format aac; plan --format alac; plan --format flac
+for format in aac alac flac; do [[ $(grep -c '^PLAN ' "$out/$format.log") == 1 ]] || exit 1; done
+grep -q '^PLAN .*two.m4a' "$out/aac.log"
+grep -q '^PLAN .*three.m4a' "$out/alac.log"
+grep -q '^PLAN .*four.flac' "$out/flac.log"
 run_cli "$input/library" mixture approve --profile Mix --ascending
 verify_card
-grep -Fq '既存ファイルを検査します' "$out/mixture.log"
-grep -Fxq 'INFO MP3 1 / AAC 1 / FLAC 1 / ALAC 0 / 除外 1' "$out/mixture.log"
+grep -Fq 'Checking existing destination files' "$out/mixture.log"
+grep -Fxq 'INFO MP3 1 / AAC 1 / FLAC 1 / ALAC 0 / excluded 1' "$out/mixture.log"
 grep '^PLAN ' "$out/mixture.log" | sed 's/^PLAN /COPY /;s/ → .*//' > "$work/expected-mix"
 grep '^COPY ' "$out/mixture.log" > "$work/actual-mix"
 [[ $(wc -l < "$work/actual-mix") -eq 3 ]]
@@ -468,10 +439,10 @@ for item in A/two.m4a A/four.flac B/one.mp3; do cmp "$input/library/$item" "$car
 plan --profile Mix
 # The preview is human-readable. Verify the resolved layout and every actual target.
 "$cfg" --events --resolve --for writesd --profile Mix | jq -se 'any(.. | objects; .layout?=="flat")' >/dev/null
-grep -Fq 'INFO 配置: SDカード直下' "$out/--profile.log"
-[[ $(grep -c '^PLAN ' "$out/--profile.log") == 3 ]]
+grep -Fq 'INFO Layout flat' "$out/Mix.log"
+[[ $(grep -c '^PLAN ' "$out/Mix.log") == 3 ]] || exit 1
 for n in 001 002 003; do
-    grep -F " → $card/$n " "$out/--profile.log" | grep -Eq '/[0-9]{3} [^/]+$'
+    grep -F " → $card/$n " "$out/Mix.log" | grep -Eq '/[0-9]{3} [^/]+$'
 done
 file=$("$cfg" --path)
 jq '.profiles.Mix.volume_uuid="00000000-0000-0000-0000-000000000001"' "$file" > "$work/stale"
@@ -491,7 +462,7 @@ mkdir -p many/A many/B
 for ((i=1;i<200;i++)); do cp "$work/old.mp3" "many/A/$i.mp3"; done
 verify_card
 (cd many; "$cli" --volume "$volume" --dry-run --shuffle) > "$out/199.log" 2>&1
-[[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]]
+[[ $(grep -c '^PLAN ' "$out/199.log") == 199 ]] || exit 1
 cp "$work/sentinel.mp3" many/B/1.mp3
 run_cli "$input/many" two-hundred approve --shuffle
 verify_card

@@ -24,7 +24,7 @@ shasum -a 256 -c sources.sha256
 cp converted/A.mp3 original.mp3.backup
 printf bad > broken.flac
 expect 1 "$BOOMBOX_TEST_PACKAGE/bin/boombox-convert" 2> skip.log
-grep -q SKIP skip.log
+grep -q EXISTING skip.log
 cmp converted/A.mp3 original.mp3.backup
 [[ ! -e converted/broken.mp3 && ! -e broken.mp3 && -z "$(find . -maxdepth 1 -name '.boombox-convert.*' -print)" ]]
 printf 'PASS converters, failed input cleanup and existing output\n'
@@ -41,14 +41,14 @@ printf 'PASS converters, failed input cleanup and existing output\n'
     [[ ! -w converted/sub ]] || { echo 'FAIL read-only test requires an unprivileged user' >&2; exit 1; }
     convert="$BOOMBOX_TEST_PACKAGE/bin/boombox-convert"
     "$convert" > existing.log 2>&1
-    grep -Fxq 'SUMMARY 成功 1件 / スキップ 1件 / 失敗 0件' existing.log
+    grep -Fxq 'SUMMARY SAVED 1 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' existing.log
     [[ -s converted/B.mp3 ]]
     cmp ../original.mp3.backup converted/sub/A.mp3
 
     cp ../A.FLAC sub/missing.flac
     cp ../B.m4a C.m4a
     expect 1 "$convert" > mixed.log 2>&1
-    grep -Fxq 'SUMMARY 成功 1件 / スキップ 2件 / 失敗 1件' mixed.log
+    grep -Fxq 'SUMMARY SAVED 1 / EXISTING 2 / EXCLUDED 0 / FAILED 1 / PENDING 0' mixed.log
     if grep -q 'boombox-writesd' mixed.log; then exit 1; fi
     [[ -s converted/C.mp3 && ! -e converted/sub/missing.mp3 ]]
     grep -Fq 'converted/sub/missing.mp3' mixed.log
@@ -57,8 +57,8 @@ printf 'PASS converters, failed input cleanup and existing output\n'
     # containing folder cannot be used to create temporary markers.
     cp ../B.m4a sub/A.m4a
     expect 1 "$convert" > conflict.log 2>&1
-    grep -Fq '出力先の競合' conflict.log
-    grep -Fxq 'SUMMARY 成功 0件 / スキップ 2件 / 失敗 3件' conflict.log
+    grep -Fq 'Output conflict' conflict.log
+    grep -Fxq 'SUMMARY SAVED 0 / EXISTING 2 / EXCLUDED 0 / FAILED 3 / PENDING 0' conflict.log
     cmp ../original.mp3.backup converted/sub/A.mp3
     cmp ../A.FLAC sub/A.flac
     cmp ../A.FLAC sub/missing.flac
@@ -122,7 +122,7 @@ STUB
             (
                 cd "zero/$folder"
                 if [[ $mode == english ]]; then export BOOMBOX_UI=en; fi
-                set -- --volume BBTEST --mp3
+                set -- --volume BBTEST --format mp3
                 if [[ $mode == dry ]]; then set -- "$@" --dry-run --shuffle; fi
                 expect 1 /bin/bash -c '
                     if [[ $* == *--dry-run* ]]; then BOOMBOX_DETAIL=verbose; fi
@@ -137,9 +137,9 @@ STUB
             [[ ! -s $log.stdout ]]
             if [[ $folder == partial ]]; then
                 [[ $(cat "$calls") == $'medium\nscan plan' ]]
-                grep -Fxq 'INFO MP3 1 / AAC 0 / FLAC 0 / ALAC 0 / 除外 2' "$log"
+                grep -Fxq 'INFO MP3 1 / AAC 0 / FLAC 0 / ALAC 0 / excluded 2' "$log"
                 grep -q '^PLAN .*selected.mp3' "$log"
-                grep -q '既存ファイルを検査します' "$log"
+                grep -q 'Checking existing destination files' "$log"
                 continue
             fi
             [[ $(cat "$calls") == medium ]]
@@ -156,10 +156,10 @@ STUB
                 fi
                 continue
             fi
-            grep -Fxq 'ERROR 対象が0件のため削除しません。' "$log"
-            if grep -Eq '既存ファイルを検査|消去範囲|media.unsafe|入力してください|元に戻りません|（行 |^(PLAN|START|REMOVED|COPY) ' "$log"; then exit 1; fi
+            grep -Fxq 'ERROR No eligible tracks. Nothing erased.' "$log"
+            if grep -Eq 'Checking existing destination files|Erase scope|media.unsafe|To approve erasure|not rolled back|Stopped at line |^(PLAN|START|REMOVED|COPY) ' "$log"; then exit 1; fi
             if [[ $folder == excluded ]]; then
-                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / 除外 201' "$log"
+                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / excluded 201' "$log"
                 grep -Fq 'AAC × 77' "$log"
                 grep -Fq 'ALAC × 124' "$log"
                 if [[ $mode == dry ]]; then
@@ -167,12 +167,12 @@ STUB
                 else
                     [[ $(grep -c '^EXCLUDE ' "$log") -le 5 ]]
                 fi
-                grep -Fq '全曲が条件により除外' "$log"
-                grep -Fq '(cd ./converted && boombox-writesd --dry-run --volume BBTEST --mp3' "$log"
+                grep -Fq 'All tracks excluded' "$log"
+                grep -Fq '(cd ./converted && boombox-writesd --dry-run --volume BBTEST --format mp3' "$log"
                 [[ $(grep -o -- '--dry-run' "$log" | wc -l) -eq 1 ]]
             else
-                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / 除外 0' "$log"
-                grep -Fq '対象音源がありません' "$log"
+                grep -Fxq 'INFO MP3 0 / AAC 0 / FLAC 0 / ALAC 0 / excluded 0' "$log"
+                grep -Fq 'No audio under this folder' "$log"
                 grep -Fq 'boombox-convert' "$log"
                 if grep -q 'cd ./converted' "$log"; then exit 1; fi
             fi

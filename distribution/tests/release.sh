@@ -82,6 +82,14 @@ publish() {
 reject() { if "$@" > "$work/rejection.log" 2>&1; then echo 'unexpected success' >&2; exit 1; fi; }
 sync_tap() { git -C tap fetch -q "$work/service/tap.git" main; git -C tap merge -q --ff-only FETCH_HEAD; }
 remote_tip() { git --git-dir="$work/service/tap.git" rev-parse main; }
+fixture "$product" 1.4.0
+jq -e '.subject.release_notes | split("## 日本語") | length==2 and
+    all(.[]; contains("boombox-tracks --list") and contains("--output ./out") and
+        contains("--format mp3") and contains("--descending") and contains("--shuffle") and
+        contains("work/") and contains("boombox-record --test") and contains("--devices") and
+        contains("--language") and contains("--preferences") and contains("boombox-tools-v1.4.0.tar.gz"))' \
+    "input-$product-1.4.0-a/stage/review.json" >/dev/null
+echo 'PASS English and Japanese 1.4.0 migration and source'
 fixture "$product" 1.3.0
 fixture "$product" 1.2.0
 jq -e 'has("export_control_sha256")|not' "input-$product-1.2.0-a/stage/review.json" >/dev/null

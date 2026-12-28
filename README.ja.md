@@ -10,7 +10,7 @@ CDの取り込みや曲情報、プレイリストの編集には「ミュージ
 
 ## はじめに
 
-この文書は Boombox Tools `1.3.0` の使い方です。パッケージには、音源の登録からSDカード・USBメモリーへの書き込みまでを扱う[10コマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
+この文書は Boombox Tools `1.4.0` の使い方です。パッケージには、音源の登録からSDカード・USBメモリーへの書き込みまでを扱う[10コマンド](#収録コマンド)が含まれます。Apple Silicon搭載MacとmacOS 27以降が対象です。
 
 [必要なソフトウェアと権限](ENVIRONMENT.ja.md)を確認してください。
 
@@ -61,18 +61,16 @@ boombox-tracks --version
 
 プログラムからは各コマンドの `--capabilities` で対応範囲を確認できます。対応する操作では先頭に `--events` を付けると、進捗、曲ごとの結果、保存先を順次JSONで取得できます。`boombox-writesd --events --dry-run` は接続済み媒体の計画確認専用です。[対応表と実例](EVENTS.ja.md)を参照してください。
 
-## 表示言語とプレイリスト設定
+## 表示とプレイリスト設定
 
 ```bash
 boombox-config --preferences
-boombox-config --set-language ja
 boombox-config --playlist-album-artist "DJ Mix"
-boombox-tracks --language en --playlist "Mix"
-boombox-config --clear-language
+boombox-tracks --playlist "Mix"
 boombox-config --clear-playlist-album-artist
 ```
 
-共通指定は操作の前に置きます。`--language ja|en|auto` は今回だけ。省略時は機器に関係なく保存した `language`、未設定・auto なら元の `LC_ALL`、`LC_MESSAGES`、`LANG` の最初の空でない値を使います。en 系は英語、その他と訳のない項目は日本語です。`--verbose` は明細、`--quiet` は進捗の簡略化です。警告や媒体名による消去確認は省略しません。許可画面はmacOSの表示言語に従います。
+CLIの表示は英語です。曲名、パス、機器名などの原文は維持します。許可画面の言語はmacOSが選びます。`--quiet` は進捗を簡略化し、`--verbose` は明細を増やします。どちらも操作の前に置きます。警告・失敗・確認は省略しません。`--preferences` は `playlist_album_artist` と `artist_configured` を示します。旧 `language` キーは無視し、読み取り時はファイルを変更せず次の設定保存時に取り除きます。
 
 `boombox-config` の artist で、初回はMacのフルネームを候補に表示します。使いたい名前を入力して y で確定するまで採用しません。別名を使えます。`playlist_album_artist` を設定しない場合は `Various Artists` です。音源のタグは他の人にも見えます。設定操作は1回に1つ指定します。
 
@@ -116,7 +114,7 @@ boombox-export --dry-run --playlist "ラジカセ用"
 
 例えば `001 曲名.m4a` から `converted/001 曲名.mp3` ができます。サブフォルダの構成と曲番号は維持します。元の音源や既存のMP3は上書きしません。
 
-**1.1.1以降に新しく変換した分は、以前の `cd work` に代わって `cd converted` で開きます。** 直下の旧 `work/` はそのまま残ります。変換は直下の新旧両フォルダを読み飛ばします。
+変換元の直下にある `converted/` は検索しません。旧出力先の `work/` は普通の入力フォルダとして検索します。以前の出力を含めたくない場合は、対象を絞って `--dry-run` で確認してください。
 
 変換後は、元の作業フォルダで表示されたコマンドを実行すると、変換結果だけの書き込み予定を確認できます。例えば既定のMP3なら `(cd ./converted && boombox-writesd --dry-run)` です。変換を実行しただけで媒体の検査や書き込みが始まることはありません。すべてスキップの場合は、既存の音源を使用してよいか確認してください。
 
@@ -147,7 +145,7 @@ boombox-convert
 
 ### AACで保存したいとき
 
-`boombox-config --new Stereo` で形式 `aac`、ビットレート上限なし、無変換の追加形式なし、無変換のみ `n`、順序 `ascending`、実際の媒体名（例 `STEREO`）を設定します。既定の機器に192 kbpsの上限があると、フォルダを変えただけでは上限が残るため、機器ごとに設定を指定します。`boombox-convert --profile Stereo --dry-run` で確認し、`boombox-convert --profile Stereo` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
+`boombox-config --new Stereo` で無変換のみ `n`、形式 `aac`、無変換の追加形式なし、ビットレート上限なし、順序 `ascending`、実際の媒体名（例 `STEREO`）を設定します。既定の機器に192 kbpsの上限があると、フォルダを変えただけでは上限が残るため、機器ごとに設定を指定します。`boombox-convert --profile Stereo --dry-run` で確認し、`boombox-convert --profile Stereo` を実行すると、ALACとFLACからAAC-LC（目標256 kbps）を作ります。すでにAACのM4Aなら、ビットレートを変えずにファイルごとコピーします。MP3の入力はこのモードでは対象外です。`converted/001 曲名.m4a` と `converted/001 曲名.mp3` は共存できます。書き込み時にも同じ形式を指定してください。
 
 どちらのモードでも無変換コピーではタグ・ジャケットも含めて元の内容を保ちます。復号ピークが0 dBFSを超えても警告だけで、音量は変えません。WAV・AIFFは対象外です。[形式別の処理と注意点](SD-CARD.ja.md)を参照してください。
 
@@ -157,7 +155,7 @@ boombox-convert
 
 AAC・MP3をFLAC・ALACへ変換することはできません。無変換の条件に合わず変換も許されない曲は除外されます。意図した除外と、破損や保存失敗を区別して集計を確認します。作り直しは利用者が管理します。最初からの場合は新しい空フォルダを用意し、変換だけの場合は必要なファイルを退避して `converted/` を整理してください。自動クリアはありません。変換も書き込みも実ファイルを直接調べます。前工程の履歴は不要で、前回分や中断時のファイルも条件に合えば含まれます。
 
-FLAC対応機の例では `boombox-config --new HiRes` で設定を作り、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。例では上限を96 kHz・24 bit、順序を `ascending`、無変換のみを `n` にします。実際は機器の説明書に合わせてください。`HiRes` は設定の名前です。
+FLAC対応機の例では `boombox-config --new HiRes` で最初に無変換のみを `n` とし、形式を `flac`、無変換を `aac,mp3`、媒体名を `MUSIC` にします。例では上限を96 kHz・24 bit、順序を `ascending` にします。実際は機器の説明書に合わせてください。`HiRes` は設定の名前です。
 
 ```sh
 boombox-config --show HiRes
@@ -180,7 +178,7 @@ boombox-convert --profile HiRes
 | デジタルオーディオプレーヤー（DAP）にSDカードを入れる | FLACは96 kHz・24 bitまで、AACとMP3にも対応 | 形式 `flac`、周波数上限96000、深度上限24、無変換に `aac,mp3` |
 | コンポでUSBメモリーを再生 | AAC-LCのM4A、アルバムごとにフォルダ分け | 形式 `aac`、順序 `ascending`。元のフォルダ構成を維持 |
 
-カーオーディオの例では、`boombox-config --new Car` を実行し、表の値とUSBメモリーの実際のボリューム名（例 `CAR`）を入力します。無変換の追加形式は `-`、無変換のみは `n`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
+カーオーディオの例では、`boombox-config --new Car` を実行し、最初に無変換のみを `n` として、表の値とUSBメモリーの実際のボリューム名（例 `CAR`）を入力します。無変換の追加形式は `-`、順序は `ascending` です。元の階層が機器の制限に収まるように作業フォルダを用意します。登録時は接続した媒体の情報を確認して `REGISTER` を入力します。登録と計画の確認では消去しません。
 
 ```sh
 boombox-config --show Car
@@ -229,7 +227,7 @@ MP3の目標だけを192にすると、すでにある320 kbpsのMP3は無変換
 
 `--help` で使い方、`--version` で版とビルド元を確認できます。ライブラリの整理はカード作成には不要です。診断結果からゴミ箱に移す操作は、対象を確認し、明示的に承認した場合に限ります。
 
-## 1.3.0 での事前確認と連携
+## 1.4.0 での事前確認と連携
 
 変換前に作業フォルダで `boombox-convert --dry-run` を実行すると、変換・無変換コピー・除外の予定を確認できます。変換後は `converted/` で `boombox-writesd --dry-run` を実行すると、接続した媒体への書き込み予定を確認できます。いずれも音源を新しく保存したり、媒体を消去したりしません。
 
@@ -257,3 +255,14 @@ Boombox Tools のコードとドキュメントは、[GNU General Public License
 音源の解析・変換・検証を支える [FFmpeg](https://ffmpeg.org/) と、動画情報や音声の取得を支える [yt-dlp](https://github.com/yt-dlp/yt-dlp) の開発者と貢献者の皆さまに感謝します。このツールを使う人が仕組みを学び、改良し、その成果を次の人に渡せるように、GPLを選びました。
 
 両ツールは外部コマンドとして利用しています。[外部ソフトウェアのライセンスと謝辞](THIRD_PARTY_NOTICES.md)もご覧ください。
+
+## 1.4.0 への移行
+
+- CLIの表示は英語です。--language、--set-language、--clear-language を外してください。boombox-config --preferences は選曲者名と設定の有無を示します。不正な機器名はバックアップを取って修正してください。
+- boombox-record --test --playlist "Mix" でMusicだけを直接録音します。--direct、--blackhole、--soundsource、--device NAME、--devices は廃止しました。仮想入力は使用しません。
+- 書き出し・録音の候補一覧は boombox-tracks --list に統一しました。保存先を末尾に置く例は boombox-export --output ./out --playlist "Mix" に変更してください。--mp3、--aac、--alac、--flac は --format mp3 などに、--reverse と -r は --descending に、-s は --shuffle に置き換えてください。
+- 旧出力先 work/ も変換元に含まれます。先に予定を確認してください。再開には所属の分かる記録、一致する初回設定、正規のコンピレーションタグが必要です。照合できない場合は既存ファイルを残し、空の保存先で始めてください。
+
+`SAVED` は今回保存、`VERIFIED` は記録と照合済み、`EXISTING` は同名の未照合出力、`EXCLUDED` は対象外、`FAILED` は失敗、`PENDING` は予定または未着手です。試し録音 `SAMPLE`、中断 `INTERRUPTED`、保存未確認 `UNCONFIRMED` は別に示します。同じ出現は1回だけ数えます。自動処理には構造化された判定コードを使います。
+
+`boombox-config --new Player` と `--edit Player` では最初に無変換のみかを選びます。`y` ではビットレート・周波数・深度の上限とチャンネルの条件が4形式すべてに適用されます。多チャンネルは維持または除外を選びます。`--format mp3 --copy-only` でも条件内のMP3・AAC・ALAC・FLACが対象です。`n` では出力形式、追加の無変換形式、該当するエンコード設定を選びます。保存前に条件を確認してください。`--Player` など無効な名前で停止したときは、設定を退避し既定名も含めて修正してください。

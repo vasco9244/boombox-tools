@@ -55,11 +55,11 @@ private func displayTitle(_ title: String) -> String {
 
 func printTrackTable(_ rows: [ProcessingRow], counts: [String: Int], total: Double?, recording: Double?) throws {
     guard let locale = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nil) else {
-        throw Failure(message: ui("端末表示用のUTF-8ロケールを取得できません"))
+        throw Failure(message: "Cannot initialize UTF-8 terminal locale.")
     }
     defer { freelocale(locale) }
     let cells = TerminalCells(locale: locale)
-    let header = [ui("曲順"), ui("曲名"), ui("演奏時間"), ui("周波数"), ui("深度"), ui("サンプル形式"), ui("処理予定")]
+    let header = ["No.", "title", "duration", "Rate", "Depth", "Sample type", "Action"]
     let lines = rows.map { row in
         let track = row.plan.track
         return [String(row.ordinal), displayTitle(track.title), clockTime(duration(track))]
@@ -93,9 +93,9 @@ func printTrackTable(_ rows: [ProcessingRow], counts: [String: Int], total: Doub
         for part in parts.dropFirst() { print(indent + part) }
     }
 
-    let breakdown = ProcessingAction.allCases.map { ui("\($0.label) \(counts[$0.rawValue, default: 0])曲") }
-    print(ui("\n全\(rows.count)曲（") + breakdown.joined(separator: ui("、")) + ui("）"))
-    let times = [(ui("総演奏時間"), clockTime(total)), (ui("録音予定時間"), clockTime(recording))]
+    let breakdown = ProcessingAction.allCases.map { "\($0.label) \(counts[$0.rawValue, default: 0])" }
+    print("\n\(rows.count) \(rows.count == 1 ? "track" : "tracks") (" + breakdown.joined(separator: ", ") + ")")
+    let times = [("Total duration", clockTime(total)), ("Recording time", clockTime(recording))]
     let labelWidth = times.map { cells.width($0.0) }.max() ?? 0
     let timeWidth = times.map { cells.width($0.1) }.max() ?? 0
     for (label, time) in times {

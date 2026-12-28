@@ -16,7 +16,7 @@ let fm = FileManager.default
 func newExportLog(at url: URL) throws -> FileHandle {
     let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
     guard fd >= 0 else {
-        throw Failure(message: ui("ログを作成できません: \(url.path): \(String(cString: strerror(errno)))"))
+        throw Failure(message: "Cannot create log \(url.path). \(String(cString: strerror(errno)))")
     }
     return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 }
@@ -67,7 +67,7 @@ private final class TrimInput {
         try file.seek(toOffset: 0)
         var hash = SHA256(), remaining = size
         while remaining > 0 {
-            if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+            if shouldCancel() { throw Failure(message: "Copy cancelled.") }
             guard let bytes = try file.read(upToCount: min(Int(remaining), 262144)), !bytes.isEmpty
             else { throw POSIXError(.ESTALE) }
             try writer?.write(contentsOf: bytes)
@@ -91,7 +91,7 @@ private final class TrimInput {
               try Self.read(source, size: original.st_size, shouldCancel: shouldCancel) == digest,
               fstat(source.fileDescriptor, &file) == 0, matches(file),
               lstat(url.path, &path) == 0, matches(path) else {
-            throw Failure(message: ui("読み取り中にファイルが変わりました: \(url.lastPathComponent)"))
+            throw Failure(message: "File changed during read. \(url.lastPathComponent)")
         }
     }
 }
@@ -101,7 +101,7 @@ private func trimCopy(_ track: Track, input: TrimInput, destination: URL, log: U
     let source = input.url
     try validateBounds(track)
     guard source.pathExtension.lowercased() != "flac" else {
-        throw Failure(message: ui("FLACの無再エンコード切り出しでは時刻情報を正しく保持できないため処理しません"))
+        throw Failure(message: "FLAC stream copy cannot preserve trim timestamps.")
     }
     let process = Process()
     process.executableURL = try executable("ffmpeg")
@@ -127,7 +127,7 @@ private func trimCopy(_ track: Track, input: TrimInput, destination: URL, log: U
             while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             process.waitUntilExit()
-            throw Failure(message: ui("コピーを中止しました"))
+            throw Failure(message: "Copy cancelled.")
         }
         Thread.sleep(forTimeInterval: 0.05)
     }
@@ -135,7 +135,7 @@ private func trimCopy(_ track: Track, input: TrimInput, destination: URL, log: U
     guard process.terminationStatus == 0,
           let size = (try? fm.attributesOfItem(atPath: destination.path)[.size]) as? NSNumber,
           size.int64Value > 0 else {
-        throw Failure(message: ui("再エンコードなしの切り出しに失敗しました。ログ: \(log.path)"))
+        throw Failure(message: "Stream-copy trim failed. Log \(log.path)")
     }
 }
 func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
@@ -150,8 +150,8 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
     let log = output.appendingPathComponent("export-log-\(run).tsv")
     let logHandle = try newExportLog(at: log)
     defer { try? logHandle.close() }
-    report(ui("INFO コピー先: \(output.path)"))
-    report(ui("INFO ログ: \(log.path)"))
+    report("INFO Destination \(output.path)")
+    report("INFO Log \(log.path)")
     let snapshot: [[String: Any]] = plans.map {
         ["playlist_id": playlist?.id ?? "", "number": $0.number, "title": $0.track.title, "disc_number": $0.track.originalDisc, "track_number": $0.track.originalTrack, "persistent_id": $0.track.id,
          "drm_protected": $0.protection.isProtected, "source": $0.source?.path ?? "",
@@ -163,15 +163,17 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
     try JSONSerialization.data(withJSONObject: snapshot, options: [.prettyPrinted, .sortedKeys])
         .write(to: stagedOrder, options: .withoutOverwriting)
     guard renamex_np(stagedOrder.path, order.path, UInt32(RENAME_EXCL)) == 0 else {
-        throw Failure(message: ui("曲順表を保存できません: \(order.path): \(String(cString: strerror(errno)))"))
+        throw Failure(message: "Cannot save order to \(order.path). \(String(cString: strerror(errno)))")
     }
-    report(ui("INFO 曲順表: \(order.path)"))
+    report("INFO Track order \(order.path)")
     let stream = Events.active
     stream?.effects.append(["kind":"log","path":log.path])
     stream?.effects.append(["kind":"order","path":order.path])
     let total = plans.filter { $0.source != nil }.count
     stream?.progress("export",0,total,"tracks")
     var copied = 0, skipped = 0, errors = 0
+    var results = TrackResults(pending: plans.count)
+    defer { if stream == nil { report(results.summary) } }
     try writeLogRow(["number", "status", "title", "filename", "reason", "persistent_id", "disc_number", "track_number", "start_seconds", "stop_seconds"], to: logHandle)
     for plan in plans {
         let n = Int(plan.number)!
@@ -188,10 +190,10 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 // lstat also detects a dangling symlink at the final name.
                 var entry = stat()
                 if lstat(destination.path, &entry) == 0 {
-                    throw Failure(message: ui("コピー先に同名ファイルがあります"))
+                    throw Failure(message: "Destination already exists")
                 }
                 guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+                if shouldCancel() { throw Failure(message: "Copy cancelled.") }
                 try validateBounds(plan.track)
                 var originalItems: Data?
                 let input = plan.track.needsTrim ? try TrimInput(source, shouldCancel: shouldCancel) : nil
@@ -211,23 +213,23 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 }
                 if source.pathExtension.lowercased() == "mp4" {
                     guard try readAssetProtection(staged) == .unflagged, try isSurroundALAC(staged) else {
-                        throw Failure(message: ui("書き出したファイルを保護されていない5.1ch ALACとして確認できません"))
+                        throw Failure(message: "Cannot verify unprotected 5.1 ALAC output.")
                     }
                 }
-                if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+                if shouldCancel() { throw Failure(message: "Copy cancelled.") }
                 // A second export or recorder may have published this name while we copied.
                 func publishAudio() throws {
-                    if shouldCancel() { throw Failure(message: ui("コピーを中止しました")) }
+                    if shouldCancel() { throw Failure(message: "Copy cancelled.") }
                     try input?.check(shouldCancel)
                     var current = stat()
                     guard lstat(staged.path, &current) == 0, current.st_mode & S_IFMT == S_IFREG,
                           current.st_dev == entry.st_dev, current.st_ino == entry.st_ino, current.st_nlink == 1,
                           current.st_size == entry.st_size, current.st_mtimespec.tv_sec == entry.st_mtimespec.tv_sec,
                           current.st_mtimespec.tv_nsec == entry.st_mtimespec.tv_nsec else {
-                        throw Failure(message: ui("保存直前にコピーした音源が変更されました"))
+                        throw Failure(message: "Staged audio changed before saving.")
                     }
                     guard renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-                        if errno == EEXIST { throw Failure(message: ui("コピー先に同名ファイルがあります")) }
+                        if errno == EEXIST { throw Failure(message: "Destination already exists") }
                         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                     }
                 }
@@ -241,7 +243,7 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 if let stream {
                     let digest = try? Events.hash(destination.path)
                     stream.saved(n,destination.path,source:source.path,verified:digest != nil && digest == expected,occurrence:stream.occurrence(n),digest:digest)
-                    guard digest != nil && digest == expected else { throw Failure(message:ui("保存した音源を確認できません")) }
+                    guard digest != nil && digest == expected else { throw Failure(message:"Cannot verify saved audio.") }
                 }
                 copied += 1
                 stream?.progress("export",copied,total,"tracks")
@@ -252,21 +254,31 @@ func copyPlans(_ plans: [Plan], to output: URL, playlist: PlaylistOutput? = nil,
                 reason = error.localizedDescription
             }
         } else if shouldCancel() {
-            status = "ABORT"; reason = ui("コピーを中止しました")
+            status = "ABORT"; reason = "Copy cancelled."
         } else { skipped += 1 }
         if let stream {
             if status == "ERROR" { stream.issue("export.failed",reason,n) }
             stream.item(n,status == "COPY" ? "saved" : status == "SKIP" ? "skipped" : status == "ABORT" ? "cancelled":"failed",
                         status == "ERROR" ? "export.failed":plan.reasonCode,["occurrence":stream.occurrence(n)])
         }
-        if status != "COPY" { playlist?.omit(plan.number, reason: status + " " + reason) }
+        let display: String
+        results.pending -= 1
+        switch status {
+        case "COPY": display = "SAVED"; results.saved += 1
+        case "ERROR": display = "FAILED"; results.failed += 1
+        case "ABORT": display = "INTERRUPTED"; results.interrupted += 1
+        default:
+            if plan.reasonCode == "output.exists" { display = "VERIFIED"; results.verified += 1 }
+            else { display = "EXCLUDED"; results.excluded += 1 }
+        }
+        if status != "COPY" { playlist?.omit(plan.number, reason: display + " " + reason) }
         try writeLogRow([plan.number, status, plan.track.title, plan.filename,
                          reason, plan.track.id, String(plan.track.originalDisc), String(plan.track.originalTrack),
                          String(plan.track.startTime), String(plan.track.stopTime)], to: logHandle)
         if !UIMessage.quiet || status == "ERROR" || status == "ABORT" {
-            report(trackMessage(plan.number, status, plan.track.title, reason)); fflush(stdout)
+            report(trackMessage(plan.number, display, plan.track.title, reason)); fflush(stdout)
         }
-        if status == "ABORT" { throw Failure(message: ui("コピーを中止しました")) }
+        if status == "ABORT" { throw Failure(message: "Copy cancelled.") }
     }
     return (copied, skipped, errors)
 }
@@ -305,23 +317,23 @@ func testSurroundMP4(in root: URL, command: (String, [String]) throws -> Data,
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
     guard plans.filter({ $0.source != nil }).map(\.filename) == ["002 surround.m4a", "003 cover.m4a"],
           try copyPlans(plans, to: output) == (2, plans.count - 2, 0) else {
-        throw Failure(message: "5.1ch ALAC MP4の判定・番号・出力形式が不正です")
+        throw Failure(message: "Multichannel ALAC MP4 detection, numbering or output failed")
     }
     for name in [audio, "cover"] {
         guard let plan = plans.first(where: { $0.track.title == name }),
               try Data(contentsOf: output.appendingPathComponent(plan.filename)) == Data(contentsOf: file(name)) else {
-            throw Failure(message: "5.1ch ALACの音声・コンテナ・画像が変化しました: \(name)")
+            throw Failure(message: "Multichannel ALAC audio, container or artwork changed")
         }
     }
     let bounded = Track(title: "bounded", id: "bounded", protected: false, song: true, location: source,
                         startTime: 0.37, stopTime: 1.37, totalTime: 2)
     let trim = try makePlans([bounded])
     guard try copyPlans(trim, to: output) == (1, 0, 0) else {
-        throw Failure(message: "5.1ch ALAC MP4の範囲指定に失敗しました")
+        throw Failure(message: "Failed to set multichannel ALAC range")
     }
     let original = try packets(source), part = try packets(output.appendingPathComponent("001 bounded.m4a"))
     guard !part.isEmpty, part.count < original.count, original.windowsContain(part) else {
-        throw Failure(message: "5.1ch ALACの切り出しで圧縮パケットが変化しました")
+        throw Failure(message: "Trim changed compressed ALAC packets")
     }
     // A replacement between planning and copying must not be left behind as M4A.
     let changed = try makePlans([tracks[1]])
@@ -329,13 +341,13 @@ func testSurroundMP4(in root: URL, command: (String, [String]) throws -> Data,
     try fm.copyItem(at: file("movie"), to: source)
     guard try copyPlans(changed, to: output) == (0, 0, 1),
           !fm.fileExists(atPath: output.appendingPathComponent(changed[0].filename).path) else {
-        throw Failure(message: "計画後に動画に置き換わったMP4を保存しました")
+        throw Failure(message: "Saved MP4 replaced with video after planning")
     }
 }
 func selfTest() throws {
     guard trackMessage("002", "ERROR", "曲\n名", "理由\t詳細") == "002 ERROR 曲 名 (理由 詳細)",
           trackMessage("005", "ABORT", "曲", "中断") == "005 ABORT 曲 (中断)" else {
-        throw Failure(message: "結果表示の形式が不正です")
+        throw Failure(message: "Invalid track message")
     }
 
     let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true).appendingPathComponent(UUID().uuidString)
@@ -369,7 +381,7 @@ func selfTest() throws {
           fm.fileExists(atPath: output.appendingPathComponent("006 同じ曲.m4a").path),
           try Data(contentsOf: output.appendingPathComponent("001 Z 曲.m4a")) == Data(contentsOf: source),
           safeTitle(String(repeating: "日", count: 200)).utf8.count <= 180 else {
-        throw Failure(message: "自己検証に失敗しました")
+        throw Failure(message: "Export self-test failed")
     }
     // A false library flag does not establish the protection of an HLS package.
     let packageResults: [String: MediaProtection] = ["protected.movpkg": .protected,
@@ -382,7 +394,7 @@ func selfTest() throws {
     let resolver = MediaProtectionResolver { url in
         probes[url.lastPathComponent, default: 0] += 1
         guard let result = packageResults[url.lastPathComponent] else {
-            throw Failure(message: "保護判定が対象外の項目にアクセスしました")
+            throw Failure(message: "Unrelated protection probe")
         }
         return result
     }
@@ -398,16 +410,16 @@ func selfTest() throws {
                                                          "audio.protected", "audio.protected", "audio.protected_extension"],
           packages[6].source == source.resolvingSymlinksInPath(),
           probes == ["protected.movpkg": 1, "clear.movpkg": 1, "unknown.movpkg": 1] else {
-        throw Failure(message: "movpkgの保護判定・欠番・通常ファイルのコピー予定が不正です")
+        throw Failure(message: "Incorrect package protection, numbering or copy")
     }
     // The second fixture exists but has no valid HLS content to inspect.
     let unreadablePackages = try makePlans([packageTrack("missing.movpkg"), packageTrack("unknown.movpkg")])
     guard unreadablePackages.allSatisfy({ $0.source == nil && $0.reasonCode == "audio.unknown_protection" }) else {
-        throw Failure(message: "確認できないmovpkgの保護状態を区別できません")
+        throw Failure(message: "Indeterminate package protection not distinguished")
     }
     let wide = try makePlans(Array(repeating: tracks[1], count: 1001))
     guard wide.first?.number == "0001", wide.last?.number == "1001" else {
-        throw Failure(message: "1000曲以上の番号検証に失敗しました")
+        throw Failure(message: "Incorrect numbering above 999")
     }
     let collision = try copyPlans([plans[0]], to: output)
     let contents = try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil)
@@ -417,7 +429,7 @@ func selfTest() throws {
         guard UUID(uuidString: String(run)) != nil,
               let snapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: order)) as? [[String: Any]],
               snapshot.first?["number"] as? String == "001" else {
-            throw Failure(message: "ログに対応する曲順表の検証に失敗しました")
+            throw Failure(message: "Order log mismatch")
         }
         return try String(contentsOf: url, encoding: .utf8)
     }
@@ -425,7 +437,7 @@ func selfTest() throws {
           logs.count == 2, logs.contains(where: { $0.contains("001\tCOPY\t") }),
           logs.contains(where: { $0.contains("001\tERROR\t") }),
           try Data(contentsOf: output.appendingPathComponent("001 Z 曲.m4a")) == Data(contentsOf: source) else {
-        throw Failure(message: "既存ファイル保護の検証に失敗しました")
+        throw Failure(message: "Existing file protection failed")
     }
     let conflict = root.appendingPathComponent("conflicts")
     try fm.createDirectory(at: conflict, withIntermediateDirectories: true)
@@ -444,7 +456,7 @@ func selfTest() throws {
         } catch {
             continue
         }
-        throw Failure(message: "既存項目をログとして開いてしまいました")
+        throw Failure(message: "Opened an existing item as a log")
     }
     var polls = 0, inserted = false
     let conflicts = try copyPlans([plans[0], plans[2], plans[4]], to: conflict, shouldCancel: {
@@ -459,7 +471,7 @@ func selfTest() throws {
           try Data(contentsOf: marker) == sentinel,
           try fm.destinationOfSymbolicLink(atPath: symlink.path) == absent.path,
           !fm.fileExists(atPath: absent.path) else {
-        throw Failure(message: "競合するファイル、リンク、ディレクトリを保護できません")
+        throw Failure(message: "Failed to protect a conflicting file, link or directory")
     }
     try fm.removeItem(at: source)
     let missingOutput = root.appendingPathComponent("missing-output")
@@ -467,7 +479,7 @@ func selfTest() throws {
     let missing = try copyPlans([plans[0]], to: missingOutput)
     guard missing == (0, 0, 1),
           !fm.fileExists(atPath: missingOutput.appendingPathComponent(plans[0].filename).path) else {
-        throw Failure(message: "コピー失敗処理の検証に失敗しました")
+        throw Failure(message: "Copy failure handling failed")
     }
     let abortedOutput = root.appendingPathComponent("aborted")
     try fm.createDirectory(at: abortedOutput, withIntermediateDirectories: true)
@@ -479,10 +491,10 @@ func selfTest() throws {
           let log = entries.first(where: { $0.lastPathComponent.hasPrefix("export-log-") }),
           entries.contains(where: { $0.lastPathComponent.hasPrefix("playlist-order-") }),
           try String(contentsOf: log, encoding: .utf8).contains("\tABORT\t") else {
-        throw Failure(message: "中断時の表示・ログ・部分ファイルの検証に失敗しました")
+        throw Failure(message: "Interruption display, log or staging check failed")
     }
-    print("失敗処理・既存ファイル保護・ABORTログ: OK")
-    print("自己検証: OK（順序、欠番、重複曲、日本語、長い名前、コピー内容）")
+    print("PASS copy failure, existing files and ABORT log")
+    print("PASS order, gaps, repeats, Unicode, long names and copied bytes")
 }
 func testTrimCopy() throws {
     let root = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("trim-test-" + UUID().uuidString)
@@ -494,7 +506,7 @@ func testTrimCopy() throws {
         p.standardInput = FileHandle.nullDevice
         // A regular file avoids waiting indefinitely for pipe EOF or filling a pipe.
         let capture = root.appendingPathComponent("capture-" + UUID().uuidString)
-        guard fm.createFile(atPath: capture.path, contents: nil) else { throw Failure(message: "テスト用出力ファイルを作成できません") }
+        guard fm.createFile(atPath: capture.path, contents: nil) else { throw Failure(message: "Cannot create fixture output") }
         defer { try? fm.removeItem(at: capture) }
         let handle = try FileHandle(forWritingTo: capture)
         defer { try? handle.close() }
@@ -508,12 +520,12 @@ func testTrimCopy() throws {
                 while p.isRunning && ProcessInfo.processInfo.systemUptime < grace { Thread.sleep(forTimeInterval: 0.05) }
                 if p.isRunning { kill(p.processIdentifier, SIGKILL) }
                 p.waitUntilExit()
-                throw Failure(message: "テスト用コマンド中断・タイムアウト: \(name)")
+                throw Failure(message: "Test command interrupted or timed out: \(name)")
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
         p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw Failure(message: "テスト用コマンド失敗: \(name)") }
+        guard p.terminationStatus == 0 else { throw Failure(message: "Test command failed: \(name)") }
         try handle.close()
         return try Data(contentsOf: capture)
     }
@@ -523,7 +535,7 @@ func testTrimCopy() throws {
         return (json["packets"] as! [[String: Any]]).compactMap { $0["data_hash"] as? String }
     }
     for (codec, ext) in [("alac", "m4a"), ("aac", "m4a"), ("libmp3lame", "mp3"), ("flac", "flac"), ("pcm_s16le", "wav")] {
-        report("INFO 開始・終了指定テスト: \(codec)")
+        report("INFO Trim test: \(codec)")
         let source = root.appendingPathComponent("source-\(codec).\(ext)")
         _ = try command("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=44100:duration=3", "-c:a", codec, "-metadata", "title=テスト曲", source.path])
         if codec == "aac" {
@@ -558,7 +570,7 @@ func testTrimCopy() throws {
                         originals[track.id] = try? Data(contentsOf:stage)
                         return track.title == "JPEG" ? jpeg : png
                     })
-                    guard callbacks == 4, result == (2,0,2) else { throw Failure(message:"表紙取得中の音源変更を検出できません") }
+                    guard callbacks == 4, result == (2,0,2) else { throw Failure(message:"Input change during artwork lookup missed") }
                 }
                 let names = plans.map { $0.filename }
                 let state = try JSONSerialization.jsonObject(with:Data(contentsOf:folder.appendingPathComponent(".playlist-AB.json"))) as? [String:Any]
@@ -566,16 +578,16 @@ func testTrimCopy() throws {
                       let entries = state?["completed"] as? [String:Any], Set(entries.keys) == ["001","003"],
                       !fm.fileExists(atPath:folder.appendingPathComponent(names[1]).path),
                       !fm.fileExists(atPath:folder.appendingPathComponent(names[3]).path) else {
-                    throw Failure(message:"差し替え音源の完成記録または参照が残りました")
+                    throw Failure(message:"Completion or reference left after source replacement")
                 }
                 for i in [0,2] {
                     let before = folder.appendingPathComponent("before-\(i).m4a")
-                    guard let bytes = originals[tracks[i].id] else { throw Failure(message:"表紙更新前の音源を取得できません") }
+                    guard let bytes = originals[tracks[i].id] else { throw Failure(message:"Missing audio before artwork update") }
                     try bytes.write(to:before,options:.withoutOverwriting)
                     let after = folder.appendingPathComponent(names[i])
                     let art = try command("ffmpeg",["-v","error","-i",after.path,"-map","0:v","-c","copy","-f","image2pipe","-"])
                     guard try packets(before) == packets(after), try tags(before) == tags(after),
-                          try art == (i == 0 ? jpeg : Cover.jpeg(png).bytes) else { throw Failure(message:"表紙前後で音声・タグ・画像が不一致") }
+                          try art == (i == 0 ? jpeg : Cover.jpeg(png).bytes) else { throw Failure(message:"Audio, tags or artwork mismatch after cover update") }
                 }
             }
             print("PASS full and trimmed AAC, JPEG, PNG, staged replacement and compilation")
@@ -588,42 +600,42 @@ func testTrimCopy() throws {
         if codec == "flac" {
             guard try copyPlans(plans, to: out) == (0, 0, 1),
                   !fm.fileExists(atPath: out.appendingPathComponent(plans[0].filename).path) else {
-                throw Failure(message: "FLACの不正な切り出しを保存しました")
+                throw Failure(message: "Invalid FLAC trim was saved")
             }
             continue
         }
         let trimDeadline = ProcessInfo.processInfo.systemUptime + 30
         guard try copyPlans(plans, to: out, shouldCancel: {
             cancellation.requested || ProcessInfo.processInfo.systemUptime >= trimDeadline
-        }) == (1, 0, 0) else { throw Failure(message: "切り出し失敗: \(codec)") }
+        }) == (1, 0, 0) else { throw Failure(message: "Trim failed: \(codec)") }
         let files = try fm.contentsOfDirectory(atPath: out.path)
         guard let log = files.first(where: { $0.hasPrefix("export-log-") && $0.hasSuffix(".tsv") }) else {
-            throw Failure(message: "音源と同じ場所に書き出しログがありません")
+            throw Failure(message: "No export log beside audio")
         }
         let run = log.dropFirst("export-log-".count).dropLast(".tsv".count)
         guard Set(files) == Set([log, "playlist-order-\(run).json", "export-\(run)-001-trim.log", plans[0].filename]) else {
-            throw Failure(message: "音源・曲順表・診断ログの配置が不正です")
+            throw Failure(message: "Invalid audio, order or diagnostic log location")
         }
         let result = out.appendingPathComponent(plans[0].filename)
         let data = try command("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name:format=duration:format_tags=title", "-of", "json", result.path])
         let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         let format = json["format"] as! [String: Any]
         let duration = Double(format["duration"] as! String)!
-        guard abs(duration - 1) < 0.2, (format["tags"] as? [String: Any])?["title"] as? String == "テスト曲" else { throw Failure(message: "長さ・タグの検証失敗: \(codec)") }
+        guard abs(duration - 1) < 0.2, (format["tags"] as? [String: Any])?["title"] as? String == "テスト曲" else { throw Failure(message: "Wrong duration or tags: \(codec)") }
         // 圧縮パケット自体の同一性を確認。PCMは出力のパケット分割が変わるため除外。
         if codec != "pcm_s16le" {
             let original = try packets(source), trimmed = try packets(result)
             guard !trimmed.isEmpty, trimmed.count < original.count,
-                  original.windowsContain(trimmed) else { throw Failure(message: "圧縮音声パケットが変化しました: \(codec)") }
+                  original.windowsContain(trimmed) else { throw Failure(message: "Compressed packets changed: \(codec)") }
         }
     }
     try testSurroundMP4(in: root, command: command, packets: packets)
     var bad = Track(title: "invalid", id: "1", protected: false, song: true, location: nil, startTime: 2, stopTime: 1, totalTime: 3)
-    do { try validateBounds(bad); throw Failure(message: "不正範囲を受理") }
-    catch let error as Failure { guard error.message != "不正範囲を受理" else { throw error } }
+    do { try validateBounds(bad); throw Failure(message: "Invalid range accepted") }
+    catch let error as Failure { guard error.message != "Invalid range accepted" else { throw error } }
     bad.startTime = 0; bad.stopTime = 3
-    guard !bad.needsTrim else { throw Failure(message: "全長の終了設定で不要な処理") }
-    print("開始・終了指定: ALAC/AAC/MP3/WAV・FLAC拒否、圧縮パケット一致・長さ・タグ・不正範囲: OK")
+    guard !bad.needsTrim else { throw Failure(message: "Unnecessary trim at full length") }
+    print("PASS trim bounds, packet integrity and invalid range rejection")
 }
 extension Array where Element: Equatable {
     func windowsContain(_ other: [Element]) -> Bool {
@@ -638,58 +650,41 @@ func run() throws {
         args.removeFirst()
         Events.start("export",args.contains("--dry-run") ? "plan":"export")
         guard !args.contains(where: { ["--list","--self-test","--self-test-flat-output"].contains($0) }) else {
-            throw Failure(message:ui("選曲を指定してください"),exitCode:2)
+            throw Failure(message:"Specify a selection.",exitCode:2)
         }
     }
     guard !args.contains("-h") else {
-        throw Failure(message: ui("-h は先頭に指定してください。保存先の名前が -h なら ./-h を指定してください"), exitCode: 2)
+        throw Failure(message: "Put -h first. Use ./-h for an output folder named -h.", exitCode: 2)
     }
     if args == ["--self-test"] { try selfTest(); try testTrimCopy(); try testCollectionSelection(); return }
     var kind: CollectionKind?
     var grouped = false
-    var dryRun = false, listOnly = false, requestedID: String?, explicitOutput: String?
+    var dryRun = false, requestedID: String?, explicitOutput: String?
     let catalog = try takeFixtureDirectory(&args)
     var fixture: URL?
     if args.first == "--self-test-flat-output" {
         args.removeFirst()
-        guard !args.isEmpty else { throw Failure(message: ui("合成テスト音源フォルダを指定してください"), exitCode: 2) }
+        guard !args.isEmpty else { throw Failure(message: "Specify a synthetic audio folder.", exitCode: 2) }
         fixture = URL(fileURLWithPath: args.removeFirst())
     }
     while let option = args.first, option.hasPrefix("--") {
         args.removeFirst()
         switch option {
-        case "--collection-folder": grouped = true
-        case "--dry-run": dryRun = true
-        case "--list": listOnly = true
+        case "--collection-folder" where !grouped: grouped = true
+        case "--dry-run" where !dryRun: dryRun = true
         case "--output":
             guard explicitOutput == nil, let path = args.first, !path.hasPrefix("--") else {
-                throw Failure(message: ui("出力先を1つ指定してください"), exitCode: 2)
+                throw Failure(message: "Specify one destination.", exitCode: 2)
             }
             explicitOutput = args.removeFirst()
-        case "--album": try selectCollectionKind(&kind, .album)
-        case "--playlist": try selectCollectionKind(&kind, .playlist)
-        case "--album-id", "--playlist-id":
-            try selectCollectionKind(&kind, option == "--album-id" ? .album : .playlist)
-            guard requestedID == nil, let id = args.first, !id.isEmpty, !id.hasPrefix("--") else {
-                throw Failure(message: ui("IDを1つ指定してください"), exitCode: 2)
-            }
-            requestedID = args.removeFirst().uppercased()
-        default: throw Failure(message: ui("未対応のオプション: \(option)"), exitCode: 2)
+        case "--album","--playlist","--album-id","--playlist-id":
+            try parseCollectionSelector(option, &args, kind: &kind, id: &requestedID)
+        default: throw Failure(message: "Unknown option \(option)", exitCode: 2)
         }
     }
-    guard args.count <= (requestedID == nil ? 2 : 1) else {
-        throw Failure(message: ui("引数が多すぎます。--help を確認してください"), exitCode: 2)
-    }
-    guard !args.contains(where: { $0.hasPrefix("--") }) else {
-        throw Failure(message: ui("オプションは名前・出力先より前に指定してください"), exitCode: 2)
-    }
-    if explicitOutput != nil {
-        guard args.count <= (requestedID == nil ? 1 : 0) else { throw Failure(message: ui("出力先は--outputか位置引数のどちらか一方で指定してください"), exitCode: 2) }
-    }
-    var outputPath = explicitOutput ?? FileManager.default.currentDirectoryPath
-    if requestedID != nil { if let path = args.first { outputPath = path } }
-    else if args.count == 2 { outputPath = args[1] }
-    guard !outputPath.isEmpty else { throw Failure(message: ui("出力先が空です"), exitCode: 2) }
+    let name = try collectionName(args, id: requestedID)
+    let outputPath = explicitOutput ?? FileManager.default.currentDirectoryPath
+    guard !outputPath.isEmpty else { throw Failure(message: "Empty destination.", exitCode: 2) }
     let output = URL(fileURLWithPath: (outputPath as NSString).expandingTildeInPath,
                      isDirectory: true).standardizedFileURL
     if let fixture {
@@ -697,16 +692,12 @@ func run() throws {
             Track(title: entry.0, id: String(index + 1), protected: entry.1, song: true,
                   location: fixture.appendingPathComponent("\(entry.0).m4a"))
         }
-        try exportTracks(tracks, collection: ui("プレイリスト: Fixture"), playlistID: "Fixture", playlistName:"Fixture", to: output, dryRun: dryRun)
+        try exportTracks(tracks, collection: "Playlist: Fixture", playlistID: "Fixture", playlistName:"Fixture", to: output, dryRun: dryRun)
         return
     }
     Events.active?.progress("library")
     let collections = try loadCollections(fixture: catalog)
-    if listOnly {
-        for collection in filteredCollections(collections, kind: kind, id: requestedID, name: nil) { print(collection.description) }
-        return
-    }
-    let choice = try chooseCollection(collections, kind: kind, id: requestedID, name: requestedID == nil ? args.first : nil, interactive: Events.active == nil && isatty(STDIN_FILENO) != 0)
+    let choice = try chooseCollection(collections, kind: kind, id: requestedID, name: name, interactive: Events.active == nil && isatty(STDIN_FILENO) != 0)
     let (selected, tracks) = try choice.resolved(in: collections)
     try Events.active?.selection(selected,tracks)
     let destination = grouped ? try collectionFolder(parent: output, selected: selected, candidates: collections, create: !dryRun) : output
@@ -715,7 +706,7 @@ func run() throws {
 func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, playlistName:String, to output: URL, dryRun: Bool) throws {
     let proposed = try makePlans(tracks)
     for plan in proposed where plan.source != nil { try validateBounds(plan.track) }
-    report(ui("INFO \(collection) / 対象曲数: \(proposed.count)"))
+    report("INFO \(collection) / tracks \(proposed.count)")
     let playlist = try playlistID.map { try PlaylistOutput(id: $0, name: playlistName, tracks: tracks, output: output) }
     var validate: PlaylistOutput.Validation?
     var verified = [String: PlaylistOutput.Entry]()
@@ -735,7 +726,7 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
             try cancellation.check()
             if continuing, plan.source != nil, verified[plan.number]?.filename == plan.filename {
                 plans[index] = Plan(number: plan.number, track: plan.track, source: nil,
-                                    filename: plan.filename, reason: ui("照合済み"), protection: plan.protection,
+                                    filename: plan.filename, reason: "verified", protection: plan.protection,
                                     recordingProtection: plan.recordingProtection, reasonCode: "output.exists")
             }
             let p = plans[index]
@@ -750,7 +741,8 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
     if dryRun {
         try playlist?.preview(validate: validate)
         let plans = try checkedPlans()
-        report(ui("INFO コピーは行いません。番号は選択した対象全体の通し番号です。"))
+        report("INFO Preview only. Numbers refer to positions in the entire selection.")
+        var results = TrackResults()
         for plan in plans {
             if let e = Events.active {
                 try cancellation.check()
@@ -758,15 +750,19 @@ func exportTracks(_ tracks: [Track], collection: String, playlistID: String?, pl
                 e.item(n,plan.source == nil ? "skipped":"planned",plan.reasonCode,["occurrence":e.occurrence(n),"filename":plan.filename])
                 continue
             }
-            print("\(plan.number) \(plan.source == nil ? "SKIP" : "COPY") \(clean(plan.track.title))" +
+            let status: String
+            if plan.source != nil { status = "PENDING"; results.pending += 1 }
+            else if plan.reasonCode == "output.exists" { status = "VERIFIED"; results.verified += 1 }
+            else { status = "EXCLUDED"; results.excluded += 1 }
+            print("\(plan.number) \(status) \(clean(plan.track.title))" +
                   (plan.reason.isEmpty ? (plan.track.trimDescription.isEmpty ? "" : " (\(plan.track.trimDescription))") : " (\(plan.reason))"))
         }
+        if Events.active == nil { report(results.summary) }
         return
     }
     try withPlaylist(playlist, validate: validate) {
         let counts = try copyPlans(checkedPlans(), to: output, playlist: playlist)
-        report(ui("SUMMARY コピー \(counts.0)曲 / スキップ \(counts.1)曲 / コピー失敗 \(counts.2)曲"))
-        if counts.2 > 0 { throw Failure(message: ui("コピー失敗の詳細は上記のログを確認してください")) }
+        if counts.2 > 0 { throw Failure(message: "See the log above for copy errors.") }
     }
 }
 do { try run(); try Events.active?.complete() }

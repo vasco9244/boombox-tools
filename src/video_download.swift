@@ -26,7 +26,7 @@ struct VideoDownload {
         let data = try run(executable, baseArguments + ["--dump-single-json", "--skip-download", "--", address], nil, nil)
         guard let info = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               info["entries"] == nil, !["playlist", "multi_video"].contains(info["_type"] as? String ?? "") else {
-            throw MusicImportError(ui("動画1件の情報を取得できません"))
+            throw MusicImportError("Cannot obtain metadata for one video.")
         }
         return info
     }
@@ -52,7 +52,7 @@ struct VideoDownload {
 
     private func largestCover(_ covers: [URL], candidateCount: Int) throws -> VideoArtwork? {
         guard !covers.isEmpty else { return nil }
-        guard covers.count <= max(1, candidateCount) else { throw MusicImportError(ui("サムネイルが複数あります")) }
+        guard covers.count <= max(1, candidateCount) else { throw MusicImportError("Multiple thumbnails.") }
         var seen = Set<Int>()
         var candidates: [(file: URL, rank: Int, limit: Int)] = []
         for cover in covers {
@@ -61,7 +61,7 @@ struct VideoDownload {
                 let stem = cover.deletingPathExtension().lastPathComponent
                 guard let index = Int(stem.dropFirst("cover.".count)), stem == "cover.\(index)",
                       (0..<candidateCount).contains(index), seen.insert(index).inserted else {
-                    throw MusicImportError(ui("取得したサムネイルの識別子が不正です"))
+                    throw MusicImportError("Invalid thumbnail ID.")
                 }
                 rank = index
             } else {
@@ -88,9 +88,9 @@ struct VideoDownload {
             }
             best = (image, rank)
         }
-        guard let best else { throw MusicImportError(ui("取得したサムネイルに読み取れる画像がありません")) }
+        guard let best else { throw MusicImportError("No readable thumbnails.") }
         if best.artwork.hasPlayButton {
-            log(ui("WARN 読み取れた全候補に再生ボタンを検出しました。ボタンを残して最大の正方形を使用します"))
+            log("WARN All readable thumbnails have a play button. Keeping it in the largest square.")
         }
         return best.artwork
     }
@@ -98,7 +98,7 @@ struct VideoDownload {
     func download(info: [String: Any], selected: [String: Any], work: URL) throws -> VideoDownloadResult {
         guard let id = selected["format_id"] as? String, !id.isEmpty,
               !id.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0 == "\"" || $0 == "\\" }) else {
-            throw MusicImportError(ui("音声形式IDを安全に指定できません"))
+            throw MusicImportError("Cannot safely select audio format ID.")
         }
         let fm = FileManager.default
         // This must be a new private directory inside the caller's owned session.
@@ -115,24 +115,24 @@ struct VideoDownload {
         let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: { $0.isNewline })
         guard lines.count == 1, let line = lines.first,
               let path = try JSONSerialization.jsonObject(with: Data(line.utf8), options: [.fragmentsAllowed]) as? String,
-              !path.isEmpty else { throw MusicImportError(ui("取得結果が1ファイルではありません")) }
+              !path.isEmpty else { throw MusicImportError("Expected one downloaded file.") }
         let url = URL(fileURLWithPath: path, relativeTo: work.appendingPathComponent("", isDirectory: true)).absoluteURL
         func checked(_ file: URL) throws -> URL {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true,
                   MusicImport.contains(work, file), MusicImport.canonical(file.deletingLastPathComponent()).path == MusicImport.canonical(work).path else {
-                throw MusicImportError(ui("取得結果が作業フォルダ外または通常ファイルではありません"))
+                throw MusicImportError("Download is outside the workspace or not a regular file.")
             }
             return MusicImport.canonical(file)
         }
         let audio = try checked(url)
         guard audio.lastPathComponent.hasPrefix("audio."), !audio.pathExtension.isEmpty,
               !["part", "ytdl", "tmp"].contains(audio.pathExtension.lowercased()) else {
-            throw MusicImportError(ui("取得結果の音声ファイル名が不正です"))
+            throw MusicImportError("Invalid audio download filename.")
         }
         let covers = try fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("cover.") }
         let cover = try largestCover(covers.map(checked), candidateCount: artwork.count)
-        if cover == nil { log(ui("INFO サムネイルが取得できないため画像を省略します")) }
+        if cover == nil { log("INFO Thumbnail unavailable. Continuing without artwork.") }
         return VideoDownloadResult(audio: audio, thumbnail: cover, codec: selected["acodec"] as? String)
     }
 }

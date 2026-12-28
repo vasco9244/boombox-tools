@@ -5,7 +5,7 @@ same_audio() {
     local a b
     a=$(ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -c copy -f hash -hash sha256 -)
     b=$(ffmpeg -nostdin -v error -i "$2" -map 0:a:0 -c copy -f hash -hash sha256 -)
-    [[ $a == SHA256=* && "$a" == "$b" ]]
+    [[ $a == SHA256=* && "$a" == "$b" ]] || exit 1
 }
 pkg=${BOOMBOX_TEST_PACKAGE:?}
 bin=$(cd "$pkg/bin" && pwd -P)
@@ -18,7 +18,7 @@ out="$work/out"
 proof="$work/evidence"
 if [[ $# == 2 && $1 == --evidence ]]; then
     proof=$2
-    [[ $proof == /* && ! -e $proof && ! -L $proof ]]
+    [[ $proof == /* && ! -e $proof && ! -L $proof ]] || exit 1
 elif [[ $# != 0 ]]; then exit 2; fi
 mkdir "$proof"
 cd "$work"
@@ -77,10 +77,10 @@ pass() { printf 'PASS %s\n' "$*" | tee -a "$proof/checks.txt"; }
 query --list > "$proof/collections.json"
 call tracks --list > "$work/collections.txt"
 jq -r '.data.items[] |
-    (if .kind=="album" then "アルバム" else "プレイリスト" end) + "「" + .name + "」" +
+    .kind + " “" + .name + "”" +
     (if .display_artist then " — " + .display_artist else "" end) +
-    " / " + (.count|tostring) + "曲 [" + .kind + "-id: " + .id + "]" +
-    (if .kind=="album" then " / アルバムアーティスト: " + (.artist // "不明") else "" end)' "$proof/collections.json" | cmp - "$work/collections.txt"
+    " / tracks " + (.count|tostring) + " [" + .kind + "-id: " + .id + "]" +
+    (if .kind=="album" then " / Album artist: " + (.artist // "unknown") else "" end)' "$proof/collections.json" | cmp - "$work/collections.txt"
 jq -e --arg a "$a" --arg b "$b" '
     .command=="boombox-tracks" and .schema_version=="1.0" and .type=="query" and .data.operation=="collections" and
     ([.data.items[]|select(.name=="同名")|[.kind,.id,.artist]] == [["album",$a,"A"],["album",$b,"B"]]) and
@@ -96,11 +96,19 @@ jq -e '.type=="result" and .data.errors[0].code=="selection.ambiguous" and (.dat
 rejected 2 query --plan --playlist-id "$p"
 jq -e '.data.reason=="usage" and .data.exit_code==2 and .data.errors[0].code=="usage.invalid"' "$work/rejected.out" >/dev/null
 rejected 2 call tracks --plan --playlist-id "$p"
-[[ ! -s "$work/rejected.out" ]]
-grep -q -- '未対応のオプション: --plan' "$work/rejected.err"
+[[ ! -s "$work/rejected.out" ]] || exit 1
+grep -q -- 'Unknown option --plan' "$work/rejected.err"
 rejected 2 call tracks --format tsv --list
-[[ ! -s "$work/rejected.out" && -s "$work/rejected.err" ]]
+[[ ! -s "$work/rejected.out" && -s "$work/rejected.err" ]] || exit 1
 pass "1/8 noninteractive collection discovery and round-trip IDs for identically named albums"
+
+# Before recording, planning must not create a lock or an output folder.
+lock="$fixture/recording.lock"
+[[ ! -e "$lock" && ! -L "$lock" ]] || exit 1
+for command in export record; do
+    call "$command" --collection-folder --dry-run --output "$work/no-output" --playlist-id "$p" >/dev/null
+    [[ ! -e "$work/no-output" && ! -e "$lock" && ! -L "$lock" ]] || exit 1
+done
 
 # Never swallow a misplaced preview flag as a path and start writing audio.
 mkdir "$work/invalid-destination"
@@ -114,7 +122,7 @@ mkdir "$work/invalid-destination"
     for command in export record; do
         "$bin/boombox-$command" -h > "$work/help-short"
         "$bin/boombox-$command" --help > "$work/help-long"
-        [[ -s "$work/help-short" ]]
+        [[ -s "$work/help-short" ]] || exit 1
         cmp "$work/help-short" "$work/help-long"
         for flag in -h --help --dry-run; do
             rejected 2 call "$command" --playlist 選曲 "$flag"
@@ -125,16 +133,16 @@ mkdir "$work/invalid-destination"
         # Parsing must fail before any library lookup, even if the catalog is missing.
         rejected 2 "$bin/boombox-$command" --self-test-catalog "$work/absent" --playlist 選曲 -h
     done
-    [[ -z $(ls -A) ]]
+    [[ -z $(ls -A) ]] || exit 1
 
     # A literal folder named -h is still accessible via an explicit relative path.
-    call export --playlist 選曲 ./-h
+    call export --output ./-h --playlist 選曲
     call record --output ./-h --playlist-id "$p"
     for pair in '001 First' '002 Second' '003 Third'; do
         same_audio "$fixture/${pair#* }.m4a" "./-h/$pair.m4a"
     done
     for command in export record; do
-        call "$command" --playlist 選曲-hits -holiday-mix
+        call "$command" --output -holiday-mix --playlist 選曲-hits
     done
     diff <(jq -r '.completed[].filename' "./-h/.playlist-$p.json"|sort) <(jq -r '.completed[].filename' "./-holiday-mix/.playlist-00000000000000C4.json"|sort)
 )
@@ -149,16 +157,16 @@ call tracks --format tsv --playlist-id "$p" > "$proof/playlist.tsv" 2> "$work/pl
 cut -f1-9 "$proof/playlist.tsv" > "$work/list-columns"
 cat <<'TABLE' | cmp - "$work/list-columns"
 No	Title	元音源の周波数	ビット深度	サンプル形式	演奏時間（秒）	ID	Disc	Track
-1	First	48 kHz	16 bit	整数PCM	1.25	0000000000000001	1	2
-2	Second	48 kHz	16 bit	整数PCM	2.5	0000000000000002	2	1
-3	Third	48 kHz	16 bit	整数PCM	3.75	0000000000000003	1	1
+1	First	48 kHz	16 bit	Integer PCM	1.25	0000000000000001	1	2
+2	Second	48 kHz	16 bit	Integer PCM	2.5	0000000000000002	2	1
+3	Third	48 kHz	16 bit	Integer PCM	3.75	0000000000000003	1	1
 TABLE
 jq -e '.data.operation=="tracks" and .data.track_count==3 and
     .data.counts=={export:2,record:1,excluded:0,review:0} and
     .data.total_duration_seconds==7.5 and .data.recording_duration_seconds==2.5 and
-    [.data.items[]|[.action,.reason]]==[["export",null],["record","DRM付き"],["export",null]]' "$proof/playlist.json" >/dev/null
+    [.data.items[]|[.action,.reason]]==[["export",null],["record","DRM protected"],["export",null]]' "$proof/playlist.json" >/dev/null
 cut -f10-11 "$proof/playlist.tsv" > "$work/list-actions"
-printf 'Action\t判定理由\nexport\t\nrecord\tDRM付き\nexport\t\n' | cmp - "$work/list-actions"
+printf 'Action\t判定理由\nexport\t\nrecord\tDRM protected\nexport\t\n' | cmp - "$work/list-actions"
 call tracks --format text --playlist-id "$p" > "$proof/playlist.txt" 2> "$work/text.err"
 # Even a .tsv destination receives human text unless the caller requests TSV.
 call tracks --playlist-id "$p" > "$work/default.tsv" 2> "$work/default.err"
@@ -167,13 +175,13 @@ cmp "$work/default.err" "$work/text.err"
 tty_tracks "$work/tty.err" --playlist-id "$p" > "$work/tty.out"
 cmp "$work/tty.out" "$proof/playlist.txt"
 cmp "$work/tty.err" "$work/text.err"
-grep -E '^ +1  First +0:01 +48 kHz +16 bit +整数PCM +書き出し$' "$proof/playlist.txt" >/dev/null
-grep -E '^ +2  Second +0:02 +48 kHz +16 bit +整数PCM +録音$' "$proof/playlist.txt" >/dev/null
-grep -E '^ +3  Third +0:03 +48 kHz +16 bit +整数PCM +書き出し$' "$proof/playlist.txt" >/dev/null
-printf '総演奏時間    0:07\n録音予定時間  0:02\n' | cmp - <(tail -n 2 "$proof/playlist.txt")
+grep -E '^ +1  First +0:01 +48 kHz +16 bit +Integer PCM +Export$' "$proof/playlist.txt" >/dev/null
+grep -E '^ +2  Second +0:02 +48 kHz +16 bit +Integer PCM +Record$' "$proof/playlist.txt" >/dev/null
+grep -E '^ +3  Third +0:03 +48 kHz +16 bit +Integer PCM +Export$' "$proof/playlist.txt" >/dev/null
+printf 'Total duration  0:07\nRecording time  0:02\n' | cmp - <(tail -n 2 "$proof/playlist.txt")
 call tracks --format text --playlist "長時間" > "$work/long.txt"
 grep -E 'First +1:01:01 +48 kHz' "$work/long.txt" >/dev/null
-printf '総演奏時間    1:01:01\n録音予定時間     0:00\n' | cmp - <(tail -n 2 "$work/long.txt")
+printf 'Total duration  1:01:01\nRecording time     0:00\n' | cmp - <(tail -n 2 "$work/long.txt")
 
 # 6 cells in the title column. These paddings are independent of the formatter
 # and cover a decomposed kana/accent, full- and half-width text and a ZWJ emoji.
@@ -181,10 +189,10 @@ call tracks --playlist "桁揃え" > "$proof/aligned.txt"
 titles=(A 夜 $'か\xE3\x82\x99' $'e\xCC\x81' 👩‍💻 ｶﾅ ７ 9:27 Ab山 十曲目)
 padding=(5 4 4 5 4 4 4 2 2 0)
 {
-    printf '曲順  曲名    演奏時間  周波数    深度  サンプル形式  処理予定\n'
+    printf 'No.  title   duration    Rate   Depth  Sample type  Action\n'
     for ((i=0; i<10; i++)); do
         clock=0:01; [[ $i != 9 ]] || clock=1:01:01
-        printf '%4d  %s%*s  %8s  48 kHz  16 bit  整数PCM       書き出し\n' \
+        printf '%3d  %s%*s  %8s  48 kHz  16 bit  Integer PCM  Export\n' \
             "$((i+1))" "${titles[i]}" "${padding[i]}" '' "$clock"
     done
 } > "$work/expected-aligned"
@@ -198,9 +206,9 @@ LC_ALL=C awk '
     /^$/ { exit }
     {
         line=$0
-        gsub(/あ/, "aa", line); gsub(/整数PCM/, "1234PCM", line); gsub(/書き出し/, "12345678", line)
+        gsub(/あ/, "aa", line);
         if (length(line)>80 || !match($0, /(あ|A)+/)) exit 1
-        if (NR>2 && substr($0,1,RSTART-1)!="      ") exit 1
+        if (NR>2 && substr($0,1,RSTART-1)!="     ") exit 1
         if (NR>2 && substr($0,RSTART+RLENGTH) !~ /^ *$/) exit 1
         printf "%s", substr($0,RSTART,RLENGTH)
         lines++
@@ -221,38 +229,45 @@ jq -e '.data.operation=="tracks" and .data.items==[] and .data.track_count==0 an
     .data.counts=={export:0,record:0,excluded:0,review:0} and
     .data.total_duration_seconds==0 and .data.recording_duration_seconds==0' "$work/empty-json" >/dev/null
 head -n 1 "$proof/playlist.tsv" | cmp - "$work/empty-tsv"
-sed -n '/^曲数/,$p' "$work/empty.err" > "$work/empty-summary"
-printf '曲数\t0\nexport（曲）\t0\nrecord（曲）\t0\nexcluded（曲）\t0\nreview（曲）\t0\n総演奏時間（秒）\t0.0\n録音予定時間（秒）\t0.0\n' | cmp - "$work/empty-summary"
+sed -n '/^Tracks/,$p' "$work/empty.err" > "$work/empty-summary"
+printf 'Tracks\t0\nexport (tracks)\t0\nrecord (tracks)\t0\nexcluded (tracks)\t0\nreview (tracks)\t0\nTotal seconds\t0.0\nRecording seconds\t0.0\n' | cmp - "$work/empty-summary"
 pass "2/8 album and playlist order, durations, default text on terminals and redirects, explicit TSV"
 
 call tracks --format tsv --playlist-id "$edge" > "$proof/edge.tsv" 2> "$work/edge.err"
 # Assert the entire TSV listing, including empty reasons, unknown duration,
 # each action count and the recording-only estimate after playback range trimming.
 jq -r '
-    def display: if .==null then "不明" else tostring end;
+    def display: if .==null then "unknown" else tostring end;
     def clean: gsub("[\t\r\n]"; " ");
     "No\tTitle\t元音源の周波数\tビット深度\tサンプル形式\t演奏時間（秒）\tID\tDisc\tTrack\tAction\t判定理由",
     (.data.items[] | [.ordinal,(.title|clean),
-        (if .source_sample_rate_hz then ((.source_sample_rate_hz/1000)|tostring)+" kHz" else "不明" end),
-        (if .source_bit_depth then (.source_bit_depth|tostring)+" bit" else "不明" end),
-        ({"integer":"整数PCM","float":"浮動小数点PCM"}[.source_sample_format//""]//"不明"),
+        (if .source_sample_rate_hz then ((.source_sample_rate_hz/1000)|tostring)+" kHz" else "unknown" end),
+        (if .source_bit_depth then (.source_bit_depth|tostring)+" bit" else "unknown" end),
+        ({"integer":"Integer PCM","float":"Floating-point PCM"}[.source_sample_format//""]//"unknown"),
         (.duration_seconds|display),.id,(.disc|display),(.track|display),.action,((.reason//"")|clean)] | @tsv)' "$proof/edge.json" | cmp - "$proof/edge.tsv"
-sed -n '/^曲数/,$p' "$work/edge.err" > "$work/edge-summary"
+sed -n '/^Tracks/,$p' "$work/edge.err" > "$work/edge-summary"
 jq -r '
-    def display: if .==null then "不明" else tostring end;
-    (.data | "曲数\t"+(.track_count|tostring),
-      (["export","record","excluded","review"][] as $k | $k+"（曲）\t"+(.counts[$k]|tostring)),
-      "総演奏時間（秒）\t"+(.total_duration_seconds|display),
-      "録音予定時間（秒）\t"+(.recording_duration_seconds|display))' "$proof/edge.json" | cmp - "$work/edge-summary"
+    def display: if .==null then "unknown" else tostring end;
+    (.data | "Tracks\t"+(.track_count|tostring),
+      (["export","record","excluded","review"][] as $k | $k+" (tracks)\t"+(.counts[$k]|tostring)),
+      "Total seconds\t"+(.total_duration_seconds|display),
+      "Recording seconds\t"+(.recording_duration_seconds|display))' "$proof/edge.json" | cmp - "$work/edge-summary"
 call tracks --format text --playlist-id "$edge" > "$work/edge.txt"
-printf '総演奏時間    不明\n録音予定時間  0:01\n' | cmp - <(tail -n 2 "$work/edge.txt")
+printf 'Total duration  unknown\nRecording time     0:01\n' | cmp - <(tail -n 2 "$work/edge.txt")
 jq -e '.data.total_duration_seconds==null and .data.items[-1].duration_seconds==null and
     .data.items[-1].source_sample_format==null' "$proof/edge.json" >/dev/null
+# Real runs against the synthetic catalog leave a lock. Planning must preserve it.
+lock_state() {
+    [[ -f "$lock" && ! -L "$lock" ]] || exit 1
+    stat -f '%d:%i:%.9Fm:%.9Fc:%z' "$lock"
+    shasum -a 256 "$lock"
+}
+lock_state > "$work/lock-before"
 for args in "$p:playlist" "$edge:edge"; do
     id=${args%:*}; prefix=${args#*:}
     for command in export record; do
         call "$command" --dry-run --output "$work/no-output" --playlist-id "$id" > "$proof/$prefix-$command.txt"
-        verb=COPY; [[ $command != record ]] || verb=RECORD
+        verb=PENDING
         awk -v verb="$verb" '$2==verb {print $1+0}' "$proof/$prefix-$command.txt" > "$work/ordinals"
         jq -r --arg action "$command" '.data.items[]|select(.action==$action)|.ordinal' "$proof/$prefix.json" | cmp - "$work/ordinals"
     done
@@ -265,7 +280,8 @@ jq -e '.data.recording_duration_seconds==0' "$proof/album-b.json" >/dev/null
 for command in export record; do
     call "$command" --collection-folder --dry-run --output "$work/no-output" --playlist-id "$p" >/dev/null
 done
-[[ ! -e "$work/no-output" && ! -e "$fixture/recording.lock" ]]
+[[ ! -e "$work/no-output" && ! -L "$work/no-output" ]] || exit 1
+lock_state | cmp - "$work/lock-before"
 pass "4/8 recording-only duration, zero, Music playback bounds and read-only planning"
 
 jq -se 'map(.data.track_count)|add==3' "$proof/album-a.json" "$proof/album-b.json" >/dev/null
@@ -281,27 +297,27 @@ folderB="$out/同名 [album-$b]"
 cmp "$fixture/First.m4a" "$folderA/001 First.m4a"
 cmp "$fixture/Second.m4a" "$folderA/002 Second.m4a"
 cmp "$fixture/Third.m4a" "$folderB/001 Third.m4a"
-[[ $(find "$out" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 2 ]]
+[[ $(find "$out" -mindepth 1 -maxdepth 1 -type d | wc -l) -eq 2 ]] || exit 1
 call export --collection-folder --output "$out" --album-id 00000000000000A3
 cmp "$fixture/First.m4a" "$out/単独盤/001 First.m4a"
 pass "6/8 two distinct album folders with original numbered pre-conversion audio"
 
 dest="$out/選曲"
-call record --collection-folder --playlist-id "$p" "$out"
-call export --collection-folder --playlist-id "$p" "$out"
+call record --collection-folder --output "$out" --playlist-id "$p"
+call export --collection-folder --output "$out" --playlist-id "$p"
 for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
-[[ $(find "$dest" -name '*.m4a' | wc -l) -eq 3 ]]
+[[ $(find "$dest" -name '*.m4a' | wc -l) -eq 3 ]] || exit 1
 pass "7/8 mixed-album playlist exports 001/003 and records 002 into one named folder"
 
 mkdir "$work/outside" "$work/unsafe"
 ln -s "$work/outside" "$work/unsafe/選曲"
 for command in export record; do
-    rejected 1 call "$command" --collection-folder --playlist-id "$p" "$work/unsafe"
-    rejected 1 call "$command" --collection-folder --playlist-id "$p" "$out"
+    rejected 1 call "$command" --collection-folder --output "$work/unsafe" --playlist-id "$p"
+    rejected 1 call "$command" --collection-folder --output "$out" --playlist-id "$p"
 done
-[[ -z $(ls -A "$work/outside") ]]
-call export --collection-folder --playlist-id "$edge" "$work/unsafe"
-[[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]]
+[[ -z $(ls -A "$work/outside") ]] || exit 1
+call export --collection-folder --output "$work/unsafe" --playlist-id "$edge"
+[[ -f "$work/unsafe/_.._検査/001 改行_と_引用_.m4a" && ! -e "$work/検査" ]] || exit 1
 for pair in '001 First' '002 Second' '003 Third'; do same_audio "$fixture/${pair#* }.m4a" "$dest/$pair.m4a"; done
 mkdir "$work/flat"
 (
@@ -313,9 +329,9 @@ mkdir "$work/flat"
 for pair in '001 First' '002 Second' '003 Third'; do cmp "$dest/$pair.m4a" "$work/flat/$pair.m4a"; done
 for directory in "$dest" "$work/flat"; do
     sessions=("$directory"/record-session-*.json)
-    [[ ${#sessions[@]} == 1 ]]
+    [[ ${#sessions[@]} == 1 ]] || exit 1
     call record --dry-run --resume "${sessions[0]}" > "$proof/resume-dry.txt"
-    grep -q '002 SKIP .*完成済み' "$proof/resume-dry.txt"
+    grep -q '002 VERIFIED .*Completed' "$proof/resume-dry.txt"
     call record --resume "${sessions[0]}"
     same_audio "$fixture/Second.m4a" "$directory/002 Second.m4a"
     rejected 2 call record --collection-folder --resume "${sessions[0]}"
@@ -336,7 +352,7 @@ for mode in preview run; do
     if grep -Fq 'TEST Play' "$work/rejected.err"; then exit 1; fi
     cmp "$state" "$work/complete.json"
     cmp "${journal[0]}" "$work/interrupted.json"
-    [[ ! -e "$dest/002 Second.m4a" ]]
+    [[ ! -e "$dest/002 Second.m4a" ]] || exit 1
 done
 # Model a real interruption before the recording with a production checkpoint
 # from the identical export. Verify that only the missing take differs.
@@ -345,7 +361,7 @@ diff -u <(jq -S 'del(.checksum,.completed["002"])' "$state") <(jq -S 'del(.check
 cp "$work/before-record.json" "$state"
 call record --dry-run --resume "${journal[0]}" > "$proof/interrupted-dry.txt"
 cmp "$state" "$work/before-record.json"
-[[ ! -e "$dest/002 Second.m4a" ]]
+[[ ! -e "$dest/002 Second.m4a" ]] || exit 1
 call record --resume "${journal[0]}"
 cmp "$work/before-resume.m4a" "$dest/002 Second.m4a"
 diff -u <(jq -S . "$work/complete.json") <(jq -S . "$state")

@@ -5,13 +5,13 @@ import os
 enum MediaProtection {
     case unflagged, protected, protectedExtension, unknown
 
-    static let unknownReason = ui("movpkgの保護状態を確認できません")
+    static let unknownReason = "Cannot determine movpkg protection"
 
     func recordingSkipReason(musical: Bool) -> String? {
-        if !musical { return ui("音楽トラックではありません") }
+        if !musical { return "Not a music track" }
         if self.isProtected { return nil }
         if self == .unknown { return MediaProtection.unknownReason }
-        return ui("DRM付きと判定されないため録音対象外")
+        return "Recording requires a positive DRM indication"
     }
 
     var isProtected: Bool { self == .protected || self == .protectedExtension }

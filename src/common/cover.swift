@@ -69,7 +69,7 @@ enum Cover {
     }
 
     struct Changed: LocalizedError {
-        var errorDescription: String? { ui("[audio.changed] 表紙処理中に作業音源が変更されたため保存を中止しました") }
+        var errorDescription: String? { "[audio.changed] The staged audio changed during artwork processing. Nothing saved." }
     }
 
     // Hold the original inode across callbacks. A failed artwork lookup is
@@ -122,14 +122,14 @@ enum Cover {
                 expectedBytes = result
             }
             try require(expected,bytes:expectedBytes)
-            log(ui("INFO [\(state)] \(id) 表紙を\(state == "artwork.preserved" ? ui("保持") : ui("JPEGで保存"))しました"))
+            log("INFO [\(state)] \(id) Artwork \(state == "artwork.preserved" ? "kept" : "saved as JPEG").")
         } catch is Changed {
             throw Changed()
         } catch {
             try require(expected,bytes:original)
             let issue = error as? Issue ?? .write
             warning(issue.rawValue)
-            log(ui("WARN [\(issue.rawValue)] \(id) 表紙の取得・変換または安全な格納ができないため元の音声と画像を保持します"))
+            log("WARN [\(issue.rawValue)] \(id) Could not retrieve, convert or safely store artwork. Keeping the original audio and image.")
         }
         return expected
     }

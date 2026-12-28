@@ -18,10 +18,10 @@ struct AudioMedia {
 
     func singleAudio() throws -> AudioStream {
         guard audio.count == 1, let stream = audio.first else {
-            throw AudioConversionError(ui("音声ストリームが1本ではありません"))
+            throw AudioConversionError("Expected one audio stream.")
         }
         guard !stream.encrypted, stream.sampleRate > 0, stream.channels > 0, !stream.codec.isEmpty else {
-            throw AudioConversionError(ui("音声形式を安全に確認できません"))
+            throw AudioConversionError("Cannot verify the audio format.")
         }
         return stream
     }
@@ -42,13 +42,13 @@ struct AudioPlan {
         let map = ["-map", "0:\(stream.index)"]
         switch operation {
         case .copy:
-            throw AudioConversionError(ui("無変換ファイルにはFFmpegを実行しません"))
+            throw AudioConversionError("Do not run FFmpeg on an unchanged file.")
         case .remux:
-            guard gain == 1 else { throw AudioConversionError(ui("リマックスにゲインは指定できません")) }
+            guard gain == 1 else { throw AudioConversionError("Cannot apply gain during remux.") }
             return map + ["-c:a", "copy"]
         case .alac:
             if outputBits == 16 {
-                guard gain == 1 else { throw AudioConversionError(ui("整数音源にゲインは指定できません")) }
+                guard gain == 1 else { throw AudioConversionError("Cannot apply gain to integer audio.") }
                 return map + ["-c:a", "alac", "-sample_fmt", "s16p", "-bits_per_raw_sample", "16"]
             }
             return map + ["-c:a", "alac"] + (try AudioConversion.alacOptions(gain: gain))
@@ -67,7 +67,7 @@ enum AudioMediaTools {
               let streams = object["streams"] as? [[String: Any]],
               let format = object["format"] as? [String: Any],
               let name = format["format_name"] as? String else {
-            throw AudioConversionError(ui("メディア解析結果が不完全です"))
+            throw AudioConversionError("Incomplete media analysis.")
         }
         func integer(_ value: Any?) -> Int {
             if let n = value as? Int { return n }
@@ -75,7 +75,7 @@ enum AudioMediaTools {
             return 0
         }
         let audio = try streams.filter { $0["codec_type"] as? String == "audio" }.map { s -> AudioStream in
-            guard let index = s["index"] as? Int, index >= 0 else { throw AudioConversionError(ui("音声ストリーム番号が不明です")) }
+            guard let index = s["index"] as? Int, index >= 0 else { throw AudioConversionError("Unknown audio stream index.") }
             let raw = integer(s["bits_per_raw_sample"])
             let tag = (s["codec_tag_string"] as? String ?? "").lowercased()
             let layout = s["channel_layout"] as? String
@@ -111,13 +111,13 @@ enum AudioMediaTools {
     static func verifyAttributes(_ plan: AudioPlan, output: AudioMedia) throws {
         let s = try output.singleAudio(), original = plan.stream
         guard !output.hasVideo, s.codec == plan.codec, s.sampleRate == original.sampleRate, s.channels == original.channels else {
-            throw AudioConversionError(ui("変換後の音声属性が一致しません"))
+            throw AudioConversionError("Output audio properties differ.")
         }
-        if let layout = original.layout, s.layout != layout { throw AudioConversionError(ui("チャンネル配置が一致しません")) }
-        if original.channels > 2 && original.layout == nil { throw AudioConversionError(ui("マルチチャンネルの配置を確認できません")) }
-        if let bits = plan.outputBits, s.bits != bits { throw AudioConversionError(ui("ALACのビット深度が一致しません")) }
-        if plan.outputExtension == "m4a", !output.formats.contains("m4a") { throw AudioConversionError(ui("M4Aコンテナではありません")) }
-        if plan.outputExtension == "mp3", !output.formats.contains("mp3") { throw AudioConversionError(ui("MP3コンテナではありません")) }
+        if let layout = original.layout, s.layout != layout { throw AudioConversionError("Channel layouts differ.") }
+        if original.channels > 2 && original.layout == nil { throw AudioConversionError("Cannot verify multichannel layout.") }
+        if let bits = plan.outputBits, s.bits != bits { throw AudioConversionError("ALAC bit depth differs.") }
+        if plan.outputExtension == "m4a", !output.formats.contains("m4a") { throw AudioConversionError("Expected an M4A container.") }
+        if plan.outputExtension == "mp3", !output.formats.contains("mp3") { throw AudioConversionError("Expected an MP3 container.") }
     }
 
     // A PCM byte sequence alone cannot detect a changed playback rate or channel layout.
@@ -126,7 +126,7 @@ enum AudioMediaTools {
         let b = try probe(ffprobe, result).singleAudio()
         guard a.codec == b.codec, a.sampleRate == b.sampleRate, a.channels == b.channels,
               a.layout == b.layout, a.bits == b.bits, a.sampleFormat == b.sampleFormat else {
-            throw AudioConversionError(ui("Music登録用コピーの音声属性が一致しません"))
+            throw AudioConversionError("Audio properties of the import copy differ.")
         }
         try verifyExactPCM(ffmpeg, source: source, result: result)
     }
@@ -140,6 +140,6 @@ enum AudioMediaTools {
     // For unmodified samples (copy, remux, and integer-to-ALAC), require exact decoded PCM equality.
     static func verifyExactPCM(_ ffmpeg: URL, source: URL, result: URL) throws {
         let before = try pcmHash(ffmpeg, source), after = try pcmHash(ffmpeg, result)
-        guard !before.isEmpty, before == after else { throw AudioConversionError(ui("デコード後の音声データが一致しません")) }
+        guard !before.isEmpty, before == after else { throw AudioConversionError("Decoded audio differs.") }
     }
 }

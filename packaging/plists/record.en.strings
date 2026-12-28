@@ -1,4 +1,3 @@
 "NSAppleMusicUsageDescription" = "Read album and playlist titles and order to number the recordings.";
 "NSAppleEventsUsageDescription" = "Read album tracks and metadata in Music and start and stop playback for each recording.";
 "NSAudioCaptureUsageDescription" = "Capture audio from Music alone to record tracks in album or playlist order.";
-"NSMicrophoneUsageDescription" = "Record Music playback through the BlackHole virtual audio input.";

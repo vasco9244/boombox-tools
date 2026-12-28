@@ -44,13 +44,17 @@ export BOOMBOX_TEST_PACKAGE="$stage/expanded"
 export BOOMBOX_EVIDENCE="$stage/evidence"
 mkdir "$BOOMBOX_EVIDENCE"
 bash tests/run.sh >"$stage/tests.log" 2>&1
+bash tests/regression.sh verify "$BOOMBOX_EVIDENCE/regression"
 [[ $(git -C "$root" rev-parse HEAD) == "$sha" && -z $(git -C "$root" status --porcelain) && -z $(git status --porcelain) ]] || exit 1
 jq -e --arg sha "$sha" --arg version "$version" '.commit==$sha and .version==$version and .dirty==false' "$stage/expanded/manifest.json" >/dev/null
 (cd "$stage" && shasum -a 256 -c SHA256SUMS)
 jq -n --argjson product "$(cat "$stage/expanded/manifest.json")" --arg digest "$digest" --arg date "$(date -u +%FT%TZ)" \
     --arg ffmpeg "$(ffmpeg -version | sed -n '1p')" --arg ffprobe "$(ffprobe -version | sed -n '1p')" --arg yt "$(yt-dlp --version)" \
-    --arg suites "$(sed -n 's/^SUITE PASS //p' "$stage/tests.log")" \
-    '{commit:$product.commit,version:$product.version,sha256:$digest,verified_at:$date,automated:"passed",manual:"unverified",suites:($suites|split("\n")),tools:{ffmpeg:$ffmpeg,ffprobe:$ffprobe,yt_dlp:$yt}}' > "$stage/verification.json"
+    --slurpfile summary "$BOOMBOX_EVIDENCE/regression/summary.json" \
+    '{commit:$product.commit,version:$product.version,sha256:$digest,verified_at:$date,automated:"passed",manual:"unverified",
+      suites:[$summary[0].results[] | select(.kind=="SUITE") | .name],regression:$summary[0],
+      tools:{ffmpeg:$ffmpeg,ffprobe:$ffprobe,yt_dlp:$yt}}' > "$stage/verification.json"
+bash tests/regression.sh verify-record "$stage/verification.json"
 bash scripts/render-formula.sh "$stage" > "$stage/boombox-tools.rb"
 /usr/bin/ruby -c "$stage/boombox-tools.rb"
 cd "$root"

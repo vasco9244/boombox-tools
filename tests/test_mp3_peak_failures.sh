@@ -12,7 +12,7 @@ export PEAK_FORMAT=MP3
 suffix=mp3
 if [[ ${1:-} == --aac ]]; then export PEAK_FORMAT=AAC; suffix=m4a; fi
 convert() {
-    if [[ $PEAK_FORMAT == AAC ]]; then "$cli" --aac; else "$cli"; fi
+    if [[ $PEAK_FORMAT == AAC ]]; then "$cli" --format aac; else "$cli"; fi
 }
 # Use real encodes. Inject faults only into the decoded measurement stream.
 export PEAK_FFMPEG="$(command -v ffmpeg)" PEAK_TRACE="$work/trace"
@@ -79,11 +79,11 @@ for name in "${rejected[@]}" retry good; do cp "$work/seed.m4a" "$name.m4a"; don
 status=0
 BOOMBOX_TOOLS_PATH="$work/bin:$PATH" convert > "$work/first.log" 2>&1 || status=$?
 [[ $status == 1 ]] || fail "expected exit 1, got $status"
-grep -Fxq 'SUMMARY 成功 2件 / スキップ 0件 / 失敗 7件' "$work/first.log" || fail 'first counts'
-for reason in 非有限 不完全 空 試行上限 復号・ピーク検査失敗 "${PEAK_FORMAT}のサンプル数が一致しません"; do
+grep -Fxq 'SUMMARY SAVED 2 / EXISTING 0 / EXCLUDED 0 / FAILED 7 / PENDING 0' "$work/first.log" || fail 'first counts'
+for reason in Non-finite Incomplete Empty "above 0 dBFS after final attempt" "decode or peak check failed" "${PEAK_FORMAT} sample count mismatch"; do
     grep -Fq "$reason" "$work/first.log" || fail "$reason"
 done
-[[ $(grep -Fc '超過 1/19200' "$work/first.log") == 6 ]] || fail 'single-sample overshoots'
+[[ $(grep -Fc 'over 1/19200' "$work/first.log") == 6 ]] || fail 'single-sample overshoots'
 for name in "${rejected[@]}" retry good; do
     case $name in retry) n=3 ;; limit) n=4 ;; *) n=1 ;; esac
     for phase in enc dec; do
@@ -106,7 +106,7 @@ echo "PASS $PEAK_FORMAT peak" 'retry from source (3), upper bound (4), nonfinite
 
 # Removing the faults must repair only the missing outputs.
 convert > "$work/repeat.log" 2>&1 || fail 'recovery'
-grep -Fxq 'SUMMARY 成功 7件 / スキップ 2件 / 失敗 0件' "$work/repeat.log" || fail 'recovery counts'
+grep -Fxq 'SUMMARY SAVED 7 / EXISTING 2 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$work/repeat.log" || fail 'recovery counts'
 for name in retry good; do cmp "$work/$name.$suffix" "converted/$name.$suffix"; done
 for name in "${rejected[@]}" retry good; do
     cmp "$work/seed.m4a" "$name.m4a"

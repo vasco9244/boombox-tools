@@ -12,14 +12,15 @@ mkdir -p config/boombox-tools fixtures
 cfg() { "$bin/boombox-config" "$@"; }
 file=config/boombox-tools/config.json
 echo '{"schema_version":1,"profiles":{"A":{"format":"mp3"},"B":{"format":"flac"}},"default_profile":"A"}' > "$file"
-cfg --preferences | jq -e '.language=="auto" and .playlist_album_artist=="Various Artists" and (.artist_configured|not)'
+cfg --preferences | jq -e '(has("language")|not) and .playlist_album_artist=="Various Artists" and (.artist_configured|not)'
 artist='DJ "One" 夏'
 album='春 / 夏 #1'
 cfg --playlist-album-artist "$artist"
-cfg --set-language en
+jq '.language="ja"' "$file" > with-key
+mv with-key "$file"
 cfg --use B
-cfg --preferences | jq -e --arg a "$artist" '.language=="en" and .playlist_album_artist==$a'
-cfg --clear-language
+cfg --preferences | jq -e --arg a "$artist" '(has("language")|not) and .playlist_album_artist==$a'
+jq -e 'has("language")|not' "$file"
 cfg --use A
 jq -e '(.profiles|length)==2 and .default_profile=="A" and .playlist_album_artist!=null' "$file"
 ff() { ffmpeg -nostdin -v error -xerror -n "$@"; }
@@ -90,10 +91,12 @@ jq -n '[{id:"AB",kind:"playlist",name:"NewMix",tracks:[
     ("standard-old","mdta-old","standard-blank","mdta-blank") as $f |
     {id:$f,title:"Moon",file:($f+".m4a"),seconds:1}]}]' > fixtures/catalog.json
 for lang in ja en; do
+    export LANG=${lang}_JP.UTF-8
+    if [[ $lang == en ]]; then export LANG=en_US.UTF-8; fi
     rc=0
-    "$bin/boombox-export" --language "$lang" --self-test-catalog "$work/fixtures" --playlist-id AB --output layouts 2>layout.log || rc=$?
-    [[ $rc == 1 && $(grep -Ec '^00[24] ERROR .*mdta' layout.log) == 2 ]]
-    [[ ! -e 'layouts/002 Moon.m4a' && ! -e 'layouts/004 Moon.m4a' && ! -e layouts/.playlist-AB.copies.json ]]
+    "$bin/boombox-export" --self-test-catalog "$work/fixtures" --playlist-id AB --output layouts 2>layout.log || rc=$?
+    [[ $rc == 1 && $(grep -Ec '^00[24] FAILED .*mdta' layout.log) == 2 ]] || exit 1
+    [[ ! -e 'layouts/002 Moon.m4a' && ! -e 'layouts/004 Moon.m4a' && ! -e layouts/.playlist-AB.copies.json ]] || exit 1
     jq -e '(.completed|keys)==["001","003"]' layouts/.playlist-AB.json >/dev/null
     if [[ $lang == ja ]]; then
         shasum -a 256 layouts/*.m4a layouts/.playlist-AB.json > kept
@@ -238,34 +241,36 @@ shasum -a 256 -c aliases.before
 
 # Restore a stale alias without changing lengths. Both the file digest and
 # the journal checksum match, so only inspecting the tags can reject it.
-for n in 001 004 005; do
-    dir=stale-$n
+for example in 001 004 005 005-equal; do
+    n=${example%%-*}
+    dir=stale-$example
     cp -R aliases "$dir"
     paths=("$dir/$n"*)
     path=${paths[0]}
-    swift - "$path" <<'SWIFT'
+    swift - "$path" "$example" <<'SWIFT'
 import Foundation
 let url = URL(fileURLWithPath: CommandLine.arguments[1])
 var data = try Data(contentsOf:url)
-let key = Data("FAKE".utf8)
+let equal = CommandLine.arguments[2] == "005-equal"
+let key = Data((equal ? "FAKE=0" : "FAKE").utf8)
 guard let pos = data.range(of:key), data[pos.upperBound...].range(of:key) == nil else { exit(1) }
-data.replaceSubrange(pos,with:"TCMP".utf8)
+data.replaceSubrange(pos,with:(equal ? "TCMP=1" : "TCMP").utf8)
 try data.write(to:url)
 SWIFT
     sha=$(shasum -a 256 < "$path" | awk '{print $1}')
     jq -cS --arg n "$n" --arg sha "$sha" 'del(.checksum)|.completed[$n].sha256=$sha' aliases/.playlist-AB.json > unsigned
     checksum=$(tr -d '\n' < unsigned | shasum -a 256 | awk '{print $1}')
     jq --arg checksum "$checksum" '.checksum=$checksum' unsigned > "$dir/.playlist-AB.json"
-    cp -R "$dir" "intact-$n"
+    cp -R "$dir" "intact-$example"
     for kind in export record; do
         for mode in --dry-run execute; do
-            args=(--language en --self-test-catalog "$work/fixtures" --playlist-id AB --output "$dir")
+            args=(--self-test-catalog "$work/fixtures" --playlist-id AB --output "$dir")
             if [[ $mode == --dry-run ]]; then args+=(--dry-run); fi
             rc=0
             "$bin/boombox-$kind" "${args[@]}" 2>legacy.err || rc=$?
             [[ $rc == 1 ]]
             grep -Fq 'Cannot save and verify compilation tags' legacy.err
-            diff -qr "intact-$n" "$dir"
+            diff -qr "intact-$example" "$dir"
         done
     done
 done

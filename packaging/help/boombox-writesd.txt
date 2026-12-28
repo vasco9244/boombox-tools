@@ -1,20 +1,22 @@
-使い方: boombox-writesd [--profile 名前] [--volume 名前] [--dry-run]
-  先頭に --events を指定した場合は --dry-run 専用の逐次JSON出力です。
-  --ascending / --descending（--reverse, -r） フォルダを保ち昇順 / 降順
-  --shuffle（-s） 全曲をシャッフルし、媒体直下へ連番付きでコピー
-  --format mp3|aac|flac|alac または --mp3 / --aac / --flac / --alac
-  --passthrough aac,mp3 / --copy-only / --max-bitrate kbps / --max-sample-rate Hz
-  --max-bit-depth bit / --channels preserve|stereo|exclude  変換せず条件に合う音源のみ選択
-既定はSCR-B2、MP3、昇順。現在のフォルダ以下の実ファイルを確認します。
-親から実行すると元音源・旧 work/・converted/ が混在します。変換結果だけなら converted/ 内で実行します。
-対象が0曲なら媒体を識別した後、既存の内容を走査せず終了します（終了コード1）。
---dry-run は予定だけを表示します。実行時は媒体名の入力後に管理フォルダ以外を消去します。
-音楽以外のファイルがある場合、未登録のプロファイルや媒体の不一致では中止します。
---capabilities  対応する操作と通信仕様をJSONで表示します。
+Preview or replace audio on a dedicated removable medium.
+Usage: boombox-writesd [OPTIONS]
+  --volume NAME (default SCR-B2). --dry-run previews only. --events first
+  requires --dry-run. Zero eligible tracks exits 1 before erase confirmation.
+  --ascending (default) / --descending retain folders.
+  --shuffle mixes all tracks into the root and numbers them.
+  Scans recursively without conversion including converted/. Run from
+  converted/ to avoid mixing sources. Inspect the whole plan. Back up first.
+  Every write requires typing the exact volume label. Enter cancels. All content
+  except preserved system directories is erased. Non-audio data requires a
+  registered profile matching this medium.
+  --profile NAME / --format mp3|aac|flac|alac
+  --passthrough aac,mp3 (none clears) / --copy-only
+  --max-bitrate kbps / --max-sample-rate Hz / --max-bit-depth bit
+  --channels preserve|stereo|exclude. Built-in format is MP3.
 
-例: boombox-writesd --dry-run --volume SCR-B2
-共通指定（操作の前）
-  --language auto|ja|en  一時指定、保存値、自動判定の順。auto は LC_ALL、LC_MESSAGES、LANG の順に最初の空でない値を使います。
-  en は英語、その他と訳のない箇所は日本語。許可画面の言語はmacOSが決めます。
-  --verbose 詳細 / --quiet 進捗を簡略化。警告を確認してください。
-  --help / --version / --capabilities（対応操作のJSON）
+  Copy only accepts MP3, AAC, ALAC and FLAC within limits, regardless of
+  output format. Stereo conversion is unavailable in copy-only mode.
+Example: boombox-writesd --dry-run --volume SCR-B2
+Common options before the operation
+  --verbose for detail or --quiet to reduce progress. Check warnings in either mode.
+  --help / --version / --capabilities (JSON listing supported operations).

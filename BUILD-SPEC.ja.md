@@ -2,7 +2,7 @@
 
 # Boombox Tools のビルドと検証
 
-[VERSION](VERSION) に製品バージョン `1.3.0` を記載している。開発ビルドの版は `1.3.0-dev`。どちらも10コマンドを1つのパッケージに収める。
+[VERSION](VERSION) に製品バージョン `1.4.0` を記載している。開発ビルドの版は `1.4.0-dev`。どちらも10コマンドを1つのパッケージに収める。
 
 ## ビルド環境
 
@@ -11,6 +11,12 @@
 - 変更をすべてコミットした作業ディレクトリ
 
 `src/` に音源処理とアプリ連携、`packaging/` に起動処理、カード作成、配布物の構成、`distribution/` にHomebrewでの配布と検証の手順を収めている。
+
+## 回帰試験の前提確認
+
+1.4.0からは `build/` を作成後、`bash tests/regression.sh preflight "$PWD/build/check-$(uuidgen)"` で環境だけを確認できる。CIは本試験の前に必ず再確認する。[判定と再実行](tests/MANUAL.ja.md#回帰試験の判定)を参照。事前確認だけで製品の合格は決めない。
+
+CIは `evidence/regression/` に `results.jsonl`、対象別のログ、`summary.json` を保存する。4項目の事前確認と必須スイートは別集計。過不足がなく全件PASSの場合だけ検証済みに進む。失敗時はCIが示す非公開の作業先の記録を残し、前提を復旧後、同じクリーンなコミットから `bash scripts/ci.sh` を再実行する。部分結果を流用しない。
 
 ## 開発ビルド
 
@@ -61,3 +67,5 @@ bash scripts/ci.sh "$(cat VERSION)"
 1.3.0以降の各正式版は、ソースや下書きを含む最初の外部送信より前に、数値版原本と最終bottleで[輸出管理・公知特例の確認](distribution/README.ja.md#輸出管理と公知特例)を済ませる。再開時も所定のソース送信・公開処理を通す。最新規定、検証済みの内容と対応ソースを確認し、公開後の匿名再取得結果を非公開で保存する。過去版への遡及適用はしない。開発ビルドと通常のCIに実際の判定記録は不要。
 
 `bash distribution/tests/release-builder.sh` と `bash distribution/tests/release.sh` をオフラインで実行し、隔離、適用版の境界、ローカルへのソース送信、所有者承認、記録の欠落・改変、公開中断と再開、匿名取得の照合を試す。CIでも原本とbottleへの非公開情報の混入を検査する。
+
+1.4.0以降のCLIヘルプは英語10件です。日英の許可用途説明は各9件。`tests/test_language.sh` ではOS言語を変え、同じ英語表示、旧引数の拒否、機械出力を検査します。表示の再生試験は `bash tests/test_presentation.sh` で単独実行できます。

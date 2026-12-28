@@ -32,24 +32,24 @@ validate_plan() {
     local i current mode=${1:-full}
     for ((i=0; i<source_count; i++)); do
         [[ ! -L ${source_dirs[i]} && $(/usr/bin/stat -f '%d:%i' "${source_dirs[i]}") == "${source_ids[i]}" ]] || {
-            bb_print 'ERROR [source.changed] コピー元のフォルダが変わりました\n' >&2; return 1
+            bb_print 'ERROR [source.changed] Source folder changed.\n' >&2; return 1
         }
     done
     for ((i=0; i<plan_count; i++)); do
-        [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { bb_print 'ERROR 読み取れません: %s\n' "${plan_sources[i]}" >&2; return 1; }
+        [[ -f "${plan_sources[i]}" && ! -L "${plan_sources[i]}" && -r "${plan_sources[i]}" ]] || { bb_print 'ERROR Cannot read %s\n' "${plan_sources[i]}" >&2; return 1; }
         if [[ $mode != metadata-only ]]; then
             read_source "${plan_sources[i]}" || return 1
         fi
         current=$(source_snapshot "${plan_sources[i]}") || return 1
-        [[ "$current" == "${plan_stats[i]}" ]] || { bb_print 'ERROR 確認中に元ファイルが変更されました: %s\n' "${plan_sources[i]}" >&2; return 1; }
+        [[ "$current" == "${plan_stats[i]}" ]] || { bb_print 'ERROR Source changed during verification. %s\n' "${plan_sources[i]}" >&2; return 1; }
     done
 }
 check_plan_capacity() {
     local capacity=$1 unit=${allocation:-} required i size
-    (( plan_count > 0 )) || { bb_print 'ERROR 対象が0件のため削除しません。\n' >&2; return 1; }
+    (( plan_count > 0 )) || { bb_print 'ERROR No eligible tracks. Nothing erased.\n' >&2; return 1; }
     [[ $unit =~ ^[1-9][0-9]{2,7}$ && $capacity =~ ^[0-9]+$ ]] &&
         (( unit >= 512 && unit <= 33554432 && (unit & (unit-1)) == 0 )) || {
-        bb_print 'ERROR [media.capacity] 容量または割当単位を確認できません。\n' >&2; return 1
+        bb_print 'ERROR [media.capacity] Cannot verify capacity or allocation unit.\n' >&2; return 1
     }
     # One initial/rounding cluster per directory (incl. root), up to 1 KiB
     # per FAT/exFAT long name and a separate reserve for filesystem metadata.
@@ -61,7 +61,7 @@ check_plan_capacity() {
     done
     notify capacity "$capacity" "$required"
     (( required <= capacity )) || {
-        bb_print 'ERROR [media.capacity] 容量不足: 必要見積 %s bytes / 利用可能 %s bytes / 割当単位 %s bytes\n' "$required" "$capacity" "$unit" >&2; return 1
+        bb_print 'ERROR [media.capacity] Need about %s bytes / available %s bytes / allocation unit %s bytes\n' "$required" "$capacity" "$unit" >&2; return 1
     }
 }
 # FAT may return any capitalization. Keep the label confirmation case-sensitive.
@@ -80,7 +80,7 @@ available_bytes() {
 }
 check_cleanup_capacity() {
     local available
-    available=$(available_bytes "$1") || { bb_print 'ERROR [media.capacity] 空き容量を確認できません。\n' >&2; return 1; }
+    available=$(available_bytes "$1") || { bb_print 'ERROR [media.capacity] Free space unknown.\n' >&2; return 1; }
     check_plan_capacity "$((available + reclaimable))"
 }
 # The planned names must coexist after erasure. Ask the filesystem driver to
@@ -92,7 +92,7 @@ check_name_tree() {
         keep_card_directory "$kept" || continue
         mkdir "$namespace/${kept##*/}" || return 1
         checked_paths[n]="$namespace/${kept##*/}"
-        checked_inputs[n]="$(bb_text '保持するフォルダ') $kept"
+        checked_inputs[n]="$(bb_text 'Retained directory') $kept"
         n=$((n + 1))
     done
     for operation in "${plan_operations[@]}"; do
@@ -111,17 +111,17 @@ check_name_tree() {
         if [[ -e $probe ]]; then
             for ((i=0; i<n; i++)); do
                 if [[ $probe -ef ${checked_paths[i]} ]]; then
-                    bb_print 'ERROR コピー先の名前が競合します: %s\n  入力: %s\n  競合相手: %s\n' "$target" "$input" "${checked_inputs[i]}" >&2
+                    bb_print 'ERROR Destination name conflict %s\n  Input %s\n  Conflicts with %s\n' "$target" "$input" "${checked_inputs[i]}" >&2
                     return 1
                 fi
             done
-            bb_print 'ERROR コピー先の名前を使用できません: %s（入力: %s）\n' "$target" "$input" >&2
+            bb_print 'ERROR Invalid destination name %s (input %s)\n' "$target" "$input" >&2
             return 1
         fi
         case "$operation" in
             d:*) mkdir "$probe" ;;
             f:*) (set -C; : > "$probe") ;;
-        esac || { bb_print 'ERROR コピー先に作成できない名前です: %s（入力: %s）\n' "$target" "$input" >&2; return 1; }
+        esac || { bb_print 'ERROR Cannot create name %s (input %s)\n' "$target" "$input" >&2; return 1; }
         checked_paths[n]=$probe
         checked_inputs[n]=$input
         n=$((n + 1))
@@ -152,7 +152,7 @@ check_retained_targets() {
         [[ $relative != */* && ! -L $target && -d $target ]] || continue
         for kept in ${retained[@]+"${retained[@]}"}; do
             if [[ $target -ef $kept ]]; then
-                bb_print 'ERROR コピー先の名前が競合します: %s\n  入力: %s\n  競合相手: 保持するフォルダ %s\n' "$target" "$input" "$kept" >&2
+                bb_print 'ERROR Destination name conflict %s\n  Input %s\n  Conflicts with retained folder %s\n' "$target" "$input" "$kept" >&2
                 return 1
             fi
         done
@@ -168,7 +168,7 @@ check_volume_names() (
         'MS-DOS FAT12') size=2 ;;
         'MS-DOS FAT16') size=32 ;;
         'MS-DOS'|'MS-DOS FAT32'|ExFAT|APFS|'Case-sensitive APFS'|HFS+|'Case-sensitive HFS+'|'Journaled HFS+'|'Case-sensitive Journaled HFS+') ;;
-        *) bb_print 'ERROR このファイルシステムでは消去後の名前を確認できません: %s\n' "$format" >&2; return 1 ;;
+        *) bb_print 'ERROR Cannot preflight destination names on filesystem %s\n' "$format" >&2; return 1 ;;
     esac
     local temp_root
     temp_root=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR) || return 1
@@ -178,7 +178,7 @@ check_volume_names() (
         local status=$?
         trap - EXIT INT TERM
         if (( attached )); then
-            /usr/bin/hdiutil detach -quiet "$mount" || { bb_print 'ERROR 名前の検証用イメージを取り外せません: %s\n' "$mount" >&2; exit 1; }
+            /usr/bin/hdiutil detach -quiet "$mount" || { bb_print 'ERROR Cannot unmount name-check image %s\n' "$mount" >&2; exit 1; }
         fi
         # Never recursively delete a mountpoint, even after a failed attach.
         rmdir "$mount" && /bin/rm -f "$work/names.sparseimage" && rmdir "$work" || status=1
@@ -217,7 +217,7 @@ clear_card_contents() {
     [[ $root == "$erase_root" && ! -L $root && $(/usr/bin/stat -f '%d:%i' "$root") == "$erase_identity" ]] || return 1
     for ((i=0; i<erase_count; i++)); do
         if ! erase_entry "$i"; then
-            bb_print 'ERROR [media.changed] 削除できません: %q（削除済み %d/%d項目、コピー未開始）\n' "${erase_paths[i]}" "$i" "$erase_count" >&2
+            bb_print 'ERROR [media.changed] Cannot remove %q (removed %d/%d, copy not started)\n' "${erase_paths[i]}" "$i" "$erase_count" >&2
             return 1
         fi
         deleted=$((i+1))
@@ -226,7 +226,7 @@ clear_card_contents() {
     [[ ! -L $root && -r $root && -x $root && $(/usr/bin/stat -f '%d:%i' "$root") == "$erase_identity" ]] || return 1
     for entry in "$root"/*; do
         keep_card_directory "$entry" || {
-            bb_print 'ERROR [media.changed] 未承認の項目を保持: %q（削除済み %d項目、コピー未開始）\n' "$entry" "$erase_count" >&2
+            bb_print 'ERROR [media.changed] Keeping unapproved entry %q (removed %d, copy not started)\n' "$entry" "$erase_count" >&2
             return 1
         }
     done
@@ -262,7 +262,7 @@ copy_tree() {
     local entry name i j temporary size n=0
     if [[ $order == shuffle ]]; then
         if (( planning )); then
-            (( plan_operation_count == 0 )) || { bb_print 'ERROR シャッフル計画は空の状態から作成してください。\n' >&2; return 1; }
+            (( plan_operation_count == 0 )) || { bb_print 'ERROR Shuffle requires an empty plan.\n' >&2; return 1; }
             copy_tree "$source_dir" "$destination_dir" ascending || return 1
             shuffle_plan_to_root "$destination_dir"
         else
@@ -272,14 +272,14 @@ copy_tree() {
                 plan_sources=() plan_targets=() plan_stats=() plan_dirs=() plan_operations=()
                 plan_count=0 plan_bytes=0 plan_dir_count=0 plan_operation_count=0
                 copy_tree "$source_dir" "$destination_dir" shuffle || exit 1
-                [[ ! -L $destination_dir ]] || { bb_print 'ERROR コピー先フォルダがリンクです: %s\n' "$destination_dir" >&2; exit 1; }
+                [[ ! -L $destination_dir ]] || { bb_print 'ERROR Destination folder is a link. %s\n' "$destination_dir" >&2; exit 1; }
                 mkdir -p "$destination_dir" || exit 1
                 execute_plan
             )
         fi
         return
     fi
-    [[ -r "$source_dir" && -x "$source_dir" ]] || { bb_print "ERROR フォルダを読めません: %s\n" "$source_dir" >&2; return 1; }
+    [[ -r "$source_dir" && -x "$source_dir" ]] || { bb_print "ERROR Cannot read directory %s\n" "$source_dir" >&2; return 1; }
     local entries=()
     # globの名前順を基準にし、Macの管理用項目を先に除外します。
     for entry in "$source_dir"/*; do
@@ -314,10 +314,10 @@ copy_tree() {
                 entries[j]="$temporary"
             done ;;
         ascending) ;;
-        *) bb_print 'ERROR 未対応の順序: %s\n' "$order" >&2; return 1 ;;
+        *) bb_print 'ERROR Unsupported order %s\n' "$order" >&2; return 1 ;;
     esac
     if (( ! planning )) && [[ -L "$destination_dir" ]]; then
-        bb_print 'ERROR コピー先フォルダがリンクです: %s\n' "$destination_dir" >&2
+        bb_print 'ERROR Destination folder is a link. %s\n' "$destination_dir" >&2
         return 1
     fi
     if (( planning )); then
@@ -337,12 +337,12 @@ copy_tree() {
     for entry in ${entries[@]+"${entries[@]}"}; do
         name="${entry##*/}"
         if [[ -d "$entry" && ! -L "$entry" ]]; then
-            if (( ! planning )); then bb_print 'INFO フォルダ: %s\n' "$entry"; fi
+            if (( ! planning )); then bb_print 'INFO Folder %s\n' "$entry"; fi
             copy_tree "$entry" "$destination_dir/$name" "$order" || return 1
         else
             # 同名のフォルダやリンクを経由した意図しない書き込みを防ぎます。
             if (( ! planning )) && [[ -d "$destination_dir/$name" || -L "$destination_dir/$name" ]]; then
-                bb_print 'ERROR コピー先がフォルダまたはリンクです: %s\n' "$destination_dir/$name" >&2
+                bb_print 'ERROR Destination is a folder or link. %s\n' "$destination_dir/$name" >&2
                 return 1
             fi
             if (( ! planning )); then printf 'COPY %s\n' "$entry"; fi
@@ -352,9 +352,9 @@ copy_tree() {
                 size=$(/usr/bin/stat -f '%z' "$entry") || return 1
                 if (( inspected )); then
                     if [[ $filesystem == MS-DOS* ]] && (( size >= 4294967296 )); then
-                        bb_print 'ERROR [media.file_size] FAT上限以上 %s\n' "$entry" >&2; return 1
+                        bb_print 'ERROR [media.file_size] Exceeds FAT maximum %s\n' "$entry" >&2; return 1
                     fi
-                    data=$(probe_song "$entry") || { notify reject audio.invalid "$(bb_text "入力形式を確認してください")"; printf 'ERROR [audio.invalid] %s\n' "$entry" >&2; return 1; }
+                    data=$(probe_song "$entry") || { notify reject audio.invalid "$(bb_text "Check input format.")"; printf 'ERROR [audio.invalid] %s\n' "$entry" >&2; return 1; }
                     read -r action reason kind _ <<< "$data"
                     bb_progress inspect "$((plan_count+excluded+1))" '?'
                     notify inspect "$entry" "$action" "$reason" "$kind"
@@ -401,17 +401,17 @@ execute_plan() {
             while (( depth >= 0 )) && [[ ${ancestors[depth]} != "$parent" ]]; do depth=$((depth - 1)); done
             (( depth >= 0 )) || return 1
             for ((i=0; i<=depth; i++)); do
-                [[ ! -L ${ancestors[i]} ]] || { bb_print 'ERROR コピー先がリンクです: %s\n' "${ancestors[i]}" >&2; return 1; }
+                [[ ! -L ${ancestors[i]} ]] || { bb_print 'ERROR Destination is a link. %s\n' "${ancestors[i]}" >&2; return 1; }
             done
             [[ $(/usr/bin/stat -f '%d:%i' "$parent") == "${identities[depth]}" ]] || {
-                bb_print 'ERROR コピー先フォルダが変更されました: %s\n' "$parent" >&2; return 1
+                bb_print 'ERROR Destination folder changed. %s\n' "$parent" >&2; return 1
             }
         fi
         case "$operation" in
             d:*)
-                [[ ! -L "${plan_dirs[index]}" ]] || { bb_print 'ERROR コピー先がリンクです。\n' >&2; return 1; }
+                [[ ! -L "${plan_dirs[index]}" ]] || { bb_print 'ERROR Destination is a link.\n' >&2; return 1; }
                 if (( index == 0 )); then
-                    [[ -d "${plan_dirs[index]}" ]] || { bb_print 'ERROR コピー先のルートが見つかりません。\n' >&2; return 1; }
+                    [[ -d "${plan_dirs[index]}" ]] || { bb_print 'ERROR Destination root missing.\n' >&2; return 1; }
                 else
                     # The parent was created earlier in the plan. Do not merge
                     # into a retained folder through a FAT short-name alias.
@@ -422,19 +422,19 @@ execute_plan() {
                 identities[depth]=$(/usr/bin/stat -f '%d:%i' "${ancestors[depth]}") || return 1
                 if [[ -z $device ]]; then device=${identities[depth]%%:*}; fi
                 [[ ! -L ${ancestors[depth]} && ${identities[depth]} == "$device:"* ]] || {
-                    bb_print 'ERROR コピー先の媒体またはフォルダが変更されました。\n' >&2; return 1
+                    bb_print 'ERROR Destination medium or folder changed.\n' >&2; return 1
                 } ;;
             f:*)
                 [[ -f "${plan_sources[index]}" && ! -L "${plan_sources[index]}" ]] || return 1
                 current=$(source_snapshot "${plan_sources[index]}") || return 1
-                [[ "$current" == "${plan_stats[index]}" ]] || { bb_print 'ERROR コピー中に元ファイルが変更されました: %s\n' "${plan_sources[index]}" >&2; return 1; }
-                [[ ! -e "${plan_targets[index]}" && ! -L "${plan_targets[index]}" ]] || { bb_print 'ERROR コピー先がすでに存在します: %s\n' "${plan_targets[index]}" >&2; return 1; }
+                [[ "$current" == "${plan_stats[index]}" ]] || { bb_print 'ERROR Source changed while copying. %s\n' "${plan_sources[index]}" >&2; return 1; }
+                [[ ! -e "${plan_targets[index]}" && ! -L "${plan_targets[index]}" ]] || { bb_print 'ERROR Destination already exists. %s\n' "${plan_targets[index]}" >&2; return 1; }
                 bb_progress copy "$((copied+1))" "$plan_count" >&2
                 if [[ $bb_mode != quiet ]]; then printf 'COPY %s\n' "${plan_sources[index]}"; fi
                 cp -npPX "${plan_sources[index]}" "${plan_targets[index]}" || return 1
                 cmp -s "${plan_sources[index]}" "${plan_targets[index]}" &&
                     [[ $(source_snapshot "${plan_sources[index]}") == "${plan_stats[index]}" ]] || {
-                    bb_print 'ERROR [media.verify] コピー照合失敗 %s\n' "${plan_targets[index]}" >&2; return 1
+                    bb_print 'ERROR [media.verify] Copy verification failed %s\n' "${plan_targets[index]}" >&2; return 1
                 }
                 copied=$((copied+1)) ;;
             *) return 1 ;;
@@ -476,7 +476,7 @@ card_entries() {
                     [[ $(/usr/bin/od -An -tx1 -N8 "$entry" | /usr/bin/tr -d " ") == 0005160700020000 ]]; then
                     : # AppleDouble metadata of an existing item
                 elif ! probe_song "$entry" >/dev/null 2>&1; then
-                    bb_print 'WARN [media.other] 音源として確認できません %q\n' "$entry" >&2
+                    bb_print 'WARN [media.other] Cannot verify as audio %q\n' "$entry" >&2
                     other=$((other+1))
                 fi
             fi
@@ -514,7 +514,7 @@ card_state() {
     reclaimable=0
     card_entries "$destination_dir" || return 1
     if [[ $phase == plan ]]; then
-        bb_print 'INFO 音楽以外の利用者ファイル: %d件\n' "$other" >&2
+        bb_print 'INFO Non-audio user files %d\n' "$other" >&2
         erase_count=$cursor
         notify progress media_scan "$cursor" "$cursor" items
         notify erase "$((cursor-folders))" "$folders" "$retained" "$other"
@@ -544,46 +544,46 @@ main() {
     order=$(/usr/bin/jq -er .order <<< "$settings")
     volume=$(/usr/bin/jq -er .volume <<< "$settings")
     medium=$("$profile" medium "$settings") || {
-        if [[ $? == 3 ]]; then notify reject media.capacity "$(bb_text '容量と割当単位を確認してください')"
-        else notify reject media.changed "$(bb_text '媒体の接続と登録を確認してください')"; fi
+        if [[ $? == 3 ]]; then notify reject media.capacity "$(bb_text 'Check capacity and allocation unit.')"
+        else notify reject media.changed "$(bb_text 'Check media connection and registration.')"; fi
         return 1
     }
     notify medium "$medium"
-    bb_print 'INFO 媒体 %s\n' "$volume ($(/usr/bin/jq -r '.format' <<< "$medium"))"
+    bb_print 'INFO Medium %s\n' "$volume ($(/usr/bin/jq -r '.format' <<< "$medium"))"
     filesystem=$(/usr/bin/jq -er .format <<< "$medium")
     original_device=$(/usr/bin/jq -er .dev <<< "$medium")
     allocation=$(/usr/bin/jq -er .allocation <<< "$medium")
     inspected=1
-    command -v ffprobe >/dev/null || { notify reject tool.missing "$(bb_text 'ffprobeを確認してください')"; return 1; }
+    command -v ffprobe >/dev/null || { notify reject tool.missing "$(bb_text 'Check ffprobe.')"; return 1; }
     # Command substitution strips trailing newlines and could select a sibling.
     cd -P . || return 1
     source_dir=$PWD
-    [[ $source_dir != / && $source_dir -ef . ]] || { bb_print 'ERROR コピー元フォルダを確認できません。\n' >&2; return 1; }
+    [[ $source_dir != / && $source_dir -ef . ]] || { bb_print 'ERROR Cannot verify source directory.\n' >&2; return 1; }
     destination_dir="/Volumes/$volume"
     [[ $(/usr/bin/stat -f '%d' .) != "$original_device" ]] || return 1
     case "$destination_dir/" in
         "$source_dir/"*)
-            bb_print 'ERROR コピー先がコピー元と同じか、その配下にあります。\n' >&2
+            bb_print 'ERROR Destination matches or is under the source.\n' >&2
             return 1 ;;
     esac
     case "$source_dir/" in
         "$destination_dir/"*)
-            bb_print 'ERROR SDカード内からは実行できません。\n' >&2
+            bb_print 'ERROR Cannot run from the target card.\n' >&2
             return 1 ;;
     esac
 
-    bb_print 'INFO 前回分・中断時の残存音源も条件に合えば対象です。\n'
+    bb_print 'INFO Matching files from previous or interrupted runs are included.\n'
     if [[ ! -L ./converted && -d ./converted ]]; then
-        bb_print 'INFO 配下を再帰検索するため、元音源・旧 work/・converted/ が混ざる場合があります。変換結果だけなら converted/ 内で実行してください。\n'
+        bb_print 'INFO Recursive search may mix originals and converted/. Run inside converted/ for converted results alone.\n'
     fi
-    bb_print 'INFO コピー元: %s\nINFO コピー先: %s\n' "$source_dir" "$destination_dir"
-    bb_print 'INFO コピー順: %s\n' "$order"
+    bb_print 'INFO Source %s\nINFO Destination %s\n' "$source_dir" "$destination_dir"
+    bb_print 'INFO Copy order %s\n' "$order"
     if [[ $order == shuffle ]]; then
-        bb_print 'INFO 配置: SDカード直下へ全曲を集約（連番 + 元のファイル名）\n'
+        bb_print 'INFO Layout flat, all tracks in the volume root (sequence number + original filename)\n'
     fi
 
     local capacity
-    bb_print 'INFO コピー元を探索し、形式を検査しています。\n'
+    bb_print 'INFO Scanning source and checking formats.\n'
     notify progress inspect 0 '' items
     planning=1
     copy_tree "$source_dir" "$destination_dir" "$order"
@@ -591,17 +591,17 @@ main() {
     bb_breakdown
     notify card "$((plan_dir_count-1))" "$plan_bytes" "$mp3" "$aac" "$flac" "$alac" "$plan_count"
     planning=0
-    bb_print 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / 除外 %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
+    bb_print 'INFO MP3 %d / AAC %d / FLAC %d / ALAC %d / excluded %d\n' "$mp3" "$aac" "$flac" "$alac" "$excluded"
     if (( plan_count == 0 )); then
-        bb_print 'INFO 媒体は変更していません。\n'
-        bb_print 'ERROR 対象が0件のため削除しません。\n' >&2
+        bb_print 'INFO Medium unchanged.\n'
+        bb_print 'ERROR No eligible tracks. Nothing erased.\n' >&2
         if (( excluded )); then
-            bb_print 'INFO 全曲が条件により除外されました。コピー元と、形式・上限・プロファイルを確認してください。\n'
+            bb_print 'INFO All tracks excluded. Check folder, format, limits and profile.\n'
         else
-            bb_print 'INFO 現在のフォルダ以下に対象音源がありません。コピー元を確認してください。\n'
+            bb_print 'INFO No audio under this folder. Check source.\n'
         fi
         if [[ ! -L ./converted && -d ./converted ]]; then
-            bb_print 'INFO 変換結果だけの予定を確認する例です。形式・プロファイルは音源と媒体に合わせて指定してください。\n'
+            bb_print 'INFO Example for converted results only. Adjust format and profile to your files and medium.\n'
             local option
             printf '(cd ./converted && boombox-writesd --dry-run'
             for option in "$@"; do
@@ -609,9 +609,9 @@ main() {
             done
             printf ')\n'
         else
-            bb_print 'INFO 変換が必要な場合は、元音源のあるフォルダで先に boombox-convert を実行してください。\n'
+            bb_print 'INFO To convert first, run boombox-convert in your source folder.\n'
         fi
-        if (( excluded )); then notify reject all_excluded "$(bb_text '全曲が条件外です')"; else notify reject empty "$(bb_text '音源がありません')"; fi
+        if (( excluded )); then notify reject all_excluded "$(bb_text 'All tracks excluded.')"; else notify reject empty "$(bb_text 'No audio found.')"; fi
         exit 1
     fi
     notify progress source_check 0 "$plan_count" tracks
@@ -619,64 +619,64 @@ main() {
         notify target "$((i+1))" "${plan_sources[i]}" "${plan_targets[i]}" "${plan_stats[i]}"
         notify progress source_check "$((i+1))" "$plan_count" tracks
         printf 'PLAN %s → %s\n' "${plan_sources[i]}" "${plan_targets[i]}"; done
-    bb_print 'INFO 書き込み先の既存ファイルを検査します。曲数や媒体によっては数分かかります。\n'
-    bb_print 'INFO 消去範囲 %s 内の直下のmacOS管理フォルダを除く全項目\n' "$destination_dir"
+    bb_print 'INFO Checking existing destination files. This can take several minutes.\n'
+    bb_print 'INFO Erase scope: everything under %s except top-level macOS management directories\n' "$destination_dir"
     notify progress media_scan 0 '' items
-    card_state plan || { notify reject media.unsafe "$(bb_text '音楽以外の項目または状態変化を確認してください')"; echo "$(bb_text 'ERROR [media.unsafe] 消去できません')" >&2; return 1; }
-    check_cleanup_capacity "$destination_dir" || { notify reject media.capacity "$(bb_text '容量を確認してください')"; return 1; }
+    card_state plan || { notify reject media.unsafe "$(bb_text 'Check for non-audio files or changes.')"; echo "$(bb_text 'ERROR [media.unsafe] Cannot erase.')" >&2; return 1; }
+    check_cleanup_capacity "$destination_dir" || { notify reject media.capacity "$(bb_text 'Check capacity.')"; return 1; }
     bb_progress names 0 "$plan_count" >&2
     notify progress names 0 "$plan_count" tracks
-    check_retained_targets "$destination_dir" "$source_dir" || { notify reject media.names "$(bb_text '保持対象と競合しています')"; return 1; }
-    check_volume_names "$destination_dir" "$source_dir" || { notify reject media.names "$(bb_text '保存名を確認してください')"; return 1; }
+    check_retained_targets "$destination_dir" "$source_dir" || { notify reject media.names "$(bb_text 'Conflict with retained entry.')"; return 1; }
+    check_volume_names "$destination_dir" "$source_dir" || { notify reject media.names "$(bb_text 'Check filenames.')"; return 1; }
     bb_progress names "$plan_count" "$plan_count" >&2
     notify progress names "$plan_count" "$plan_count" tracks
     bb_progress verify 0 "$plan_count" >&2
     notify progress source_verify 0 "$plan_count" tracks
-    validate_plan || { notify reject source.changed "$(bb_text 'コピー元を確認してください')"; return 1; }
+    validate_plan || { notify reject source.changed "$(bb_text 'Check source.')"; return 1; }
     bb_progress verify "$plan_count" "$plan_count" >&2
     notify progress source_verify "$plan_count" "$plan_count" tracks
     [[ ! -L $destination_dir && $(/usr/bin/stat -f '%d' "$destination_dir") == "$original_device" ]] || {
-        bb_print 'ERROR 事前検査中にSDカードが変更されました。\n' >&2
+        bb_print 'ERROR Card changed during preflight.\n' >&2
         return 1
     }
-    bb_print 'INFO 削除後のコピー対象: %s曲 / 合計 %s bytes\n' "$plan_count" "$plan_bytes"
+    bb_print 'INFO After erasing, copy tracks %s / total %s bytes\n' "$plan_count" "$plan_bytes"
 
     if (( stream )) || /usr/bin/jq -e .dry_run <<< "$settings" >/dev/null; then notify end; return 0; fi
     if [[ ! -t 0 ]]; then
-        bb_print 'ERROR 削除確認にはターミナルからの実行が必要です。\n' >&2
+        bb_print 'ERROR A terminal is required to confirm erasure.\n' >&2
         return 1
     fi
-    bb_print '\nINFO 警告: %s 内の利用者データ（隠し項目を含む）を削除します。直下のmacOS管理フォルダは保持します。\n' "$destination_dir"
-    bb_print 'INFO 本当に削除してよければ %s と入力してください: ' "$volume"
+    bb_print '\nINFO WARNING: All user data including hidden entries on %s will be erased. Top-level macOS management directories will be retained.\n' "$destination_dir"
+    bb_print 'INFO To approve erasure, type %s: ' "$volume"
     if ! IFS= read -r answer || [[ "$answer" != "$volume" ]]; then
-        bb_print 'ABORT キャンセルしました。削除・コピーは行いません。\n'
+        bb_print 'ABORT Cancelled. Nothing erased or copied.\n'
         return 0
     fi
 
     confirm_plan || {
-        bb_print 'ERROR [media.changed] 媒体または内容が変わったため中止します。\n' >&2
+        bb_print 'ERROR [media.changed] Medium or contents changed. Stopping.\n' >&2
         return 1
     }
-    bb_print 'START SDカードの利用者データを削除しています。\n'
+    bb_print 'START Erasing user data from the card.\n'
     erase_started=1
     clear_card_contents "$destination_dir" || return 1
     if [[ -L $destination_dir || $(/usr/bin/stat -f '%d' "$destination_dir") != "$original_device" ]]; then
-        bb_print 'ERROR 消去後にSDカードの接続状態が変わったため、コピーを中止します。\n' >&2
+        bb_print 'ERROR Card connection changed after erasure. Copy stopped.\n' >&2
         return 1
     fi
     capacity=$(available_bytes "$destination_dir") || return 1
     check_plan_capacity "$capacity"
-    bb_print 'INFO 削除が完了しました。音源をコピーします。\n'
+    bb_print 'INFO Erasure complete. Copying audio.\n'
     execute_plan "$original_device" && (( copied == plan_count )) || {
-        bb_print 'ERROR [media.copy] 照合済み %s/%s曲\n' "$copied" "$plan_count" >&2; return 1
+        bb_print 'ERROR [media.copy] Verified %s/%s tracks\n' "$copied" "$plan_count" >&2; return 1
     }
-    bb_print 'SUMMARY コピー完了: %s曲\n' "$plan_count"
+    bb_print 'SUMMARY Copies verified %s\n' "$plan_count"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    trap 'if (( erase_started )); then bb_interrupted; bb_print "ERROR 処理を中止しました（行 %s）。すでに行った削除やコピーは元に戻りません。\n" "$LINENO" >&2; else bb_print "ERROR 消去前に処理を中止しました。\n" >&2; fi' ERR
-    trap 'bb_interrupted; bb_print "ABORT 中断しました。\n" >&2; exit 130' INT
-    trap 'bb_interrupted; bb_print "ABORT 終了要求を受けました。\n" >&2; exit 143' TERM
+    trap 'if (( erase_started )); then bb_interrupted; bb_print "ERROR Stopped at line %s. Removed and copied items are not rolled back. Recheck the medium.\n" "$LINENO" >&2; else bb_print "ERROR Stopped before erasure.\n" >&2; fi' ERR
+    trap 'bb_interrupted; bb_print "ABORT Interrupted.\n" >&2; exit 130' INT
+    trap 'bb_interrupted; bb_print "ABORT Terminated.\n" >&2; exit 143' TERM
     if [[ ${1:-} == --stream-worker ]]; then stream=1; shift; exec 4>&1 1>&2; fi
     main "$@" 3>&1 >&2
 fi

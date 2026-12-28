@@ -14,6 +14,10 @@ prefix=$("$brew_bin" --prefix)
 product=$(jq -er '.product | select(.=="boombox-tools")' "$candidate/expanded/manifest.json")
 version=$(jq -er 'select(.automated=="passed")|.version|select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$"))' "$candidate/verification.json")
 [[ -f $repo/packaging/$product.rb.in ]] || fail 'repository and candidate product differ'
+case "$version" in
+    0.*|1.[0-3].*) ;;
+    *) bash "$repo/tests/regression.sh" verify-record "$candidate/verification.json" ;;
+esac
 ref="vasco9244/boombox-tools/$product"
 assets="https://github.com/vasco9244/boombox-tools/releases/download/$product-v$version"
 raw="$product-$version-arm64.tar.gz"

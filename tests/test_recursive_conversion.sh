@@ -39,8 +39,8 @@ ffmpeg -v error -nostdin -i "$work/seed/sample.flac" -c:a libmp3lame "$work/seed
 cp "$work/seed/sample.mp3" "$tree/$adjacent"
 # Also test these spellings on a case-sensitive volume.
 cp "$work/seed/sample.m4a" "$tree/ConVerTed/excluded-new.m4a"
-cp "$work/seed/sample.flac" "$tree/work/excluded.FLAC"
-cp "$work/seed/sample.m4a" "$tree/WORK/excluded.m4a"
+cp "$work/seed/sample.flac" "$tree/work/included-flac.FLAC"
+cp "$work/seed/sample.m4a" "$tree/WORK/included.m4a"
 mkdir -p "$work/outside/album"
 cp "$work/seed/sample.m4a" "$work/outside/linked.m4a"
 cp "$work/seed/sample.flac" "$work/outside/album/outside.FLAC"
@@ -52,7 +52,7 @@ if ! run_cli "$tree" "$work/first.log"; then
     cat "$work/first.log" >&2
     fail 'initial conversion failed'
 fi
-inputs=("${m4a_inputs[@]}" "${flac_inputs[@]}" "$adjacent")
+inputs=("${m4a_inputs[@]}" "${flac_inputs[@]}" "$adjacent" work/included-flac.FLAC WORK/included.m4a)
 index=0
 for input in "${inputs[@]}"; do
     output="${input%.*}.mp3"
@@ -61,14 +61,14 @@ for input in "${inputs[@]}"; do
     cp "$tree/converted/$output" "$work/backups/$index.mp3"
     index=$((index + 1))
 done
-grep -Fxq 'SUMMARY 成功 9件 / スキップ 1件 / 失敗 0件' "$work/first.log" || fail 'unexpected first-run counts'
+grep -Fxq 'SUMMARY SAVED 11 / EXISTING 1 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$work/first.log" || fail 'unexpected first-run counts'
 grep -Fxq '(cd ./converted && boombox-writesd --dry-run)' "$work/first.log"
 for input in "${hidden_m4a[@]}" "${hidden_flac[@]}" 'リンク.m4a' 'dangling.FLAC'; do
     [[ ! -e "$tree/converted/${input%.*}.mp3" && ! -L "$tree/converted/${input%.*}.mp3" ]] || fail "excluded input converted: $input"
 done
 [[ ! -e "$work/outside/album/outside.mp3" ]] || fail 'directory symlink followed'
 [[ ! -e "$tree/converted/linked-folder" ]] || fail 'directory symlink input converted'
-for output in work WORK converted ConVerTed; do
+for output in converted ConVerTed; do
     [[ ! -e "$tree/converted/$output" ]] || fail 'output root was processed as input'
 done
 
@@ -76,10 +76,10 @@ if ! run_cli "$tree" "$work/repeat.log"; then
     cat "$work/repeat.log" >&2
     fail 'repeat conversion failed'
 fi
-grep -Fxq 'SUMMARY 成功 0件 / スキップ 10件 / 失敗 0件' "$work/repeat.log" || fail 'repeat run did not skip every existing output'
-grep -Fq '新規保存はありません' "$work/repeat.log"
+grep -Fxq 'SUMMARY SAVED 0 / EXISTING 12 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$work/repeat.log" || fail 'repeat run did not skip every existing output'
+grep -Fq 'Nothing new saved' "$work/repeat.log"
 grep -Fxq '(cd ./converted && boombox-writesd --dry-run)' "$work/repeat.log"
-[[ ! -e "$tree/converted/converted" && ! -e "$tree/converted/work" ]]
+[[ ! -e "$tree/converted/converted" && ! -e "$tree/converted/converted/work" ]] || exit 1
 index=0
 for input in "${inputs[@]}"; do
     cmp "$work/backups/$index.mp3" "$tree/converted/${input%.*}.mp3"
@@ -90,8 +90,8 @@ for input in "${flac_inputs[@]}" "${hidden_flac[@]}" "$existing"; do cmp "$work/
 cmp "$work/existing.mp3" "$tree/converted/${existing%.*}.mp3"
 cmp "$work/seed/sample.mp3" "$tree/$adjacent"
 cmp "$work/seed/sample.mp3" "$tree/converted/${adjacent%.*}.mp3"
-cmp "$work/seed/sample.flac" "$tree/work/excluded.FLAC"
-cmp "$work/seed/sample.m4a" "$tree/WORK/excluded.m4a"
+cmp "$work/seed/sample.flac" "$tree/work/included-flac.FLAC"
+cmp "$work/seed/sample.m4a" "$tree/WORK/included.m4a"
 cmp "$work/seed/sample.m4a" "$tree/ConVerTed/excluded-new.m4a"
 cmp "$work/seed/sample.m4a" "$work/outside/linked.m4a"
 cmp "$work/seed/sample.flac" "$work/outside/album/outside.FLAC"
@@ -139,22 +139,41 @@ echo 'PASS output directory collisions and symlinks preserve existing paths'
 # remain in test_sd_commands.sh.
 mkdir -p "$work/empty/one/two" "$work/invalid/deep/album"
 run_cli "$work/empty" "$work/empty.log"
-grep -Fq '対象ファイルなし' "$work/empty.log"
+grep -Fq 'No input files' "$work/empty.log"
 if grep -q 'boombox-writesd' "$work/empty.log"; then fail 'empty input suggested a transfer'; fi
 [[ ! -e "$work/empty/converted" ]] || fail 'empty input tree created output directory'
-mkdir "$work/empty/work"
-cp "$work/seed/sample.mp3" "$work/empty/work/old.mp3"
-run_cli "$work/empty" "$work/legacy.log"
-grep -Fq '旧 work/ はそのまま残ります' "$work/legacy.log"
-grep -Fq '対象ファイルなし' "$work/legacy.log"
-[[ ! -e "$work/empty/converted" ]]
-cmp "$work/seed/sample.mp3" "$work/empty/work/old.mp3"
+case_no=0
+for name in work Work WORK; do
+    case_no=$((case_no+1))
+    root_case="$work/case-$case_no"
+    mkdir -p "$root_case/$name/Album"
+    cp "$work/seed/sample.flac" "$root_case/$name/Album/01.flac"
+    (
+        cd "$root_case"
+        cli="$BOOMBOX_TEST_PACKAGE/bin/boombox-convert"
+        "$cli" --dry-run 2>plan
+        grep -Fq "converted/$name/Album/01.mp3" plan
+        "$cli" --events --dry-run >events
+        jq -se '.[-1].data.counts.planned==1' events
+        [[ ! -e converted ]] || exit 1
+        "$cli" --events >saved
+        jq -se '.[-1].data.counts.saved==1' saved
+        file="converted/$name/Album/01.mp3"
+        [[ -s $file ]] || exit 1
+        cp "$file" before
+        "$cli" 2>repeat
+        grep -Fq "EXISTING 1" repeat
+        cmp before "$file"
+        cmp "$work/seed/sample.flac" "$name/Album/01.flac"
+        [[ ! -e converted/converted ]] || exit 1
+    )
+done
 printf 'not an audio file\n' > "$work/bad-input"
 cp "$work/bad-input" "$work/invalid/deep/album/bad.FLaC"
 status=0
 run_cli "$work/invalid" "$work/invalid.log" || status=$?
 [[ "$status" != 0 ]] || fail 'invalid nested audio returned success'
-grep -Fq '失敗した曲のエラー' "$work/invalid.log"
+grep -Fq 'Check errors and destination' "$work/invalid.log"
 if grep -q 'boombox-writesd' "$work/invalid.log"; then fail 'failure suggested a transfer'; fi
 [[ ! -e "$work/invalid/converted/deep/album/bad.mp3" && ! -e "$work/invalid/deep/album/bad.mp3" ]] || fail 'invalid nested audio produced an output'
 cmp "$work/bad-input" "$work/invalid/deep/album/bad.FLaC"
@@ -218,8 +237,8 @@ cp "$work/seed/sample.m4a" "$boundary/intact.m4a"
 status=0
 run_cli "$boundary" "$work/boundary.log" || status=$?
 [[ $status == 1 && ! -e "$boundary/converted/short.mp3" ]] || fail 'accepted a FLAC truncated between frames'
-grep -Fq '宣言 44100 / デコード 3072' "$work/boundary.log"
-grep -Fxq 'SUMMARY 成功 4件 / スキップ 0件 / 失敗 1件' "$work/boundary.log"
+grep -Fq 'Declared 44100 / decoded 3072' "$work/boundary.log"
+grep -Fxq 'SUMMARY SAVED 4 / EXISTING 0 / EXCLUDED 0 / FAILED 1 / PENDING 0' "$work/boundary.log"
 for name in unknown tiny hires intact; do
     [[ -s "$boundary/converted/$name.mp3" ]] || fail "missing valid output: $name"
 done
@@ -240,8 +259,8 @@ check_names() {
     run_cli "$dir" "$dir/result.log" || rc=$?
     if $aliases; then
         [[ $rc == 1 && ! -e "$dir/converted/$left.mp3" && ! -e "$dir/converted/$right.mp3" ]]
-        grep -Fq 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 2件' "$dir/result.log"
-        grep -Fq '出力先の競合' "$dir/result.log"
+        grep -Fq 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 0 / FAILED 2 / PENDING 0' "$dir/result.log"
+        grep -Fq 'Output conflict' "$dir/result.log"
         if grep -q '^START' "$dir/result.log"; then fail 'started conflicting conversion'; fi
     else
         [[ $rc == 0 && -s "$dir/converted/$left.mp3" && -s "$dir/converted/$right.mp3" ]]
@@ -260,12 +279,12 @@ check_names() {
         run_cli "$dir" "$dir/readonly.log" || rc=$?
         if $aliases; then
             [[ $rc == 1 ]] || fail "read-only alias was silently skipped: $location"
-            grep -Fq '出力先の競合' "$dir/readonly.log"
-            grep -Fxq 'SUMMARY 成功 0件 / スキップ 0件 / 失敗 2件' "$dir/readonly.log"
+            grep -Fq 'Output conflict' "$dir/readonly.log"
+            grep -Fxq 'SUMMARY SAVED 0 / EXISTING 0 / EXCLUDED 0 / FAILED 2 / PENDING 0' "$dir/readonly.log"
             cmp "$work/existing.mp3" "$dir/converted/$right.mp3"
         else
             [[ $rc == 0 ]] || fail "read-only distinct names rejected: $location"
-            grep -Fxq 'SUMMARY 成功 0件 / スキップ 2件 / 失敗 0件' "$dir/readonly.log"
+            grep -Fxq 'SUMMARY SAVED 0 / EXISTING 2 / EXCLUDED 0 / FAILED 0 / PENDING 0' "$dir/readonly.log"
         fi
     )
     echo "PASS $location read-only outputs aliases=$aliases"
@@ -297,7 +316,7 @@ run_cli "$mix" "$work/mixed.log" || status=$?
 [[ $(cat "$mix/converted/F.mp3") == keep && $(cat "$mix/converted/B.mp3/sentinel") == untouched ]]
 [[ $(readlink "$mix/converted/C.mp3") == nowhere && $(readlink "$mix/converted/E.mp3") == ../D.flac ]]
 cmp "$work/seed/sample.flac" "$mix/D.flac"
-grep -Fxq 'SUMMARY 成功 2件 / スキップ 1件 / 失敗 6件' "$work/mixed.log"
+grep -Fxq 'SUMMARY SAVED 2 / EXISTING 1 / EXCLUDED 0 / FAILED 6 / PENDING 0' "$work/mixed.log"
 for path in A.m4a A.flac converted/A.mp3 converted/B.mp3 converted/C.mp3 converted/E.mp3; do
     grep -Fq "$path" "$work/mixed.log"
 done

@@ -3,56 +3,45 @@ set -eu
 entry=$(/bin/realpath "$0")
 package=$(cd -P "${entry%/*}/.." && pwd -P)
 name=${entry##*/}
-# Read the caller's locale before any internal LC_ALL=C. Only consume
-# leading options. In particular, a track title or a value is never rewritten.
-locale_hint=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
 BOOMBOX_DETAIL=normal
-requested= saved= common_error= event_prefix=0
+common_error= event_prefix=0
 if [[ ${1:-} == --events ]]; then event_prefix=1; shift; fi
 while (( $# )); do
     case $1 in
-        --language)
-            if [[ -n $requested || $# -lt 2 ]]; then common_error=language; break; fi
-            case $2 in auto|ja|en) requested=$2 ;; *) common_error=language; break ;; esac
-            shift 2 ;;
         --verbose|--quiet)
             if [[ $BOOMBOX_DETAIL != normal ]]; then common_error=detail; break; fi
             BOOMBOX_DETAIL=${1#--}; shift ;;
         *) break ;;
     esac
 done
-# Keep ordinary usage errors on stderr. For events, resolve the language
-# and use the same stream writer as other invalid invocations.
+export BOOMBOX_DETAIL
+failure() { printf 'ERROR %s\n' "$1" >&2; }
+for opt in "$@"; do
+    [[ $opt != -- ]] || break
+    case $opt in
+        --language|--language=*|--set-language|--set-language=*|--clear-language)
+            # Native tracks rejects these before loading the catalog and
+            # supplies the JSON error envelope when requested.
+            if [[ $name != boombox-tracks || $event_prefix == 1 || ${1:-} == --help || ${1:-} == -h ]]; then
+                common_error=obsolete
+            fi ;;
+    esac
+    case "$name/$opt" in
+        boombox-record/--list|boombox-export/--list|boombox-record/--devices|boombox-record/--direct|boombox-record/--device|boombox-record/--soundsource|boombox-record/--blackhole) common_error=obsolete ;;
+    esac
+done
 if (( event_prefix )); then
     set -- --events "$@"
 elif [[ -n $common_error ]]; then
-    case $common_error in
-        language) echo 'ERROR --language auto / ja / en' >&2 ;;
-        detail) echo 'ERROR --quiet / --verbose' >&2 ;;
-    esac
+    failure "Unsupported or conflicting options. Check --help."
     exit 2
 fi
-base=${XDG_CONFIG_HOME:-}
-[[ $base == /* ]] || base=${HOME:-}/.config
-config="$base/boombox-tools/config.json"
-if [[ -z $requested && ! -L ${config%/*} && ! -L $config && -f $config && -r $config ]]; then
-    saved=$(/usr/bin/jq -er 'select(.schema_version==1)|.language|select(.=="ja" or .=="en")' "$config" 2>/dev/null) || saved=
-fi
-BOOMBOX_UI=${requested:-${saved:-auto}}
-if [[ $BOOMBOX_UI == auto ]]; then
-    case "$locale_hint" in [Ee][Nn]|[Ee][Nn][._@-]*) BOOMBOX_UI=en ;; *) BOOMBOX_UI=ja ;; esac
-fi
-export BOOMBOX_UI BOOMBOX_DETAIL BOOMBOX_MESSAGES="$package/Resources/messages.en.json"
-failure() {
-    if [[ $BOOMBOX_UI == en ]]; then printf 'ERROR %s\n' "$2" >&2; else printf 'ERROR %s\n' "$1" >&2; fi
-}
 if [[ $# == 1 && $1 == --version ]]; then
     /usr/bin/jq -er --arg name "$name" '$name+" "+.version+" ("+.commit+")"' "$package/manifest.json"
     exit
 fi
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
     help="$package/Resources/help/$name.txt"
-    if [[ $BOOMBOX_UI == en && -s ${help%.txt}.en.txt ]]; then help=${help%.txt}.en.txt; fi
     case "$name" in
         boombox-import-*) [[ $# != 1 ]] || exec /bin/cat "$help" ;;
         *) exec /bin/cat "$help" ;;
@@ -67,7 +56,7 @@ if [[ ${1:-} == --capabilities && $# == 1 ]]; then
         {command:$command,version,commit,schemas,events:($ops[$command] // [])}' "$package/manifest.json"
 fi
 if [[ ${1:-} == --stream-worker && ( $name == boombox-convert || $name == boombox-writesd ) ]]; then
-    failure "使用できない引数です" "Invalid argument."
+    failure "Invalid argument."
     exit 2
 fi
 events=0 invalid=0
@@ -83,10 +72,10 @@ if (( events )); then
                 exec "$package/libexec/boombox-config" invalid "${name#boombox-}" "$common_error"
             fi
             set -- --events "$@" ;;
-        *) failure 'この操作は逐次出力に未対応です' 'Events are unavailable for this operation.'; exit 2 ;;
+        *) failure 'Events are unavailable for this operation.'; exit 2 ;;
     esac
 elif (( invalid )); then
-    failure "--capabilities は単独、--events は先頭に1回だけ指定してください" "Use --capabilities alone or --events once at the start."
+    failure "Use --capabilities alone or --events once at the start."
     exit 2
 fi
 # Resolve dependencies once from absolute directories, including GUI launches.
@@ -108,7 +97,7 @@ case "$name" in
         exec "$package/libexec/$name" "$@" ;;
     boombox-config) exec "$package/libexec/boombox-config" config "$@" ;;
     boombox-record)
-        ffmpeg=$(command -v ffmpeg) || { if (( events )); then exec "$package/libexec/boombox-config" missing record; fi; failure 'FFmpegが見つかりません。PATHを確認してください。' 'FFmpeg missing. Check PATH.'; exit 1; }
+        ffmpeg=$(command -v ffmpeg) || { if (( events )); then exec "$package/libexec/boombox-config" missing record; fi; failure 'FFmpeg missing. Check PATH.'; exit 1; }
         app=MusicPlaylistRecorder
         set -- "$ffmpeg" "$@" ;;
     boombox-export) app=MusicPlaylistExporter ;;

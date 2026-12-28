@@ -18,12 +18,12 @@ function run(args) {
         requireThat(section, f+' missing first-use checks (#9)');
         section = section.split(/^#+ /m)[0];
         var rows = section.split('\n').filter(function(line){return /^\|/.test(line);});
-        var operations = ['tracks','export --dry-run','orphans','record --dry-run','record --direct --test'];
+        var operations = ['tracks','export --dry-run','orphans','record --dry-run','record --test'];
         var columns = (rows[0] || '').split('|');
         requireThat(rows.length===operations.length+2 && columns.length===6 &&
-                    (ja?/日本語OS.*--language en/:/Japanese OS.*--language en/).test(columns[3]) &&
-                    (ja?/英語OS.*--language ja/:/English OS.*--language ja/).test(columns[4]),
-                    f+' expected five operations in both CLI languages');
+                    (ja?/日本語OS.*英語CLI/:/Japanese OS.*English CLI/).test(columns[3]) &&
+                    (ja?/英語OS.*英語CLI/:/English OS.*English CLI/).test(columns[4]),
+                    f+' expected five operations in both OS languages');
         operations.forEach(function(op, i){
             var cells = rows[i+2].split('|');
             requireThat(cells.length===6 && cells[1].trim()==='`'+op+'`', f+' first-use row '+op);
@@ -33,9 +33,54 @@ function run(args) {
             requireThat(section.indexOf(term)>=0, f+' first-use checks lack '+term);
         });
         requireThat(section.split('\n').some(function(line){
-            return line.indexOf('BlackHole')>=0 && line.indexOf('NSMicrophoneUsageDescription')>=0 &&
-                   line.indexOf(ja?'対象外':'out of scope')>=0;
+            return line.indexOf('NSMicrophoneUsageDescription')>=0 &&
+                   line.indexOf(ja?'マイク許可を要求しない':'no microphone prompt')>=0;
         }), f+' missing virtual-input exclusion');
+    }
+    // Check current contracts and quoted output, leaving migration notes and rejection cases intact.
+    function currentCLI(file, f, s, ja) {
+        function need(tokens, scope) {
+            tokens.forEach(function(token){requireThat((scope || s).indexOf(token)>=0, f+' lacks '+token);});
+        }
+        function reject(pattern) {
+            var stale = s.match(pattern);
+            if (stale) throw Error(f+' obsolete CLI guidance: '+stale[0]);
+        }
+        if (file==='CLI-SPEC.md' || file==='EVENTS.md') {
+            reject(/Inspect devices|音声キャプチャまたは入力|機器一覧は通常のみ|フルの英語表示|or shorthand/i);
+            reject(/Existing names stay visible|(?:以前|既存)の該当名は一覧/i);
+            var expected = file==='CLI-SPEC.md' ? '1' : '2';
+            requireThat(s.split(/\n\s*\n/).some(function(paragraph) {
+                var status = paragraph.match(ja?/終了コード\s*(\d+)/:/exit(?: code)?\s+(\d+)/i);
+                return status && status[1]===expected && (ja?/バックアップ|退避/:/back\s*up/i).test(paragraph) &&
+                       ['--list','--show','config.name','profiles','default_profile'].every(function(key){
+                           return paragraph.indexOf(key)>=0;
+                       });
+            }), f+' missing profile recovery or wrong exit code');
+            var record = s.match(/^\| (?:`boombox-record`|record) \|.*$/m);
+            requireThat(record && (ja?/ミュージック.*(?:だけ|のみ).*直接録音/:/direct.*Music only|Music.only.*direct/i).test(record[0]),
+                        f+' missing Music-only capture');
+            if (file==='CLI-SPEC.md') {
+                var format = s.match(/^\| format \|.*$/m);
+                requireThat(format, f+' missing format row');
+                need(['`--format mp3`','`--format aac`','`--format flac`','`--format alac`'],format[0]);
+            } else {
+                reject(/\[config\.name\] 名前を確認してください/);
+                need(['[config.name] Check the name.']);
+            }
+        }
+        if (file==='LIBRARY.md' || file==='tests/MANUAL.md') {
+            reject(/INFO (?:コピー先|保存先|--resume の指定先)|`API側のみ`|「復旧確認」|\/ 整数PCM`|\/ 不明 \/ 不明`/);
+            need(['`INFO Path for --resume`']);
+            if (file==='LIBRARY.md') {
+                need(['`INFO Destination`']);
+                if (ja) need(['`Integer PCM`','`unknown`','`API only`','`INFO Recovery check`']);
+            }
+        }
+        if (file==='SD-CARD.md') {
+            reject(/画面の「超過」|成功・スキップ・失敗件数/);
+            need(['`over`','`SAVED`','`EXISTING`','`EXCLUDED`','`FAILED`','`PENDING`']);
+        }
     }
     function check(file,ja) {
         var name = file.split('/').pop(), jp = name.replace('.md','.ja.md');
@@ -61,18 +106,19 @@ function run(args) {
             }
             links++; return _;
         });
+        currentCLI(file,f,s,ja);
         if(file==='tests/MANUAL.md') firstUse(f,body,ja);
         if(file==='README.md'){
             contact(f,s);
-            ['--language','--dry-run','--resume','--reset','--profile','Various Artists','SCR-B2','converted/','M3U8','brew install','brew upgrade','brew uninstall'].forEach(function(token){
+            ['--preferences','--dry-run','--resume','--reset','--profile','Various Artists','SCR-B2','converted/','M3U8','brew install','brew upgrade','brew uninstall'].forEach(function(token){
                 requireThat(s.indexOf(token)>=0,f+' lacks '+token);
             });
             s.split('\n').forEach(function(line){
                 var match=line.match(/^boombox-([\w-]+)\s/);
                 if(!match) return;
-                var both=['.txt','.en.txt'].map(function(suffix){return read('packaging/help/boombox-'+match[1]+suffix);});
+                var help=read('packaging/help/boombox-'+match[1]+'.txt');
                 (line.match(/--[a-z][-a-z]*/g)||[]).forEach(function(opt) {
-                    requireThat(both.every(function(t){return t.indexOf(opt)>=0;}),f+' invalid example '+line);
+                    requireThat(help.indexOf(opt)>=0,f+' invalid example '+line);
                 });
             });
         }
@@ -80,5 +126,6 @@ function run(args) {
     files.forEach(function(f){check(f,false);check(f,true);});
     ['bug','device'].forEach(function(name){var f='.github/ISSUE_TEMPLATE/'+name+'.md';contact(f,read(f));});
     return 'PASS '+files.length+' language pairs, '+links+' links, headings, examples and issue templates\n'+
-           'PASS first-use manuals: 5 operations × 2 OS languages, 9 usage descriptions per language';
+           'PASS first-use manuals: 5 operations × 2 OS languages, 9 usage descriptions per language\n'+
+           'PASS current CLI contracts, event examples and output labels in both languages';
 }

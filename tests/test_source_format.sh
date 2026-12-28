@@ -28,18 +28,18 @@ jq -n '
     [{kind:"playlist",name:"Fixture",id:"00000000000000A1",tracks:$rows},
      {kind:"album",name:"Fixture",id:"00000000000000B1",tracks:$rows}]' > catalog.json
 cat > expected.tsv <<'EXPECTED'
-1	CD.m4a	44.1 kHz	16 bit	整数PCM
-2	Studio.flac	96 kHz	24 bit	整数PCM
-3	Mix.aiff	48 kHz	24 bit	整数PCM
-4	Integer.wav	48 kHz	32 bit	整数PCM
-5	Float.wav	48 kHz	32 bit	浮動小数点PCM
-6	Lossy.m4a	44.1 kHz	不明	不明
-7	Broken.m4a	不明	不明	不明
-8	Missing.wav	不明	不明	不明
-9	Unavailable.movpkg	不明	不明	不明
-10	Cloud9	48 kHz	不明	不明
-11	Cloud10	不明	不明	不明
-12	CD.m4a	44.1 kHz	16 bit	整数PCM
+1	CD.m4a	44.1 kHz	16 bit	Integer PCM
+2	Studio.flac	96 kHz	24 bit	Integer PCM
+3	Mix.aiff	48 kHz	24 bit	Integer PCM
+4	Integer.wav	48 kHz	32 bit	Integer PCM
+5	Float.wav	48 kHz	32 bit	Floating-point PCM
+6	Lossy.m4a	44.1 kHz	unknown	unknown
+7	Broken.m4a	unknown	unknown	unknown
+8	Missing.wav	unknown	unknown	unknown
+9	Unavailable.movpkg	unknown	unknown	unknown
+10	Cloud9	48 kHz	unknown	unknown
+11	Cloud10	unknown	unknown	unknown
+12	CD.m4a	44.1 kHz	16 bit	Integer PCM
 EXPECTED
 jq -n '[[44100,16,"integer"],[96000,24,"integer"],[48000,24,"integer"],[48000,32,"integer"],
         [48000,32,"float"],[44100,null,null],[null,null,null],[null,null,null],[null,null,null],

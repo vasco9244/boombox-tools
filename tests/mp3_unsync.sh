@@ -75,7 +75,7 @@ check_rejection() (
     mkdir "$tmp/$name"
     cd "$tmp/$name"
     cp "../encode/$input" .
-    DROP=$kind BOOMBOX_TOOLS_PATH="$tmp/shim:$PATH" "$cli" --events --language en --format mp3 --max-sample-rate 32000 >events.jsonl 2>stderr.log || rc=$?
+    DROP=$kind BOOMBOX_TOOLS_PATH="$tmp/shim:$PATH" "$cli" --events --format mp3 --max-sample-rate 32000 >events.jsonl 2>stderr.log || rc=$?
     [[ $rc == 1 && $(cat injected) == "$kind" && -s interim.mp3 && ! -e "converted/$input" ]]
     grep -Fq 'Cannot verify MP3 tags or artwork' stderr.log
     jq -es 'last.data.counts=={"failed":1} and last.data.summary.saved==0 and

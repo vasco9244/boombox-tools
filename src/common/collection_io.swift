@@ -21,7 +21,7 @@ final class Cancellation {
     }
     var signalNumber: Int32? { lock.lock(); defer { lock.unlock() }; return received }
     var requested: Bool { signalNumber != nil }
-    func check() throws { if requested { throw Failure(message: ui("処理を中断しました")) } }
+    func check() throws { if requested { throw Failure(message: "Interrupted.") } }
 }
 let cancellation = Cancellation()
 
@@ -46,7 +46,7 @@ func checkOutputVolume(_ directory: URL) throws {
     let volume = URL(fileURLWithPath: "/Volumes/" + parts[2], isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
     let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []
     guard mounted.contains(where: { $0.resolvingSymlinksInPath().standardizedFileURL == volume }) else {
-        throw Failure(message: ui("出力先のボリュームがマウントされていません: \(volume.path)"))
+        throw Failure(message: "Destination volume is not mounted at \(volume.path)")
     }
 }
 
@@ -65,24 +65,24 @@ func collectionFolder(parent: URL, selected: MusicCollection, candidates: [Music
                                    locale: Locale(identifier: "en_US_POSIX")) == key
     }
     let name = ambiguous ? "\(base) [\(selected.kind.rawValue)-\(selected.id)]" : base
-    guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw Failure(message: ui("対象名を保存先に使えません")) }
+    guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw Failure(message: "Cannot use the selection name for output.") }
     let root = parent.resolvingSymlinksInPath().standardizedFileURL
     let folder = root.appendingPathComponent(name, isDirectory: true)
     try checkOutputVolume(root)
     if create { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
     let rootFD = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
     if rootFD < 0, errno == ENOENT, !create { return folder }
-    guard rootFD >= 0 else { throw Failure(message: ui("出力先を開けません: \(root.path)")) }
+    guard rootFD >= 0 else { throw Failure(message: "Cannot open output folder \(root.path)") }
     defer { close(rootFD) }
     if create, mkdirat(rootFD, name, mode_t(0o700)) != 0, errno != EEXIST {
-        throw Failure(message: ui("対象名フォルダを作成できません: \(folder.path)"))
+        throw Failure(message: "Cannot create collection folder \(folder.path)")
     }
     let child = openat(rootFD, name, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
     if child < 0, errno == ENOENT, !create { return folder }
-    guard child >= 0 else { throw Failure(message: ui("保存先は実フォルダを指定してください: \(folder.path)")) }
+    guard child >= 0 else { throw Failure(message: "Choose a real directory for output. \(folder.path)") }
     defer { close(child) }
     var rootStat = stat(), childStat = stat()
     guard fstat(rootFD, &rootStat) == 0, fstat(child, &childStat) == 0,
-          rootStat.st_dev == childStat.st_dev else { throw Failure(message: ui("対象名フォルダの媒体が親と異なります")) }
+          rootStat.st_dev == childStat.st_dev else { throw Failure(message: "The collection folder and its parent are on different volumes.") }
     return folder
 }

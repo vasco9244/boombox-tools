@@ -14,7 +14,7 @@ func testDiagnosticLog(_ root: URL) throws {
     }
     func refused(_ body: () throws -> URL, _ line: Int = #line) throws {
         do { _ = try body() }
-        catch { try check(error.localizedDescription.contains("診断ログ"), line); return }
+        catch { try check(error.localizedDescription.contains("iagnostic log"), line); return }
         throw OrphanError("診断ログの異常を検出できませんでした \(line)")
     }
     func save(_ folder: URL, _ id: UUID = UUID()) throws -> URL {
@@ -29,7 +29,7 @@ func testDiagnosticLog(_ root: URL) throws {
     let first = try save(logs, id)
     let before = try String(contentsOf: first, encoding: .utf8)
     try check(first.lastPathComponent == "diagnosis-\(id.uuidString).log")
-    try check(before.hasPrefix("INFO 診断日時 ") && before.hasSuffix("実行ID \(id.uuidString)\n" + lines.joined(separator: "\n") + "\nEND 診断完了\n"))
+    try check(before.hasPrefix("INFO Scan ") && before.hasSuffix("run \(id.uuidString)\n" + lines.joined(separator: "\n") + "\nEND Scan complete\n"))
     for (url, mode) in [(logs, 0o700), (first, 0o600)] {
         var info = stat()
         try check(lstat(url.path, &info) == 0 && info.st_uid == geteuid() && info.st_mode & 0o777 == mode_t(mode))
@@ -38,7 +38,7 @@ func testDiagnosticLog(_ root: URL) throws {
     try Data("journal".utf8).write(to: journal)
     let failed = try OrphanDiagnosticLog.save(directory: logs, root: target.path, mediaRoot: nil,
                                               lines: ["ERROR 読取失敗"], completed: false)
-    try check(try String(contentsOf: failed, encoding: .utf8).hasSuffix("ERROR 読取失敗\nEND 診断未完了\n"))
+    try check(try String(contentsOf: failed, encoding: .utf8).hasSuffix("ERROR 読取失敗\nEND Scan incomplete\n"))
     try check(try save(logs) != first)
     try refused { try save(logs, id) }
     let link = base.appendingPathComponent("alias")

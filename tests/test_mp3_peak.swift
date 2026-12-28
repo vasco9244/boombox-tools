@@ -40,8 +40,8 @@ check(after.peak <= 1, "\(label): unsafe decoded MP3")
 let name = CommandLine.arguments[4]
 let log = try String(contentsOfFile: "first.log", encoding: .utf8)
 let reports = log.split(separator: "\n").filter { $0.hasPrefix("INFO ./\(name) ") }
-check(reports.first?.contains("超過 \(before.over.reduce(0, +))/\(frames * 2) ") == true, "\(name): initial count")
-check(reports.last?.contains("超過 0/\(frames * 2) ") == true, "\(name): final count")
+check(reports.first?.contains("over \(before.over.reduce(0, +))/\(frames * 2) ") == true, "\(name): initial count")
+check(reports.last?.contains("over 0/\(frames * 2) ") == true, "\(name): final count")
 switch label {
 case "white":
     check(before.over.allSatisfy { $0 > 0 }, "expected V0 overshoot on both channels")

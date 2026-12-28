@@ -2,11 +2,17 @@
 
 # Build and verification
 
-[VERSION](VERSION) contains `1.3.0`. Development builds report `1.3.0-dev`. The ten commands ship together.
+[VERSION](VERSION) contains `1.4.0`. Development builds report `1.4.0-dev`. The ten commands ship together.
 
 ## Build host
 
 Use a clean committed checkout on Apple Silicon with macOS and SDK 27 or later, development tools, Git, jq, FFmpeg, ffprobe and yt-dlp. `src/` contains native processing and application integration. `packaging/` contains launchers, card operations and package layout. `distribution/` contains delivery tools.
+
+## Regression prerequisites
+
+From 1.4.0, run `bash tests/regression.sh preflight "$PWD/build/check-$(uuidgen)"` after creating `build/` to check the host alone. CI repeats these checks before regression tests. See [diagnosis and retry](tests/MANUAL.md#regression-results). An independent probe cannot certify a product.
+
+CI stores `results.jsonl`, per-target logs and `summary.json` in `evidence/regression/`. The four checks and the required suites have separate counts. Only a complete, consistent PASS advances to a verified delivery. On failure, use the private staging path printed by CI, keep its evidence and rerun `bash scripts/ci.sh` from the same clean revision after recovery. Never reuse partial results.
 
 ## Development
 
@@ -35,3 +41,5 @@ Audit paths, history, attachments, secrets, images, audio, private evidence and 
 For every official release starting at 1.3.0, complete the [private export review](distribution/README.md#export-review) with the numeric build and final bottle before the first external transfer, including source or drafts. Use the managed source push and publication commands, including on retry. Recheck current rules, verified bytes and corresponding source, then retain independent anonymous download results privately. No retroactive review, development build or ordinary CI requires a real decision.
 
 Run `bash distribution/tests/release-builder.sh` and `bash distribution/tests/release.sh` offline. They cover isolation, the version boundary, a local source push, owner approvals, missing or altered decisions, interrupted publication and anonymous comparisons. CI also checks the raw archive and bottle for private material.
+
+Starting in 1.4.0, package ten English help files and nine permission descriptions per OS language. `tests/test_language.sh` checks locale independence, rejected options and machine output. Run `bash tests/test_presentation.sh` independently to replay the display cases.

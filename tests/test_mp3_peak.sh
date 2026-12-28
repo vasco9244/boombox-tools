@@ -20,7 +20,7 @@ if printf '\000\000\000\000' | "$helper" audio-peak 0.5 2; then exit 1; fi
 mkdir silent
 media -f lavfi -i 'anullsrc=r=48000:cl=mono:d=0.5' -c:a alac silent/quiet.m4a
 (cd silent && "$bin/boombox-convert") 2>&1 | tee silent.log
-grep -Fq -- '-inf（無音） dBFS / 超過 0/24000' silent.log
+grep -Fq -- '-inf (silent) dBFS / over 0/24000' silent.log
 [[ -s silent/converted/quiet.mp3 ]]
 
 media -f lavfi -i 'color=blue:size=64x64' -frames:v 1 -c:v png cover.png
@@ -35,7 +35,7 @@ media -f lavfi -i 'sine=sample_rate=44100:duration=1:frequency=500' -ac 2 -c:a a
 
 shasum -a 256 in/*.m4a in/*.flac >sources.sha256
 (cd in && "$bin/boombox-convert") 2>&1 | tee first.log
-grep -Fxq 'SUMMARY 成功 3件 / スキップ 0件 / 失敗 0件' first.log
+grep -Fxq 'SUMMARY SAVED 3 / EXISTING 0 / EXCLUDED 0 / FAILED 0 / PENDING 0' first.log
 shasum -a 256 -c sources.sha256
 
 # Encode the original V0 independently, then inspect all decoded samples without integer clipping.
@@ -60,6 +60,6 @@ ffprobe -v error -of json -show_format in/converted/001.mp3 | jq -e '
 media -i in/converted/001.mp3 -map 0:v:0 -c:v copy -frames:v 1 -f image2pipe - | cmp - cover.png
 shasum -a 256 in/converted/*.mp3 >results.sha256
 (cd in && "$bin/boombox-convert") 2>&1 | tee retry.log
-grep -Fxq 'SUMMARY 成功 0件 / スキップ 3件 / 失敗 0件' retry.log
+grep -Fxq 'SUMMARY SAVED 0 / EXISTING 3 / EXCLUDED 0 / FAILED 0 / PENDING 0' retry.log
 shasum -a 256 -c sources.sha256 results.sha256
 echo 'PASS MP3 decoded peaks, stereo gain, unmodified V0, duration, tags, cover and SKIP'

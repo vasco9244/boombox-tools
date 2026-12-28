@@ -3,7 +3,7 @@ import Darwin
 
 // Run only our own child. Synchronize on a live control point, never on a timer
 // relative to launch. In the traversal test the earlier skipped/matched events
-// must have been sent before the recording loop reaches its first SKIP.
+// must have been sent before the recording loop reaches its first VERIFIED.
 let args = CommandLine.arguments
 let prefix = args[1], point = args[2], number = Int32(args[3])!
 let task = Process(), output = Pipe(), diagnostics = Pipe()

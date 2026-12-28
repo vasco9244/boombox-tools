@@ -13,7 +13,7 @@ import Foundation
         }
         func rejects(_ expected: String, _ body: () throws -> Void) {
             do { try body(); fatalError("Expected refusal: \(expected)") }
-            catch { precondition(error.localizedDescription.contains(expected), error.localizedDescription) }
+            catch { precondition(error.localizedDescription.localizedCaseInsensitiveContains(expected), error.localizedDescription) }
         }
         let snap = try joined(cases["full"]!)
         precondition(snap.references.count == 3 && snap.references[1].id == "FFFFFFFFFFFFFFFF")
@@ -23,8 +23,8 @@ import Foundation
         let metrics = OrphanMetrics()
         try OrphanReferences.validateCurrent(snap, mediaRoot: "/fixture", reply: light, metrics: metrics)
         precondition(metrics.samples["playlistPass"]?.calls == 2 && metrics.samples["fileColumn"]?.calls == 4)
-        rejects("変化") { try OrphanReferences.validateCurrent(snap, mediaRoot: "/different", reply: light) }
-        for (key, reason) in ["denied": "拒否", "timeout": "タイムアウト", "missing": "不完全", "failed": "取得に失敗", "changed": "変化"] {
+        rejects("changed") { try OrphanReferences.validateCurrent(snap, mediaRoot: "/different", reply: light) }
+        for (key, reason) in ["denied": "denied", "timeout": "timed out", "missing": "incomplete", "failed": "failed", "changed": "changed"] {
             rejects(reason) { _ = try joined(cases[key]!) }
         }
         let mixed = try joined(cases["mixed"]!)
@@ -32,21 +32,21 @@ import Foundation
         precondition(mixed.references[mixed.references.count - 2].id == "FFFFFFFFFFFFFFFC")
         let remote = try joined(cases["remote"]!)
         precondition(remote.references.last?.path == nil && remote.references.last?.playlistID != nil)
-        rejects("変化") { _ = try joined(cases["mismatch"]!) }
-        rejects("不完全") { _ = try joined(cases["partial"]!) }
+        rejects("changed") { _ = try joined(cases["mismatch"]!) }
+        rejects("incomplete") { _ = try joined(cases["partial"]!) }
         var reply = cases["full"] as! [String: Any]
         var groups = reply["groups"] as! [[String: Any]]
         var rows = groups[0]["rows"] as! [[String: Any]]
         rows[0]["id"] = "00000000000000AB"
         groups[0]["rows"] = rows
         reply["groups"] = groups
-        rejects("共通") { _ = try joined(reply) }
+        rejects("common") { _ = try joined(reply) }
         groups[0]["rows"] = []
         groups[0]["count"] = 0
         reply["groups"] = groups
-        rejects("不完全") { _ = try joined(reply) }
-        rejects("不完全") { _ = try joined(["status":"ok", "groups":[]]) }
-        rejects("異なり") {
+        rejects("incomplete") { _ = try joined(reply) }
+        rejects("incomplete") { _ = try joined(["status":"ok", "groups":[]]) }
+        rejects("differ") {
             _ = try OrphanReferences.root(api: url.deletingLastPathComponent(), configured: url.deletingLastPathComponent().deletingLastPathComponent().absoluteString)
         }
         print("PASS API and JXA origins, high-bit IDs, partial reads, permission, timeout, instability and library mismatch")

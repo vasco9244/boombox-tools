@@ -32,16 +32,16 @@ boombox-export --dry-run --playlist "Mix"
 
 Select a single Music track before info. The text table wraps long titles, shows order, playback time, original rate, depth, sample type and action. The totals are full duration and time for recordable portions only. Unknown fields are independent. A decoder’s floating representation, output device or lossless category cannot establish source depth. TSV includes IDs and reasons. Unknown JSON fields can be null. No playback is needed to list tracks.
 
-Use `--list` for candidates or select by persistent ID. The displayed list count precedes reconciliation. Same-name selections need an explicit candidate or ID outside a terminal. Playlists retain library order and repeated IDs. Album checks compare the selected library ID with current Music membership and metadata including compilation, disc, track and location. Confirmed absent IDs alone can be omitted. Uncertain membership, failed queries or extra tracks stop the job. Within an album sort disc then track. If all disc numbers are absent, use track number. Missing tracks, mixed set and unset discs and real duplicate positions stop.
+Use `boombox-tracks --list` for candidates or select by persistent ID. The displayed list count precedes reconciliation. Same-name selections need an explicit candidate or ID outside a terminal. Playlists retain library order and repeated IDs. Album checks compare the selected library ID with current Music membership and metadata including compilation, disc, track and location. Confirmed absent IDs alone can be omitted. Uncertain membership, failed queries or extra tracks stop the job. Within an album sort disc then track. If all disc numbers are absent, use track number. Missing tracks, mixed set and unset discs and real duplicate positions stop.
 
-Put options before a name. Provide a trailing destination or `--output PATH` once. Without a destination files go directly in the current directory. To group collections use
+Put options before a name. Specify a destination with `--output PATH` once. Without a destination files go directly in the current directory. To group collections use
 
 ```bash
 boombox-export --collection-folder --output "$parent" --album-id "$album_id"
 boombox-record --collection-folder --output "$parent" --album-id "$album_id"
 ```
 
-Choose the same parent and grouping each time. Check the printed directory. Separators and Unicode line breaks are made safe in filenames. New output never clears previous work. Keep numbered songs with playlist-order-*.json, export-log-*.tsv and any per-track trim logs. When a partial playlist still has tracks to export, verified copies with the same names are skipped. Repeating an export with no new copies still reports name conflicts. On the first export, unrelated name conflicts fail individually. During a playlist continuation, an unmatched numbered track stops the export before any new copies. Whole files are copied when no range is set. FFmpeg stream-copy trims configured ranges at packet boundaries, without silence detection. Empty output and unsupported trims fail. FLAC is supported whole only. Protected and .movpkg files are skipped. Missing pictures are sought on the same track. JPEG remains intact and PNG/WebP become JPEG on white. A warning alone keeps audio. Changed staged files cannot become completed outputs. Repeat in a fresh directory if a cover needs repair.
+Choose the same parent and grouping each time. Check the path printed after `INFO Destination`. Separators and Unicode line breaks are made safe in filenames. New output never clears previous work. Keep numbered songs with playlist-order-*.json, export-log-*.tsv and any per-track trim logs. When a partial playlist still has tracks to export, verified copies with the same names are skipped. Repeating an export with no new copies still reports name conflicts. On the first export, unrelated name conflicts fail individually. During a playlist continuation, an unmatched numbered track stops the export before any new copies. Whole files are copied when no range is set. FFmpeg stream-copy trims configured ranges at packet boundaries, without silence detection. Empty output and unsupported trims fail. FLAC is supported whole only. Protected and .movpkg files are skipped. Missing pictures are sought on the same track. JPEG remains intact and PNG/WebP become JPEG on white. A warning alone keeps audio. Changed staged files cannot become completed outputs. Repeat in a fresh directory if a cover needs repair.
 
 ### Take a playlist with you as one album
 
@@ -69,12 +69,11 @@ See [verified occurrences and recovery](PLAYLIST-SPEC.md).
 
 ## Record playback
 
-If a run stops, read the final summary even in quiet mode. Keep the audio, hidden work directory, log and session together. After addressing the cause, use `boombox-record --dry-run --resume "$session"` to preview the remaining tracks. This preview cannot guarantee that playback bounds or audio will be valid at recording time. Use the original input mode with `--resume` for full tracks. To repeat a sample, run the original `--test` or `--seconds` command again. A failed sample never counts as a completed track.
+Use the JSON path printed after `INFO Path for --resume` as the value of `session`. If a run stops, read the final summary even in quiet mode. Keep the audio, hidden work directory, log and session together. After addressing the cause, use `boombox-record --dry-run --resume "$session"` to preview the remaining tracks. This preview cannot guarantee that playback bounds or audio will be valid at recording time. Use `--resume` for full tracks. To repeat a sample, run the original `--test` or `--seconds` command again. A failed sample never counts as a completed track.
 
 If direct recording stops, check the numbered capture section in `record-details-*.log` and the corresponding TSV row. A gap larger than two frames in either direction stops the take. Frames received without a timestamp count towards the next expected position. A gap entirely outside the timestamped interval may be undetectable. The log alone cannot identify the device or application responsible.
 
 ```bash
-boombox-record --devices
 boombox-record --dry-run --playlist "Mix"
 boombox-record --test --playlist "Mix"
 boombox-record --playlist "Mix"
@@ -82,11 +81,11 @@ boombox-record --dry-run --resume "$session"
 boombox-record --resume "$session"
 ```
 
-Use eligible tracks identified by library protection, .m4p or confirmed local protected .movpkg. Unknown package protection is skipped. Check direct capture first. It targets Music alone. Select `--blackhole` or `--device NAME` for a virtual input. Silence other applications. With `--soundsource` manually route only Music to BlackHole and undo that routing afterwards. Avoid operating Music during recording. Use low volume for listening checks.
+Use eligible tracks identified by library protection, .m4p or confirmed local protected .movpkg. Unknown package protection is skipped. Capture targets Music only. If unavailable, recording stops. Avoid operating Music during recording. Use low volume for listening checks.
 
 `--test` records about ten seconds of one eligible track. `--from N` preserves original numbering. `--limit N` caps eligible tracks and `--seconds N` creates short samples. Before Play compare start, stop and total in milliseconds. Zero end means track end. A failed check stops that song. Only out-of-range audio is attenuated across all channels. Full ALAC sample verification precedes completion. A collision stops recording. Check peak, gain and verification in the detailed log.
 
-Full recordings go directly in the output directory. Samples and unfinished audio stay in hidden work folders. Preserve record-log-*.tsv, record-details-*.log, `record-session-<ID>.json`, output files and hidden records. Use the exact format 3 session path above. Other formats are refused. Resume verifies completed tracks and pending saves before recording the remainder. Samples need full recording. Ctrl+C requests a stop. Wait for capture teardown and settings restoration. A restoration failure is reported even when files are safe. Check routing and Music settings before retrying.
+Full recordings go directly in the output directory. Samples and unfinished audio stay in hidden work folders. Preserve record-log-*.tsv, record-details-*.log, `record-session-<ID>.json`, output files and hidden records. Use the exact format 3 session path above. Other formats are refused. Resume verifies completed tracks and pending saves before recording the remainder. Samples need full recording. Ctrl+C requests a stop. Wait for capture teardown and settings restoration. A restoration failure is reported even when files are safe. Check Music settings before retrying.
 
 ## Import video audio
 
@@ -110,6 +109,6 @@ Provide the actual media directory. Only this library and its playlists are chec
 
 ### Check the chosen collection and medium
 
-For duplicate names, use `boombox-tracks --list` and pass `--playlist-id ID` or `--album-id ID` to both producers. Confirm the order first. A successful title match alone cannot establish album membership. To deliver AAC use `boombox-convert --dry-run --aac` before actual conversion. Keep the same profile for write preview. Recheck previously converted tracks in the output directory.
+For duplicate names, use `boombox-tracks --list` and pass `--playlist-id ID` or `--album-id ID` to both producers. Confirm the order first. A successful title match alone cannot establish album membership. To deliver AAC use `boombox-convert --dry-run --format aac` before actual conversion. Keep the same profile for write preview. Recheck previously converted tracks in the output directory.
 
 For `boombox-orphans --trash --batch` the two snapshots bracket the moves. Never edit or register tracks during the batch. A reference added in between may be found after the referenced file has already moved. Use strict mode when in doubt and consult the private journal before attempting recovery.
