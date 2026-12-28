@@ -1,14 +1,14 @@
 class BoomboxTools < Formula
   desc "Prepare music and write audio to removable media for boomboxes"
   homepage "https://github.com/vasco9244/boombox-tools"
-  url "https://github.com/vasco9244/boombox-tools/releases/download/boombox-tools-v1.3.0/boombox-tools-1.3.0-arm64.tar.gz"
-  version "1.3.0"
-  sha256 "bedaaf3452a73e7b96da67872513ca1e6019738de548dc4808173aee31cea940"
+  url "https://github.com/vasco9244/boombox-tools/releases/download/boombox-tools-v1.4.0/boombox-tools-1.4.0-arm64.tar.gz"
+  version "1.4.0"
+  sha256 "8b20e451c7d950cd74d3f7d30ea0ef69a023c42fc88002cdab54595d67699a80"
   license "GPL-3.0-or-later"
-  # Verified source commit: 578d3c286a0e5da43ef8c85ddae8066ec62a9a17
+  # Verified source commit: 1c41b723ddca20c34756abf00f4c0dd5d3a0f7af
   bottle do
-    root_url "https://github.com/vasco9244/boombox-tools/releases/download/boombox-tools-v1.3.0"
-    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "5f6b4699031802394580404a25dff2ac5f0450204eaa5ea0a4d627fbb30687f3"
+    root_url "https://github.com/vasco9244/boombox-tools/releases/download/boombox-tools-v1.4.0"
+    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "040073585777bcc7db3e1c2eb0e5c2312746f1624a9bd4bff012fa9cb1b38837"
   end
   depends_on arch: :arm64
   depends_on macos: :golden_gate
@@ -31,7 +31,7 @@ class BoomboxTools < Formula
     ]
     assert_equal commands.sort, bin.children.map { |entry| entry.basename.to_s }.sort
     commands.each do |command|
-      assert_equal "#{command} 1.3.0 (578d3c286a0e5da43ef8c85ddae8066ec62a9a17)", shell_output("#{bin}/#{command} --version").strip
+      assert_equal "#{command} 1.4.0 (1c41b723ddca20c34756abf00f4c0dd5d3a0f7af)", shell_output("#{bin}/#{command} --version").strip
     end
     system bin/"boombox-tracks", "--self-test"
     ENV["XDG_CONFIG_HOME"] = (testpath/"settings").to_s
