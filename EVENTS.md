@@ -15,7 +15,7 @@ Prefix names with `boombox-`. Each command supports help and version. Only the o
 | tracks | selection | One collection. No --list or --format. Library and Music reconciliation, ffprobe where needed, no playback. |
 | config | list, show, resolve, validate, check-medium | Read only. Only medium checks require diskutil. Registration and edits stay interactive. |
 | export | plan, export | Music verification, FFmpeg/ffprobe. Saves order, logs and audio on execution. |
-| record | plan, test, record, resume | Tests really capture. Check playback access and audio route. |
+| record | plan, test, record, resume | Capture audio directly from Music only. The test plays and records a sample. Music settings are restored when possible. |
 | convert | plan, convert | Source and temporary staging access required even for preview. |
 | writesd | plan | Requires --dry-run. No authorization, deletion or copying through events. |
 
@@ -25,6 +25,7 @@ info reads a selected track. Both imports may change Music and video imports may
 
 Place `--events` first, optionally adjacent to common display flags. Use separate arguments. For profile resolution prefer explicit `--for convert` or `--for writesd`. Without it, medium or order implies writing, otherwise conversion. Validate a profile before saving with `--validate NAME [--editing OLD | --duplicate OLD] JSON`. Treat existing names and device identifiers as part of the operation. Do not invent identifiers or silently replace unavailable defaults.
 
+If a saved profile name starts with `--`, `boombox-config --events --list` and `--events --show` report `config.name` and exit 2 without changing the file. Back up `config.json`, correct the name in `profiles` and update any matching `default_profile` before retrying.
 
 ```sh
 boombox-tracks --events --playlist "Mix"
@@ -70,7 +71,7 @@ Drain stdout and stderr concurrently. Split bytes at LF before decoding UTF-8 wi
 
 ```jsonl
 {"command":"boombox-config","data":{"display_key":"started.validate","operation":"validate"},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":1,"type":"started"}
-{"command":"boombox-config","data":{"code":"config.name","details":{},"display_key":"error.config.name","message":"[config.name] 名前を確認してください","retryable":false},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":2,"type":"error"}
+{"command":"boombox-config","data":{"code":"config.name","details":{},"display_key":"error.config.name","message":"[config.name] Check the name.","retryable":false},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":2,"type":"error"}
 {"command":"boombox-config","data":{"artifacts":[],"counts":{},"display_key":"result.config.name","effects":[],"exit_code":2,"reason":"config.name","status":"failed","summary":{}},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":3,"type":"result"}
 ```
 

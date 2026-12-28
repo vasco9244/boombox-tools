@@ -24,9 +24,11 @@ Average AAC rate depends on music and channel count. Retain 44.1 and 48 kHz for 
 
 Output mirrors relative directories under `converted/`. Same basenames in separate folders remain distinct. Existing regular destinations are skipped without revalidation. Two inputs mapping to one new name conflict, even with different extensions. Avoid aliases, links and unsupported filesystem names. Keep inputs stationary through staging, decoding, peak retries and exclusive save. A replaced file or parent, nonregular target, read failure or collision cannot authorize overwrite. Check failed items before repeating. Preview cannot guarantee the final encode or free space at save time. Conversion skips top-level `converted/`, hidden items and links. Check for old output under `work/` in the preview. It is eligible input.
 
+The final `SUMMARY` counts `SAVED`, `EXISTING`, `EXCLUDED`, `FAILED` and `PENDING` tracks across the tree. If a track was interrupted, check `INTERRUPTED` separately.
+
 ### Peak checks
 
-Check packet boundaries and declared M4A data extents through the last fragment. Decode lossy output end to end with FFmpeg mp3float or aac. Count floating samples over absolute 1 across all channels. This is a decoded sample test, not a true-peak or loudness guarantee. Original passthrough files get warnings only and remain byte-identical.
+Check packet boundaries and declared M4A data extents through the last fragment. Decode lossy output end to end with FFmpeg mp3float or aac. In normal or verbose output, `over` shows the number of samples whose absolute value exceeds 1 and the total across all channels. This is a decoded sample test, not a true-peak or loudness guarantee. Original passthrough files get warnings only and remain byte-identical.
 
 For new encodes with overshoots, re-encode from source using the same attenuation on all channels and successive margins of 0.1, 0.3 and 0.5 dB. Stop after four attempts including the initial encode. Empty or nonfinite data, decoder errors, changed length or unexpected silence prevent save. AAC frame counts, playback extent and decoded samples must agree. Compare to source count when rates match. For rate conversion allow only floor or ceiling of the scaled length. Other tracks can continue. Any failure produces exit 1. Use verbose output to diagnose a track. Exclusion due to known incompatibility is distinct from failed verification.
 

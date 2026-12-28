@@ -15,7 +15,7 @@
 | tracks | アルバム・プレイリスト、一覧、曲順・処理予定。text、曲のTSV、単一JSON | selection（選曲1件のみ） | ライブラリ、ミュージック照合、形式検査にffprobe等。通常の同名候補は選択。再生なし |
 | config | 機器設定。一覧、表示JSON、設定ファイル | list / show / resolve / validate / check-medium | 照会は読み取りのみ。媒体確認時だけdiskutil。設定保存・標準指定・媒体登録は従来のCLI。登録は対話、媒体消去の承認とは別 |
 | export | 選曲と保存先。予定、音源、ログ、曲順、プレイリスト | plan / export | ライブラリ、ミュージック照合、FFmpeg・ffprobe。通常の同名候補は選択。実行時にファイル作成 |
-| record | 選曲・保存先か再開JSON。予定、音源、セッション、ログ、プレイリスト | plan / test / record / resume | ライブラリ、Apple Events、FFmpeg、音声キャプチャまたは入力。機器一覧は通常のみ。試しも再生・録音あり。設定変更後に復元を試みる |
+| record | 選曲・保存先か再開JSON。予定、音源、セッション、ログ、プレイリスト | plan / test / record / resume | ライブラリ、Apple Events、FFmpeg。「ミュージック」の再生音だけを直接録音する。試し録音でも再生・録音し、変更した設定の復元を試みる |
 | convert | 現在のフォルダ、形式・条件。予定または converted/ と集計 | plan / convert | FFmpeg・ffprobe。対話なし。媒体不要。本実行は新規保存 |
 | writesd | 現在のフォルダ・接続媒体。計画または消去・コピー | plan のみ | ffprobe、diskutil、hdiutil。計画は非破壊。実書き込みは通常のTTYでラベル確認が必要 |
 | info | ミュージックの選択1曲からテキスト | なし | Apple Events。変更なし。取得分を表示、部分失敗・応答欠落は非0 |
@@ -23,7 +23,7 @@
 | import-ytdlp | URL、予定・取得結果、任意のリスト | なし | Apple Events、yt-dlp、FFmpeg・ffprobe。予定でもサイト照会あり。任意のブラウザ認証に許可が必要な場合あり。本実行は取得・登録 |
 | orphans | メディアフォルダ。診断と私有ログ | なし | ライブラリ、Apple Events。通常もログ作成。ゴミ箱移動はTTY選択・承認のみ |
 
-ミュージック自身のクラウド同期や再生に伴う通信はアプリの設定に従う。取り込みやURLの自動照会は行わない。フルの英語表示やGUIは含まない。
+ミュージック自身のクラウド同期や再生に伴う通信はアプリの設定に従う。取り込みやURLの自動照会は行わない。CLIの案内は英語で表示する。GUIは含まない。
 
 ## 呼び出し
 
@@ -46,7 +46,7 @@ boombox-convert --events --dry-run --format aac
 
 照会では `--resolve` の直後に対象を明示し、対応するコマンドと同じ引数（計画なら `--dry-run` も）を渡す。応答の `resolution_target` で照合する。指定省略時は convert、媒体名や順序のオプションがある場合だけ writesd とする。変換目標192 kbpsに一時上限128 kbpsを指定すると変換は config.invalid。書き込みでは継承した圧縮目標を外し、転送する実ファイルに上限を適用する。照会では設定も媒体も変更しない。
 
-新しい名前は `--` で始められない。既存の該当名は一覧・表示で確認できる。明示的な `--profile` の値として解釈しない。
+保存済みのプロファイル名が `--` で始まると、`boombox-config --events --list` と `--events --show` は `config.name` を返して終了する（終了コード2）。設定ファイルは変更しない。`config.json` をバックアップして `profiles` 内の名前を修正し、`default_profile` がその名前を参照していれば併せて直してから再実行する。
 
 新規は `--validate 名前 JSON`。JSONの直前に `--editing 元名` または `--duplicate 元名` を入れると、編集・複製案（selection=draft）を検査する。編集時だけ自分の名前を重複から外し、同じ媒体名なら元の登録を保持。複製・媒体変更・外部入力のUUIDは登録に使わない。名前、重複、媒体名の不備は config.name、config.duplicate、config.volume。registered は登録の有無。medium_status は unregistered / unchecked、明示的な `--check-medium [--profile 名前]` の照合で matched / mismatch。取得エラーなら接続・登録を確認する。保存・削除・初期化・登録は逐次操作に含めない。
 
@@ -96,6 +96,6 @@ boombox-convert --events --dry-run --format aac
 
 ```jsonl
 {"command":"boombox-config","data":{"display_key":"started.validate","operation":"validate"},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":1,"type":"started"}
-{"command":"boombox-config","data":{"code":"config.name","details":{},"display_key":"error.config.name","message":"[config.name] 名前を確認してください","retryable":false},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":2,"type":"error"}
+{"command":"boombox-config","data":{"code":"config.name","details":{},"display_key":"error.config.name","message":"[config.name] Check the name.","retryable":false},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":2,"type":"error"}
 {"command":"boombox-config","data":{"artifacts":[],"counts":{},"display_key":"result.config.name","effects":[],"exit_code":2,"reason":"config.name","status":"failed","summary":{}},"run_id":"00000000-0000-4000-8000-000000000002","schema_version":"2.0","seq":3,"type":"result"}
 ```

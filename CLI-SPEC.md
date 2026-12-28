@@ -8,7 +8,7 @@ Run any installed command with `--help`, `--version` or `--capabilities` alone. 
 | --- | --- |
 | `boombox-tracks` | Select a named album or playlist, `--list` candidates, or request text, TSV or JSON. No playback. |
 | `boombox-export` | Preview, copy or trim eligible files to the chosen directory. Saves order and result logs. |
-| `boombox-record` | Inspect devices, preview or capture eligible tracks. Explicit tests really record. Keep sessions for resume. |
+| `boombox-record` | Preview eligible tracks with `--dry-run`. Record audio directly from Music only. `--test` plays and records a sample. Keep the session for `--resume`. |
 | `boombox-info` | Read exactly one track selected in Music. No arguments. |
 | `boombox-import-file` | Inspect the current directory only. Preview before registering eligible files. |
 | `boombox-import-ytdlp` | One video URL. Even previews may request network metadata. |
@@ -38,7 +38,9 @@ Run `boombox-config` and choose artist to set `playlist_album_artist` interactiv
 
 The UTF-8 file is `~/.config/boombox-tools/config.json`, with absolute `XDG_CONFIG_HOME` overriding `~/.config`. Limit 1 MiB. `--path` locates it. No creation until save. `--list` lists names, `--show [NAME]` displays a profile. `--new NAME` and `--edit NAME` ask before saving. The first becomes default. `--use NAME` switches, `--delete NAME` confirms deletion. Keep a backup before `--reset` and type RESET only to clear all settings. Back up damaged files before recovery.
 
-`--export FILE` creates a new JSON file including personal settings. Protect it. `--import FILE` adds profiles, refuses duplicates, leaves personal preferences local and drops transferred media identifiers. Confirm `--register NAME` with REGISTER to store volume_uuid and available disk_uuid. Erasure requires fresh authorization. New names beginning with -- are rejected. Existing names stay visible.
+`--export FILE` creates a new JSON file including personal settings. Protect it. `--import FILE` adds profiles, refuses duplicates, leaves personal preferences local and drops transferred media identifiers. Confirm `--register NAME` with REGISTER to store volume_uuid and available disk_uuid. Erasure requires fresh authorization.
+
+Profile names cannot start with `--`. If a saved name does, `boombox-config --list` and `--show` stop with `config.name` (exit 1) and leave the file unchanged. Back up `config.json`, rename the key in `profiles` and update `default_profile` if it refers to that name. Then retry.
 
 ```json
 {"schema_version":1,"playlist_album_artist":"DJ Mix","default_profile":"HiRes","profiles":{"HiRes":{"format":"flac","passthrough":["aac","mp3"],"max_sample_rate":96000,"max_bit_depth":24,"volume":"MUSIC","order":"ascending","layout":"preserve"}}}
@@ -48,7 +50,7 @@ An empty default_profile selects built-ins. Overlay default or explicit `--profi
 
 | Key | Contract |
 | --- | --- |
-| format | One `--format` or shorthand. mp3 default, aac, flac, alac. |
+| format | Specify at most one of `--format mp3` (built-in default), `--format aac`, `--format flac` or `--format alac`. |
 | passthrough | Extra copy formats, initially empty. `--passthrough aac,mp3` or none. |
 | copy_only | Boolean, default false. `--copy-only` permits all compatible originals within limits. No downmix or new encode settings. |
 | quality, bitrate | MP3 V0 or CBR 32/40/48/56/64/80/96/112/128/160/192/224/256/320 kbps. New AAC target 256 kbps. |

@@ -117,7 +117,7 @@ bash tests/test_event_media.sh
 - ライブラリの保護フラグが偽の保護付きローカル `.movpkg` がある場合、そのプレイリストで`boombox-export` と `boombox-record`の `--dry-run` を実行する。同じ番号が書き出しでは `EXCLUDED (DRM protected)`、録音では `PENDING` になり、前後の曲番号が保たれることを確認する。結果には曲名や個人のパスを含めない。
 - 別ターミナルで録音を起動し、先行録音を妨げずERRORになることを確認。
 - 混在する3曲以上のプレイリストを用意し、同じ空フォルダから`boombox-export` と `boombox-record`を順に実行する。完成音源が元の番号で直下に各1件あり、書き出し・録音の結果と再開用JSONを同じ階層で確認できること、`boombox-convert` の実行が1回で済むことを確かめる。変換処理では、フォルダ以下のM4A・FLACから元の階層と番号を保って `converted/` 以下にMP3が作られることを確認する。変換したMP3は `converted` をコピー元としてSDへ書き込み、昇順のコピー順と実機の再生順が曲順に一致することを確かめる。元からMP3の曲は元を残して無変換でコピーされる。実媒体の消去・書き込みには個別の承認が必要。合成音源の製品単体試験は `bash tests/test_flat_output.sh`。インストールした10コマンドを使った試験は、[配布試験](../distribution/README.ja.md) の `--installed` で実施する。
-- `boombox-record` の通常録音をCtrl+Cで中断し、端末の `INFO --resume の指定先` に出た `record-session-<実行ID>.json` を `--dry-run --resume`、続いて `--resume` に渡す。完成品の照合と、対象曲の未完了ファイルがあれば隠し作業フォルダ内の `recovery/` への退避を確認する。
+- `boombox-record` の通常録音をCtrl+Cで中断し、端末の `INFO Path for --resume` に出た `record-session-<実行ID>.json` を `--dry-run --resume`、続いて `--resume` に渡す。完成品の照合と、対象曲の未完了ファイルがあれば隠し作業フォルダ内の `recovery/` への退避を確認する。
 - 試し録音は `録音用の隠しフォルダ` にM4A、指定した出力先直下にJSONが作られることを確認する。そのJSONで再開し、同じ対象を全長で録り直した完成音源が出力先直下に入ることを確認する。
 - 曲順変更・完成ファイル変更時は再開が止まることを確認（テスト用プレイリスト・コピーした録音で行う）。
 - Musicで1曲選択して `boombox-info` を実行する。空欄と実際の取得失敗の区別を確認。

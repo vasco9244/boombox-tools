@@ -15,7 +15,7 @@
 | `boombox-tracks` | `--list` でコレクションを表示します。曲一覧の形式は `--format text`、`tsv`、`json` です。 |
 | `boombox-info` | 「ミュージック」で選択した1曲を読み取ります。引数は不要です。 |
 | `boombox-export` | 対象を選び、コピー可能な音源を曲順に書き出します。`--dry-run` で判定を確認できます。 |
-| `boombox-record` | 録音対象の曲を再生し、音声を取り込みます。`--dry-run` は判定のみ、`--test` は実際に再生・録音します。 |
+| `boombox-record` | 「ミュージック」の再生音だけを直接録音します。`--dry-run` は判定のみ、`--test` は実際に再生・録音します。 |
 | `boombox-config` | 個人用の機器設定を表示・管理します。引数なしで対話します。 |
 | `boombox-convert` | M4A（AAC・ALAC）、FLAC、MP3を調べ、指定形式へ変換または無変換で保存します。 |
 | `boombox-writesd` | 条件に合う音源を昇順、降順、全曲シャッフルのいずれかでコピーします。対象のカードと計画を照合し、ラベル入力後だけ消去を開始します。 |
@@ -54,7 +54,7 @@
 {"schema_version":1,"default_profile":"HiRes","profiles":{"HiRes":{"format":"flac","passthrough":["aac","mp3"],"max_sample_rate":96000,"max_bit_depth":24,"volume":"MUSIC","order":"ascending","layout":"preserve"}}}
 ```
 
-新規作成・取り込み・新しい名前の検証では `--` で始まる名前を拒否します。以前の該当名は一覧や表示で確認でき、自動変更しません。`--profile` に指定できる名前を使ってください。
+プロファイル名の先頭に `--` は使えません。保存済みの名前に該当するものがあると、`boombox-config --list` と `--show` は `config.name` で停止します（終了コード1）。設定ファイルは変更されません。`config.json` をバックアップし、`profiles` 内の名前を修正してください。`default_profile` がその名前を参照していれば、同じ名前に直してから再実行します。
 
 `boombox-config --events --resolve --for convert` または `--for writesd` の後に今回の条件を付けると、それぞれの実行時と同じ規則で検査します。対象の省略時や進捗・停止・保存先の判定範囲は[連携仕様](EVENTS.ja.md)を参照してください。
 
