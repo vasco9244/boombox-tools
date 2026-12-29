@@ -97,7 +97,7 @@ final class Output {
                 let token = hash + ":" + stamp
                 if let first = expected[row.ordinal],first != token { throw Failure(message:"Changed source.") }
                 expected[row.ordinal] = token
-                let action = try Conversion(spec,profile)
+                let action = try Conversion(spec,profile,track:row.track)
                 var parts = [String]()
                 if !flat {
                     let artist = playlist ? settings.artist : collection.albumArtist ?? collection.artist
@@ -140,6 +140,10 @@ final class Output {
                         // Old receipts and byte-identical takes can both contain stale tags.
                         if let album = RecordedAlbum(row,recorded:record["action"] as? String == "reuse") {
                             do { try album.verify(dest) }
+                            catch { record["state"] = "conflict"; throw error }
+                        }
+                        if let registration = action.registration {
+                            do { try registration.verify(inspect(dest)) }
                             catch { record["state"] = "conflict"; throw error }
                         }
                         let exact = !playlist && action.copy && !row.track.needsTrim && found == hash

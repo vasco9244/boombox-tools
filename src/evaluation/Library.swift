@@ -160,7 +160,13 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
             title:a["title"],artist:a["artist"],album:a["album"],best:a["best"] != nil,dryRun:a.dry)
         #if EVALUATION_FIXTURES
         let extract: (String)throws->Object = { _ in try jsonObject(Data(contentsOf:fixtureRoot().appendingPathComponent("video.json"))) }
-        let download: (Object,Object,URL)throws->VideoDownloadResult = { _,_,_ in throw invalid("No network in fixtures.") }
+        let download: (Object,Object,URL)throws->VideoDownloadResult = { _,format,_ in
+            let input = try fixtureRoot().appendingPathComponent("video.m4a")
+            guard try entryInfo(input).map({ $0.st_mode & S_IFMT == S_IFREG }) == true else {
+                throw invalid("No network in fixtures.")
+            }
+            return VideoDownloadResult(audio:input,thumbnail:nil,codec:format["acodec"] as? String)
+        }
         #else
         let downloader = VideoDownload(configFile:nil,cookiesFromBrowser:opts.cookiesFromBrowser,
             executable:try executable("yt-dlp"),ffmpeg:ffmpeg,run:{ exe,args,dir,data in

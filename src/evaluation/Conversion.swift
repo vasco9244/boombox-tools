@@ -3,6 +3,8 @@ import Darwin
 
 struct AudioSpec {
     let codec:String, rate:Int, bits:Int, channels:Int, kbps:Int
+    // Not part of the JSON/audio contract.
+    var comment = ""
     var ext:String { ["aac","alac"].contains(codec) ? "m4a" : codec }
     var data:Object { ["codec":codec,"sample_rate":rate,"bit_depth":json(bits > 0 ? bits : nil),
                        "channels":channels,"bitrate_kbps":json(kbps > 0 ? kbps : nil)] }
@@ -31,7 +33,11 @@ func inspect(_ file:URL) throws -> AudioSpec {
     }
     let depth = Int(audio["bits_per_raw_sample"] as? String ?? "") ?? audio["bits_per_sample"] as? Int ?? 0
     let bits = Int(audio["bit_rate"] as? String ?? format["bit_rate"] as? String ?? "") ?? 0
-    return AudioSpec(codec:codec,rate:rate,bits:depth,channels:channels,kbps:bits/1000 + (bits%1000 > 0 ? 1 : 0))
+    let tags = format["tags"] as? [String:String] ?? [:]
+    let comments = tags.filter { $0.key.lowercased() == "comment" }
+    guard comments.count <= 1 else { throw Failure(message:"Ambiguous audio comments.",code:"output.tags") }
+    return AudioSpec(codec:codec,rate:rate,bits:depth,channels:channels,kbps:bits/1000 + (bits%1000 > 0 ? 1 : 0),
+                     comment:comments.first?.value ?? "")
 }
 
 // A take belongs to the recording cache. Album metadata belongs to the
@@ -60,10 +66,56 @@ struct RecordedAlbum {
     }
 }
 
+// Import uses a final hash line for files and a whole-comment ID for URLs.
+// Never search for arbitrary substrings. Only consume one registration marker.
+struct RegistrationComment {
+    let user:String
+    init?(_ text:String, track:Track) {
+        guard let path = track.location else { return nil }
+        let dir = path.deletingLastPathComponent()
+        let group = UUID(uuidString:dir.lastPathComponent) == nil ? "" : dir.deletingLastPathComponent().lastPathComponent
+        let music = track.mediaItem?.comments
+        let last = text.lastIndex { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
+        let marker = last.map { String(text[text.index(after:$0)...]) } ?? text
+        let prefix = "boombox-tools:file:"
+        if marker.hasPrefix(prefix) {
+            let hash = marker.dropFirst(prefix.count)
+            guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  group == "File Imports" || music?.components(separatedBy:.newlines).last == marker else { return nil }
+            user = last.map { String(text[..<$0]) } ?? ""
+        } else {
+            guard group == "YouTube Imports" || music == text,
+                  !text.contains(where:{ $0.isNewline }) else { return nil }
+            let fields = text.split(separator:":",maxSplits:2,omittingEmptySubsequences:false)
+            guard fields.count == 3, fields[0] == "boombox-tools", fields[1] != "file",
+                  !fields[1].isEmpty, fields[1].lowercased() == fields[1], !fields[2].isEmpty else { return nil }
+            user = ""
+        }
+    }
+    func verify(_ spec:AudioSpec) throws {
+        guard user.utf8.elementsEqual(spec.comment.utf8) else {
+            throw Failure(message:"Output comment does not match the user comment.",code:"output.tags")
+        }
+    }
+
+    // Trimmed M4A playlists restore the original ilst after stream copy.
+    // Substitute the public comment in that in-memory snapshot as well.
+    func cleanItems(_ input:URL) throws -> Data {
+        let bytes = try Data(contentsOf:input, options:.mappedIfSafe)
+        let key = Data([169,99,109,116]) // ©cmt
+        let value = Data([0,0,0,1,0,0,0,0]) + Data(user.utf8)
+        guard let movie = try Cover.movie(bytes,{ _ in throw Cover.Issue.invalid },fields:[key:value]),
+              let items = try Cover.movieMetadata(movie).items else { throw Cover.Issue.invalid }
+        return movie.subdata(in:items)
+    }
+}
+
 struct Conversion {
     let source:AudioSpec, target:AudioSpec, reasons:[String]
     var copy:Bool { reasons.isEmpty }
-    init(_ original:AudioSpec,_ profile:Profile) throws {
+    let registration:RegistrationComment?
+    init(_ original:AudioSpec,_ profile:Profile,track:Track) throws {
+        registration = RegistrationComment(original.comment,track:track)
         source = original
         reasons = original.violations(profile)
         if reasons.isEmpty { target = original; return }
@@ -102,9 +154,9 @@ struct Conversion {
         let trim = t.needsTrim && !recorded
         let ffmpeg = try executable("ffmpeg")
         let preserve = trim && copy && ["m4a","alac","mp4"].contains(input.pathExtension.lowercased()) && row.collection.kind == .playlist
-        let original = preserve ? try Compilation(album:row.collection.name,artist:artist,count:total).checkLayout(input,preserveItems:true) : nil
+        let original = preserve ? try registration?.cleanItems(input) ?? Compilation(album:row.collection.name,artist:artist,count:total).checkLayout(input,preserveItems:true) : nil
         let album = RecordedAlbum(row,recorded:recorded)
-        if copy && !trim && album == nil && input.pathExtension.lowercased() == target.ext {
+        if copy && !trim && album == nil && registration == nil && input.pathExtension.lowercased() == target.ext {
             try fm.copyItem(at:input,to:output)
         } else {
             var args = ["-nostdin","-n","-v","error","-xerror"]
@@ -112,6 +164,7 @@ struct Conversion {
             args += ["-i",input.path]
             if trim { args += ["-t",String(row.bounds.duration)] }
             args += ["-map","0:a:0","-map","0:v?","-map_metadata","0","-c:v","copy"]
+            if let registration { args += ["-metadata","comment="+registration.user] }
             if let album {
                 for (key,value) in album.fields.sorted(by:{ $0.key < $1.key }) {
                     args += ["-metadata",key+"="+value]
@@ -141,6 +194,7 @@ struct Conversion {
         }
         try album?.verify(output)
         let actual = try inspect(output)
+        try registration?.verify(actual)
         guard actual.codec == target.codec, actual.rate == target.rate, actual.channels == target.channels,
               actual.violations(profile).isEmpty, target.bits == 0 || target.bits == actual.bits || copy else {
             throw Failure(message:"Output exceeds device limits.",code:"conversion.verify")

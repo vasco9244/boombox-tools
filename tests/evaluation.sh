@@ -161,7 +161,23 @@ ok stale_and_conflict
 run high config profile Hi '{"formats":["mp3","flac","alac"],"preferred":"flac","limits":{"alac":{"max_sample_rate":48000,"max_bit_depth":16},"flac":{"max_sample_rate":48000,"max_bit_depth":16}}}'
 run albums write --album-id 11 --album-id 15 --profile Hi --output alt
 assert albums '.items|map(.operation)==["copy","convert","copy"] and .[1].output_audio.bit_depth==16 and .[1].output_audio.sample_rate==48000'
-cmp "$(jq -r '.[1].location' music/registered.json)" 'alt/DJ - Album/001 Two.mp3'
+# A registration copy contains a private deduplication comment. The public
+# file must omit it without changing the audio. Also exercise the unchanged
+# whole-file copy contract on the original unmarked MP3.
+registered=$(jq -er '.[1].location' music/registered.json)
+delivery='alt/DJ - Album/001 Two.mp3'
+ffprobe -v error -show_format -of json "$registered" | jq -e '.format.tags.comment|startswith("boombox-tools:file:")'
+ffprobe -v error -show_format -of json "$delivery" | jq -e '.format.tags.comment==null'
+packets() { ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -c:a copy -f hash -hash sha256 -; }
+packets "$registered" >registered.packets
+packets "$delivery" >delivery.packets
+cmp registered.packets delivery.packets
+cp input/02.mp3 music/plain.mp3
+jq '.[1].tracks[1].file="plain.mp3"' original.json >music/catalog.json
+mkdir unmarked
+run plain write --album-id 11 --profile Hi --output unmarked
+cmp music/plain.mp3 'unmarked/DJ - Album/001 Two.mp3'
+cp original.json music/catalog.json
 run shuffled config profile Random '{"formats":["mp3"],"order":"shuffle"}'
 run preview write Mix --profile Random --output alt --dry-run
 run random write Mix --profile Random --output alt --seed "$(jq -r .seed preview.json)"

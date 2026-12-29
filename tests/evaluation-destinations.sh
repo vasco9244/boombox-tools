@@ -51,7 +51,7 @@ wait_for() {
 pcm() { ffmpeg -v error -nostdin -xerror -i "$1" -map 0:a:0 -c:a pcm_s32le -f hash -hash sha256 -; }
 mkdir input
 ffmpeg -v error -nostdin -f lavfi -i sine=f=410:d=1 -c:a flac input/1.flac
-ffmpeg -v error -nostdin -f lavfi -i sine=f=530:d=1 -c:a libmp3lame -b:a 128k input/2.mp3
+ffmpeg -v error -nostdin -f lavfi -i sine=f=530:d=1 -c:a libmp3lame -b:a 128k -metadata comment="User text" input/2.mp3
 ffmpeg -v error -nostdin -f lavfi -i sine=f=650:d=1 -c:a flac input/3.flac
 chmod 444 input/*
 chmod 555 input
@@ -151,6 +151,10 @@ for mode in cold warm; do
         cmp "$path" "$work/cold/saved/$f"
         ffprobe -v error -show_format -show_streams -of json "$path" >"$i.probe"
         jq -e --arg i "$i" '.format.tags|.album=="Pair" and .title==$i and .track==($i+"/2")' "$i.probe"
+        jq -e --arg i "$i" '(.format.tags.comment//"")== (if $i=="2" then "User text" else "" end)' "$i.probe"
+        registered=$(jq -er ".[$((i-1))].location" lib/registered.json)
+        ffprobe -v error -show_format -of json "$registered" >"$i.registration"
+        jq -e '.format.tags.comment | test("boombox-tools:file:[a-f0-9]{64}$")' "$i.registration"
         pcm "$path" >"$i.pcm"
         cmp "$work/cold/$i.expected" "$i.pcm"
     done
