@@ -60,7 +60,7 @@ struct VideoImporter {
     let output: (String) -> Void
     let cancelled: () -> Bool
 
-    func run(_ options: VideoOptions, support: URL) throws {
+    func run(_ options: VideoOptions, support: URL, item: (String,String)->Void = { _,_ in }) throws {
         let fm = FileManager.default
         func checkCancellation() throws { if cancelled() { throw MusicImportError("Interrupted.") } }
         func perform() throws {
@@ -85,6 +85,7 @@ struct VideoImporter {
             if let track = tracks.first {
                 _ = try MusicImport.verifyTrack(track, media: media)
                 guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError("Missing track ID.") }
+                item("existing","registered")
                 let message = "SKIP Already imported  " + (track["title"] as? String ?? "")
                 if options.dryRun { output(message); return }
                 try checkCancellation()
@@ -104,6 +105,7 @@ struct VideoImporter {
             else if tags["date"]?.count == 10 { log("INFO Upload time unknown. Saving date only.") }
             if tags["artist"]?.isEmpty != false { log("INFO Uploader unknown. Leaving artist blank.") }
             if options.dryRun {
+                item("planned",destination)
                 var planned: [String: Any] = tags
                 planned["selected_codec"] = codec; planned["output"] = destination
                 planned["media_folder"] = media.path; planned["playlist"] = options.playlist.map { $0 as Any } ?? NSNull()
@@ -128,6 +130,7 @@ struct VideoImporter {
             try checkCancellation()
             let final = try MusicImport.register(ready: ready, media: media, group: "YouTube Imports", marker: identity.marker,
                                                   playlist: options.playlist, bridge: videoBridge, verify: verify, log: log)
+            item("imported",destination)
             log("SAVED " + final.path)
             try checkCancellation()
         }

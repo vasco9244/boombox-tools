@@ -214,9 +214,13 @@ enum OrphanReferences {
     }
 
     private static func readMusic(checkOnly: Bool, metrics: OrphanMetrics) throws -> Data {
+        #if BOOMBOX_UNIFIED
+        let script = try resource("orphan_snapshot.js")
+        #else
         guard let script = Bundle.main.url(forResource: "orphan_snapshot", withExtension: "js") else {
             throw Problem("Missing Music reference script.")
         }
+        #endif
         do {
             return try metrics.measure("music") {
                 try ImportProcesses.output(URL(fileURLWithPath: "/usr/bin/osascript"),

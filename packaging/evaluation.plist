@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.boombox.evaluation.cli</string>
+<key>CFBundleName</key><string>boombox</string>
+<key>CFBundleVersion</key><string>1.9.0</string>
+<key>NSAppleMusicUsageDescription</key><string>Read Music albums and playlists for your selection.</string>
+<key>NSAppleEventsUsageDescription</key><string>Check Music tracks and register media you import.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Capture audio from Music after you confirm recording.</string>
+</dict></plist>

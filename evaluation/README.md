@@ -1,0 +1,55 @@
+# Internal 1.9.0-dev command line
+
+[Issue #12](https://github.com/vasco9244/boombox-tools/issues/12) and the linked issues govern scope and acceptance. The released 1.4.0 formula, VERSION, ten launchers and regression pipeline remain available for comparison. This private evaluation has one entry point, boombox. It does not run old commands or parse their text. No public distribution or change to everyday installations.
+
+## Order and verification
+
+1. Test #48 independently, covering import (#17), selection and recording reuse (#46), device constraints (#49) and output (#38).
+2. Hand the standalone CLI to Work. Evaluate real Music integration in a separate test library on an isolated Mac.
+3. Build the #10 SwiftUI wrapper around the bundled CLI. Keep selection, conversion, verification and erasure in that CLI. Test the matching internal Cask and migration in isolated Homebrew under #47.
+
+Requires Apple Silicon, macOS 27.3.1+, Swift, JXA, FFmpeg, yt-dlp for URLs and system SQLite. Build in a fresh directory. Only the fixture executable accepts synthetic Music responses. The tests check its identity first.
+
+```sh
+D=$(mktemp -d "$PWD/build/evaluation.XXXXXXXX")
+bash scripts/build-evaluation.sh "$D/cli"
+bash scripts/build-evaluation.sh "$D/fixture" --fixtures
+B="$D/fixture/bin/boombox"
+bash tests/evaluation.sh "$B" "$D/qa"
+bash tests/evaluation-scale.sh "$B" "$D/qa"
+bash tests/evaluation-image.sh "$B" "$D/qa" --scale
+```
+
+Only the last test mounts a fresh virtual exFAT image. It checks the backing file and mount. The fixture executable restricts replacement to the named disk image. Use the same qa directory in order and a fresh D for each full run. Run `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` on the approved original to extract the left artwork from a copy. Keep both original and generated resources outside source control.
+
+## Examples for an isolated library
+
+The regular CLI requests Music access. URL input communicates with external services. Actual imports register media. Only import takes file or folder input. Music owns the selection.
+
+```sh
+boombox --capabilities
+boombox config
+boombox config profile Radio '{"formats":["mp3"],"max_bitrate":192}'
+boombox config default Radio
+boombox import "./Purchased" --dry-run --format json
+boombox tracks "Mix A" --format json
+boombox tracks select --album-id "$ALBUM_ID" --items 1,3 --format json
+boombox tracks info "Mix A" --items 1
+boombox prepare "Mix A" --dry-run
+boombox prepare --resume "$PREPARE_RUN_ID" --dry-run
+boombox write "Mix A" --output "$DEST" --dry-run --events
+boombox config media
+boombox orphans "$MEDIA_FOLDER" --format json
+```
+
+* Names match exactly. Multiple names select albums only. Use one selector type. Use tracks select to retain the library, order, range and repeated positions. Reselect after changes.
+* Preparation requires no profile. Direct capture starts Music playback after terminal confirmation. Samples do not count as verified recordings. Only interactive --trash can move orphan candidates.
+* Specify an existing writable folder with --output. Errors never imply replacement. Audio passthrough may update output tags. Converted files require verification records. Profiles specify formats, preferred encoder, per-format limits, layout (album, artist or flat), and order (ascending, descending or shuffle). Pass the preview seed with --seed for the same shuffle.
+* Full replacement erases previous data. No implicit SCR-B2. Select with --volume and type the exact label again at the terminal before erasure. EOF or no approval cancels. Cancellation after erasure cannot restore old contents. Do not evaluate on physical media.
+* Use boombox-tools under XDG_CONFIG_HOME for settings and jobs, XDG_CACHE_HOME for recording index and work. Relative or missing roots fall back independently to ~/.config and ~/.cache. Reads preview old settings. Use config migrate or save settings to commit a validated migration. Changing storage does not move recordings.
+
+## Responses and pending checks
+
+--format json returns one result. --events returns JSON Lines with one terminal result. Common fields are protocol_version, version, commit, command, run_id, sequence and type. Status and exit codes are ok (0), failed (arguments 2, other failures 1), partial (1), cancelled (130). Reasons include selection.ambiguous (choose a candidate), selection.changed (reselect), preparation.blocked (review), output.blocked (cannot save), media.changed (recheck) and media.approval_required (interactive confirmation). Check individual outcomes. Recording estimates count unique takes, use null for uncertainty and are distinct from entire operation time.
+
+Machine responses cannot authorize interactive actions in this iteration. The dedicated GUI reply channel, resuming interrupted transfers, live Music and capture, removable drive swaps, network failures and full device, quality and metadata coverage need separate verification. Keep legacy and evaluation test results separate.

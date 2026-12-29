@@ -7,6 +7,7 @@ import AudioToolbox
 import iTunesLibrary
 import Darwin
 
+#if !BOOMBOX_UNIFIED
 struct Failure: LocalizedError {
     let message: String
     var exitCode: Int32 = 1
@@ -17,6 +18,7 @@ struct Failure: LocalizedError {
 }
 let fm = FileManager.default
 func report(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+#endif
 func now() -> Double { ProcessInfo.processInfo.systemUptime }
 // 共通ログ処理は生成時に追加します。
 
@@ -893,6 +895,7 @@ func plannedSongs(_ songs: [Song], from: Int, limit: Int?) -> [Song] {
     }
     return result
 }
+#if !BOOMBOX_UNIFIED
 func testRecordingSelection() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let resolver = MediaProtectionResolver { url in
@@ -932,6 +935,7 @@ func testRecordingSelection() throws {
     }
     print("PASS protected tracks, numbering, ranges, limits and samples")
 }
+#endif
 func recordSong(_ song: Song, prefix: String, ffmpeg: String,
                 music: MusicControl, output: URL, testSeconds: Double?) throws -> PlaybackBounds {
     try cancellation.check()
@@ -968,6 +972,9 @@ func capturePlayback(_ song: Song, music: MusicControl, capture: any RecordingCa
     let startDeadline = now() + 45
     var activeAt: Double?, lastAdvance = now(), maximumPosition = bounds.start
     var nextDirectoryCheck = now(), lastSecond = 0
+    #if BOOMBOX_UNIFIED
+    var notified = -1
+    #endif
     while true {
         try cancellation.check()
         try capture.check()
@@ -979,6 +986,14 @@ func capturePlayback(_ song: Song, music: MusicControl, capture: any RecordingCa
         if state.id == song.id && state.state == "playing" {
             if state.position > bounds.start + 0.05 && activeAt == nil { activeAt = now() }
             if state.position > maximumPosition + 0.02 { maximumPosition = state.position; lastAdvance = now() }
+            #if BOOMBOX_UNIFIED
+            let duration = min(testSeconds ?? bounds.duration,bounds.duration)
+            if let whole = Int(exactly:min(duration,maximumPosition-bounds.start).rounded(.down)),whole > notified {
+                notified = whole
+                response.send("progress",["stage":"record","ordinal":song.ordinal,"completed":whole,
+                                          "total":duration,"unit":"seconds","remaining_seconds":duration-Double(whole)])
+            }
+            #endif
             if let testSeconds, let actual = Int(exactly:min(testSeconds,maximumPosition - bounds.start).rounded(.down)), actual > lastSecond {
                 lastSecond = actual
                 Events.active?.progress("sample",actual,Int(exactly:testSeconds.rounded(.up)),"seconds")
@@ -1042,6 +1057,7 @@ final class RecordingLock {
     deinit { release() }
 }
 
+#if !BOOMBOX_UNIFIED
 struct ResumeTrack: Codable, Equatable {
     let ordinal: Int
     let id: String
@@ -1258,6 +1274,7 @@ struct RecordingLayout {
     }
 }
 
+#endif
 // A dangling symlink, directory or unreadable entry is never a free output name.
 func entryInfo(_ url: URL) throws -> stat? {
     var info = stat()
@@ -1273,6 +1290,7 @@ func requireFreeRecordingName(_ url: URL) throws {
     }
 }
 
+#if !BOOMBOX_UNIFIED
 func pendingRecording(_ staged: URL, number: String, layout: RecordingLayout,
                       verifiedRange: PlaybackBounds?) throws -> PendingRecording {
     try layout.destination.verify(layout.audio)
@@ -2589,3 +2607,6 @@ func testRecordingPublication(_ source: URL, root: URL) throws {
     try mustReject { _ = try RecordingLayout.resume(at: layout.journal, session: restored) }
     print("PASS flat recording output, existing file and link protection, pending recovery")
 }
+#else
+CLI.main()
+#endif

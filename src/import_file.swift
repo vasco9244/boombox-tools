@@ -90,9 +90,10 @@ struct FileImporter {
         plan.codec == "alac" && plan.stream.channels == 6 && plan.stream.layout == "5.1" ? "mp4" : plan.outputExtension
     }
 
-    func importDirectory(_ directory: URL, support: URL, playlist: String?, dryRun: Bool) throws -> Int {
+    func importDirectory(_ directory: URL, support: URL, playlist: String?, dryRun: Bool,
+                         inputs: [URL]? = nil, item: (URL,String,String)->Void = { _,_,_ in }) throws -> Int {
         let fm = FileManager.default
-        let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])
+        let files = try inputs ?? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])
             .filter { Self.extensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         func perform() throws -> Int {
@@ -104,7 +105,7 @@ struct FileImporter {
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
                     let digest = try hash(source), marker = "boombox-tools:file:" + digest
                     let input = try AudioMediaTools.probe(ffprobe, source)
-                    if input.audio.isEmpty { skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP No audio in \(source.lastPathComponent)"); continue }
+                    if input.audio.isEmpty { item(source,"skipped","no_audio"); skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP No audio in \(source.lastPathComponent)"); continue }
                     let plan = try AudioMediaTools.plan(input, extension: source.pathExtension)
                     var request: [String: Any] = ["marker": marker]
                     if let playlist = playlist { request["playlist"] = playlist }
@@ -119,9 +120,9 @@ struct FileImporter {
                             guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError("Missing registered track ID.") }
                             _ = try bridge("playlist", ["id": id, "name": playlist, "marker": marker])
                         }
-                        skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP Already imported \(source.lastPathComponent)"); continue
+                        item(source,"existing","registered"); skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP Already imported \(source.lastPathComponent)"); continue
                     }
-                    if dryRun { (preview ?? log)("IMPORT \(source.lastPathComponent): \(plan.operation.rawValue) -> \(registrationExtension(plan))"); continue }
+                    if dryRun { item(source,"planned",plan.operation.rawValue); (preview ?? log)("IMPORT \(source.lastPathComponent): \(plan.operation.rawValue) -> \(registrationExtension(plan))"); continue }
                     log("START \(source.lastPathComponent) / \(plan.operation.rawValue)")
                     let sessions = try MusicImport.sessions(in: support, for: "import-file")
                     guard MusicImport.contains(support, sessions) else { throw MusicImportError("Workspace outside managed area.") }
@@ -139,8 +140,8 @@ struct FileImporter {
                     }
                     let final = try MusicImport.register(ready: ready, media: media, group: "File Imports", marker: marker, playlist: playlist, bridge: fileBridge,
                         verify: { a, b in try AudioMediaTools.verifyStoredCopy(ffmpeg: ffmpeg, ffprobe: ffprobe, source: a, result: b) }, log: log)
-                    saved += 1; log("SAVED \(final.path)")
-                } catch { failed += 1; log("ERROR \(source.lastPathComponent): \(error.localizedDescription)") }
+                    item(source,"imported",plan.operation.rawValue); saved += 1; log("SAVED \(final.path)")
+                } catch { item(source,"failed",error.localizedDescription); failed += 1; log("ERROR \(source.lastPathComponent): \(error.localizedDescription)") }
             }
             if cancelled() { log("ABORT Interrupted."); return 130 }
             log("SUMMARY Imported \(saved) / skipped \(skipped) / errors \(failed)")

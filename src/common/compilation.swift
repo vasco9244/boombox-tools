@@ -6,6 +6,9 @@ import Darwin
 struct Compilation: Codable, Equatable {
     let album, artist: String
     let count: Int
+    // Supplied by the unified writer only. Older sessions preserve the source fields.
+    var currentTitle: String? = nil
+    var currentArtist: String? = nil
 
     private static func bytes(_ number:Int, _ length:Int = 4, little:Bool = false, sync:Bool = false) throws -> Data {
         let bits = sync ? 7 : 8
@@ -29,12 +32,14 @@ struct Compilation: Codable, Equatable {
         func pair(_ pos:Int,_ total:Int) throws -> Data {
             try Data(repeating:0,count:10) + Self.bytes(pos,2) + Self.bytes(total,2)
         }
-        let fields:[Data:Data] = try [
+        var fields:[Data:Data] = try [
             Data([169,97,108,98]):text(album), Data("aART".utf8):text(artist),
             Data("cpil".utf8):Self.bytes(21) + Self.bytes(0) + Data([1]),
             Data("trkn".utf8):pair(ordinal,count) + Self.bytes(0,2),
             Data("disk".utf8):pair(1,1)
         ]
+        if let currentTitle { fields[Data([169,110,97,109])] = try text(currentTitle) }
+        if let currentArtist { fields[Data([169,65,82,84])] = try text(currentArtist) }
         guard let result = try Cover.movie(input,{ _ in throw Cover.Issue.invalid },fields:fields,originalItems:originalItems) else {
             throw Cover.Issue.unsupported
         }
@@ -97,7 +102,9 @@ struct Compilation: Codable, Equatable {
     }
 
     private func id3(_ data:Data, _ position:Int) throws -> Data {
-        let tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
+        var tags = ["TALB":album, "TPE2":artist, "TCMP":"1", "TRCK":"\(position)/\(count)", "TPOS":"1/1"]
+        if let currentTitle { tags["TIT2"] = currentTitle }
+        if let currentArtist { tags["TPE1"] = currentArtist }
         let aliases: Set<String> = ["ALBUM","ALBUM ARTIST","ALBUMARTIST","ALBUM_ARTIST",
                                     "TRACK","TRACKNUMBER","TRACKTOTAL","TOTALTRACKS",
                                     "DISC","DISCNUMBER","DISCTOTAL","TOTALDISCS"]
@@ -160,8 +167,10 @@ struct Compilation: Codable, Equatable {
 
     private func flac(_ data:Data,_ ordinal:Int, verify: Bool = false) throws -> Data {
         guard data.starts(with:"fLaC".utf8) else { throw Cover.Issue.invalid }
-        let tags = ["ALBUM":album, "ALBUMARTIST":artist, "COMPILATION":"1", "TRACKNUMBER":"\(ordinal)/\(count)",
+        var tags = ["ALBUM":album, "ALBUMARTIST":artist, "COMPILATION":"1", "TRACKNUMBER":"\(ordinal)/\(count)",
                     "TRACKTOTAL":"\(count)", "DISCNUMBER":"1/1", "DISCTOTAL":"1"]
+        if let currentTitle { tags["TITLE"] = currentTitle }
+        if let currentArtist { tags["ARTIST"] = currentArtist }
         let replace = Set(tags.keys).union(["ALBUM ARTIST","ALBUM_ARTIST","TOTALTRACKS","TOTALDISCS","TRACK","DISC"])
         var pos = 4, comment = false, output = Data(data.prefix(4))
         while pos < data.count {

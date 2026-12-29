@@ -5,9 +5,13 @@ typealias AlbumLookup = (String, [String]) throws -> Data
 
 func readMusicAlbum(_ name: String, _ ids: [String]) throws -> Data {
     struct Request: Encodable { let album: String, ids: [String] }
+    #if BOOMBOX_UNIFIED
+    let script = try resource("album_snapshot.js")
+    #else
     guard let script = Bundle.main.url(forResource: "album_snapshot", withExtension: "js") else {
         throw Failure(message: "Music album lookup script missing")
     }
+    #endif
     let input = try JSONEncoder().encode(Request(album: name, ids: ids))
     return try ImportProcesses.output(URL(fileURLWithPath: "/usr/bin/osascript"),
         ["-l", "JavaScript", script.path], input: input, timeout: 120,
