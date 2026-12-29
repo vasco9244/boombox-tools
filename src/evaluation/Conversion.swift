@@ -41,21 +41,21 @@ struct RecordedAlbum {
     init?(_ row:Occurrence, recorded:Bool) {
         guard recorded, row.collection.kind == .album else { return nil }
         let t = row.track
-        var tags = ["title":t.title,"album":row.collection.name]
-        if let artist = t.mediaItem?.artist?.name ?? row.collection.albumArtist, !artist.isEmpty {
-            tags["artist"] = artist
-        }
-        if let artist = row.collection.albumArtist, !artist.isEmpty { tags["album_artist"] = artist }
-        if t.originalTrack > 0 { tags["track"] = String(t.originalTrack) }
-        if t.originalDisc > 0 { tags["disc"] = String(t.originalDisc) }
-        fields = tags
+        // Missing optional tags must override -map_metadata too. An empty
+        // -metadata value removes the field without changing the audio.
+        let artist = t.mediaItem == nil ? row.collection.albumArtist : t.mediaItem?.artist?.name
+        fields = ["title":t.title, "album":row.collection.name,
+                  "artist":artist ?? "", "album_artist":row.collection.albumArtist ?? "",
+                  "track":t.originalTrack > 0 ? String(t.originalTrack) : "",
+                  "disc":t.originalDisc > 0 ? String(t.originalDisc) : ""]
     }
     func verify(_ file:URL) throws {
         let bytes = try AudioMediaTools.output(executable("ffprobe"),["-v","error","-show_format","-of","json",file.path])
         let format = try jsonObject(bytes)["format"] as? Object
         let tags = format?["tags"] as? [String:String] ?? [:]
         guard fields.allSatisfy({ key,value in
-            tags.contains { $0.key.lowercased() == key && $0.value == value }
+            let matches = tags.filter { $0.key.lowercased() == key }
+            return value.isEmpty ? matches.isEmpty : matches.count == 1 && matches.first?.value == value
         }) else { throw Failure(message:"Recorded album tags do not match the selection.",code:"output.tags") }
     }
 }
