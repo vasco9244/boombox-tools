@@ -23,6 +23,7 @@ bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
 bash tests/evaluation-acceptance.sh "$B" "$D/acceptance"
 bash tests/evaluation-migration.sh "$B" "$D/migration"
+bash tests/evaluation-config-size.sh "$B" "$D/config-size"
 bash tests/evaluation-album-tags.sh "$B" "$D/album-tags"
 bash tests/evaluation-comments.sh "$B" "$D/comments"
 bash tests/evaluation-url-comments.sh "$B" "$D/url-comments"
@@ -61,7 +62,7 @@ boombox orphans "$MEDIA_FOLDER" --format json
 ## CLI単体の再試験（#50〜#62）
 
 * 取り込み元と登録用コピーの作成先が重なる場合は拒否する。既登録の判定には登録先の音声を最後まで復号できることが必要。全件失敗は failed、成功と失敗の混在は partial とし、どちらも終了値1。経過時間は先頭の処理から測る。
-* config migrate は形式1の全機器について、変換前に許可キー、型、形式とビットレート、上限、コピー専用の制約、順序と配置を検査する。矛盾する場合は旧設定を書き換えない。移行後に要確認の機器は、設定を見直してから使用する。
+* config migrate は形式1の全機器について、変換前に許可キー、型、形式とビットレート、上限、コピー専用の制約、順序と配置を検査する。矛盾する場合は旧設定を書き換えない。変換後に1 MiBを超える設定は保存もエクスポートもしない。移行後に要確認の機器は、設定を見直してから使用する。
 * 録音をアルバムに再利用するときは、現在の曲名、アルバム名、アーティスト、アルバムアーティスト、曲番号、ディスク番号を出力用コピーに反映し、未設定も照合する。キャッシュは変更しない。
 * 登録用コピーには重複検出用の識別子を残す。完成品ではファイル取り込み時の末尾のハッシュ行、URL取り込み時のコメント全体の識別子を取り除く。取り込み先の形式またはミュージックの登録情報と照合し、他のコメントは保持する。無変換でもタグを編集する場合がある。既存出力に古いタグや識別子が残っている場合は上書きせず、別の空フォルダを指定する。
 * 媒体識別子の形式が不正な場合は設定を更新しない。通常保存でも選曲外を含む参照先との重複を事前と書き込み前に調べる。保存先の差し替えは output.changed、全入れ替えでの媒体変更は media.changed。

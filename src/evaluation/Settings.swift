@@ -238,6 +238,15 @@ struct Settings {
     func unchanged() throws {
         guard try readPersonalFile(personalURL) == original else { throw Failure(message:"Configuration changed. Plan again.", code:"config.changed") }
     }
+    // A valid legacy profile can grow when normalized to schema 2. Apply
+    // the personal-file reader's byte limit before publishing either copy.
+    private func serialized(_ settings:Object) throws -> Data {
+        let bytes = try encoded(settings)
+        guard bytes.count <= 1_048_576 else {
+            throw invalid("Configuration would exceed 1 MiB. Reduce the number or size of profiles.")
+        }
+        return bytes
+    }
     func configure(_ args:[String]) throws {
         var result = root, items = profiles
         switch (args.first ?? "show",args.count) {
@@ -257,7 +266,7 @@ struct Settings {
             }
             result["media"] = registered
         case ("export",2):
-            try privateFile(encoded(root),URL(fileURLWithPath:args[1]))
+            try privateFile(serialized(root),URL(fileURLWithPath:args[1]))
             return
         case ("import",2):
             result = try Settings(data:Data(contentsOf:URL(fileURLWithPath:args[1]))).root
@@ -286,7 +295,7 @@ struct Settings {
             }
         default: throw invalid(Operation.config.usage)
         }
-        let bytes = try encoded(result)
+        let bytes = try serialized(result)
         let validated = try Settings(data:bytes)
         for k in ["work_dir","recording_cache_dir"] where result[k] as? String != root[k] as? String { try validated.checkDrive(k) }
         try realDirectory(stateDir,create:true)

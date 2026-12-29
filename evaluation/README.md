@@ -21,6 +21,7 @@ bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
 bash tests/evaluation-acceptance.sh "$B" "$D/acceptance"
 bash tests/evaluation-migration.sh "$B" "$D/migration"
+bash tests/evaluation-config-size.sh "$B" "$D/config-size"
 bash tests/evaluation-album-tags.sh "$B" "$D/album-tags"
 bash tests/evaluation-comments.sh "$B" "$D/comments"
 bash tests/evaluation-url-comments.sh "$B" "$D/url-comments"
@@ -59,7 +60,7 @@ boombox orphans "$MEDIA_FOLDER" --format json
 ## Standalone CLI checks (#50–#62)
 
 * Reject overlap between the input and the registration directory. Fully decode registered audio before accepting a duplicate. All failures give failed, mixed successes and failures give partial. Both exit 1. Elapsed time includes the first item.
-* Before migrating, config migrate checks all v1 profiles for unknown fields, types, codec and bitrate constraints, copy-only restrictions, limits and layout/order combinations. Invalid inputs remain untouched. Resolve any pending profile reviews before use.
+* Before migrating, config migrate checks all v1 profiles for unknown fields, types, codec and bitrate constraints, copy-only restrictions, limits and layout/order combinations. Invalid inputs remain untouched. Saving or exporting settings larger than 1 MiB after encoding is refused. Resolve any pending profile reviews before use.
 * Reused album recordings take the current title, album, artist, album artist, track and disc on the output copy. Verification includes absence of optional fields. The recording cache stays intact.
 * Registration copies keep their deduplication markers. Deliveries remove the final import hash line or the whole URL import marker, checking the import path structure or Music registration metadata. Other comment text stays intact. Audio passthrough can include metadata edits. If an older output still contains a stale field or marker, use a separate empty folder. No overwrite is attempted.
 * Invalid medium identifiers block settings updates. Folder output checks unselected library references before planning and before writing. A replaced folder gives output.changed. A changed medium during replacement gives media.changed.
