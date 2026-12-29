@@ -214,12 +214,15 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
         report("Record \(prep.pending.count) track(s), \(sample ?? prep.seconds) seconds? Type yes to continue.")
         guard OrphanPlan.readTerminalLine(from:0) == "yes" else { throw Failure(message:"Cancelled.",exitCode:130) }
     }
-    try realDirectory(stateDir,create:true)
+    let lock = try activityLock()
+    defer { lock.release() }
     try MusicImport.withLock(stateDir) {
         try settings.unchanged()
         try selection.save()
         try selection.recheck()
-        let job:Object = ["command":a.operation.rawValue,"selection_id":selection.id,"settings":try settings.storageID()]
+        var job:Object = ["command":a.operation.rawValue,"selection_id":selection.id,"settings":try settings.storageID(),
+                           "work":settings.work.path,"recordings":settings.recordings.path]
+        if let output, output.volume == nil { job["folder"] = output.root.url.path }
         if sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
         if !prep.pending.isEmpty {
             let startCount = prep.pending.count

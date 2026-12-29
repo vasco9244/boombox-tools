@@ -4,6 +4,17 @@ import Foundation
 // Test-only PTY. Never approve a production CLI.
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 3, ProcessInfo.processInfo.environment["BOOMBOX_FIXTURE"] != nil else { exit(2) }
+let probe = Process()
+probe.executableURL = URL(fileURLWithPath:args[1])
+probe.arguments = ["--capabilities"]
+let pipe = Pipe()
+probe.standardOutput = pipe
+try probe.run()
+let reply = pipe.fileHandleForReading.readDataToEndOfFile()
+probe.waitUntilExit()
+guard probe.terminationStatus == 0,
+      let metadata = try JSONSerialization.jsonObject(with:reply) as? [String:Any],
+      metadata["fixtures"] as? Bool == true else { exit(2) }
 var master:Int32 = -1, slave:Int32 = -1
 guard openpty(&master,&slave,nil,nil,nil) == 0 else { exit(2) }
 _ = fcntl(master,F_SETFD,FD_CLOEXEC)
@@ -27,7 +38,15 @@ while true {
     received.append(b)
     let text = String(decoding:received,as:UTF8.self)
     if !sent && (text.contains("exact volume name") || text.contains("Type yes to continue")) {
-        try masterHandle.write(contentsOf:Data((args[0]+"\n").utf8))
+        if let path = ProcessInfo.processInfo.environment["BB_TEST_NEW_REFERENCE"] {
+            // Simulate a Music reference appearing while the operator is reading the plan.
+            let db = URL(fileURLWithPath:ProcessInfo.processInfo.environment["BOOMBOX_FIXTURE"]!).appendingPathComponent("registered.json")
+            var rows = try JSONSerialization.jsonObject(with:Data(contentsOf:db)) as! [[String:Any]]
+            rows.append(["location":path,"id":"unselected"])
+            try JSONSerialization.data(withJSONObject:rows).write(to:db,options:.atomic)
+        }
+        let input = args[0] == "EOF-TEST" ? Data([4]) : Data((args[0]+"\n").utf8)
+        try masterHandle.write(contentsOf:input)
         sent = true
     }
 }

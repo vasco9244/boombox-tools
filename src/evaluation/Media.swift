@@ -42,6 +42,63 @@ struct Volume {
     func verify() throws {
         guard try Volume(label).identity == identity else { throw mediaError }
     }
+    // Check unselected originals, including references that only survive in
+    // playlists. The subset being written is not an inventory of this drive.
+    func protect(_ settings:Settings) throws {
+        let unsafe = Failure(message:"The replacement volume contains protected originals, saved files or recovery data.",code:"media.source")
+        var seen = Set<String>()
+        func check(_ path:String) throws {
+            guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw mediaError }
+            guard seen.insert(path).inserted else { return }
+            try cancellation.check()
+            let other = URL(fileURLWithPath:path)
+            guard !overlap(url,other) else { throw unsafe }
+            var st = stat()
+            if stat(path,&st) == 0 {
+                guard st.st_dev != device else { throw unsafe }
+            } else {
+                // A link that no longer resolves cannot establish separation.
+                guard errno == ENOENT, try entryInfo(other) == nil else { throw mediaError }
+            }
+        }
+        for dir in [stateDir,cacheDir,settings.work,settings.recordings] { try check(dir.path) }
+        if try entryInfo(jobs) != nil {
+            try realDirectory(jobs)
+            for name in try fm.contentsOfDirectory(atPath:jobs.path) where name.hasSuffix(".json") &&
+                UUID(uuidString:String(name.dropLast(5))) != nil {
+                guard let bytes = try readPersonalFile(jobs.appendingPathComponent(name)) else { throw mediaError }
+                let job = try jsonObject(bytes)
+                guard let work = job["work"] as? String, let recordings = job["recordings"] as? String else { throw mediaError }
+                try check(recordings)
+                if let folder = job["folder"] as? String { try check(folder) }
+                if try entryInfo(jobs.appendingPathComponent(String(name.dropLast(5))+".result.json")) == nil {
+                    try check(work)
+                }
+            }
+        }
+        #if EVALUATION_FIXTURES
+        let root = try fixtureRoot()
+        try check(root.path)
+        if let data = try readPersonalFile(root.appendingPathComponent("registered.json")) {
+            guard let rows = try JSONSerialization.jsonObject(with:data) as? [Object] else { throw mediaError }
+            for row in rows {
+                guard let path = row["location"] as? String else { throw mediaError }
+                try check(path)
+            }
+        }
+        for group in try Library().collections {
+            for track in group.syntheticTracks ?? [] { if let location = track.location { try check(location.path) } }
+        }
+        #else
+        let snapshot = try OrphanReferences.load()
+        try check(snapshot.mediaRoot)
+        for reference in snapshot.references {
+            if let path = reference.path { try check(path) }
+            else if !reference.cloud { throw mediaError }
+        }
+        #endif
+        try verify()
+    }
     func snapshot() throws -> [String:String] {
         var result = [String:String]()
         func walk(_ path:String) throws {
@@ -74,7 +131,11 @@ struct Volume {
         guard try snapshot() == before else { throw mediaError }
         try root.check()
         try checkInputs()
+        try verify()
+        guard try snapshot() == before else { throw mediaError }
+        try root.check()
         try cancellation.check()
+        response.payload["media_state"] = "erase_started"
         for key in before.keys.sorted(by:{ $0.utf8.count > $1.utf8.count }) {
             try cancellation.check()
             let rel = key.split(separator:"/").map(String.init)

@@ -46,6 +46,24 @@ if ./tty wrong "$cli" write --volume "$volume" --selection "$id" > "$work/cancel
 grep -q 'Cancelled' "$work/cancel.log"
 verify_card
 [[ $(cat "$card/old.mp3") == previous ]]
+for answer in "" EOF-TEST "$(echo "$volume"|tr A-Z a-z)" Car; do
+    verify_card
+    if ./tty "$answer" "$cli" write --volume "$volume" --selection "$id" >>"$work/reject.log"; then exit 1; else [[ $? == 130 ]]; fi
+    verify_card
+    [[ $(cat "$card/old.mp3") == previous ]]
+done
+cp music/registered.json "$work/registration.json"
+verify_card
+if BB_TEST_NEW_REFERENCE="$card/old.mp3" ./tty "$volume" "$cli" write --volume "$volume" --selection "$id" > "$work/late.log"; then exit 1; fi
+grep -q 'protected originals' "$work/late.log"
+verify_card
+[[ $(cat "$card/old.mp3") == previous ]]
+if "$cli" write --volume "$volume" --selection "$id" --dry-run --format json > "$work/protected.json"; then exit 1; fi
+jq -e '.reason=="media.source" and .status=="failed"' "$work/protected.json"
+cp "$work/registration.json" music/registered.json
+verify_card
+[[ $(cat "$card/old.mp3") == previous ]]
+echo "PASS unselected original, late registration, case, device name, EOF and empty approval"
 ./tty "$volume" "$cli" write --volume "$volume" --selection "$id" > "$work/write.log"
 verify_card
 [[ ! -e $card/old.mp3 && $(find "$card" -type f -name '*.mp3'|wc -l) -eq 2 ]]

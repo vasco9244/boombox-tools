@@ -31,7 +31,7 @@ enum Operation: String, CaseIterable {
         switch self {
         case .config: return "[show | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]"
         case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL"
-        case .orphans: return "[--trash [--batch]] MEDIA_DIRECTORY"
+        case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
         case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal."
@@ -69,7 +69,7 @@ struct Arguments {
                   values[a] == nil || (operation != .import && ["--album","--album-id"].contains(a)) else {
                 throw invalid("Unknown or repeated option \(a).")
             }
-            if ["--dry-run","--events","--rerecord","--best","--trash","--batch"].contains(a) {
+            if ["--dry-run","--events","--rerecord","--best","--trash"].contains(a) {
                 values[a] = ["true"]
             } else {
                 guard let val = it.next(), !val.hasPrefix("--"),

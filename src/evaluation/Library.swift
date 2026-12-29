@@ -74,6 +74,11 @@ func musicRequest(_ action:String,_ request:Object) throws -> Any {
 }
 #endif
 
+func activityLock() throws -> RecordingLock {
+    try realDirectory(stateDir,create:true)
+    return try RecordingLock(path:stateDir.appendingPathComponent("operation.lock").path)
+}
+
 func importMedia(_ a:Arguments,_ settings:Settings) throws {
     guard a.words.count == 1 else { throw invalid(Operation.import.usage) }
     let source = a.words[0]
@@ -102,6 +107,9 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         rows.append(["ordinal":rows.count+1,"title":title,"action":action,"reason":reason])
         response.progress("import",rows.count,max(1,inputs.count))
     }
+    // Serialize writers even if the work directory changes between launches.
+    let lock = try a.dry ? nil : activityLock()
+    defer { lock?.release() }
     if !a.dry {
         try settings.checkDrive("work_dir")
         try realDirectory(settings.work,create:true)
@@ -170,6 +178,8 @@ func diagnose(_ a:Arguments,_ settings:Settings) throws {
     guard let plan = try diagnosis.present(logs:logs,trash:true,read:{ prompt in
         report(prompt); return OrphanPlan.readTerminalLine(from:STDIN_FILENO)
     },output:report) else { throw Failure(message:"Cancelled.",exitCode:130) }
+    let lock = try activityLock()
+    defer { lock.release() }
     try settings.unchanged()
     let action = OrphanExecution(support:settings.work,logs:logs,cancelled:{cancellation.requested},output:report,batch:false)
     guard try action.run(plan) == 0 else { throw Failure(message:"Trash operation incomplete.") }

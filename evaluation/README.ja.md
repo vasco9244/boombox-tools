@@ -18,6 +18,8 @@ bash scripts/build-evaluation.sh "$D/cli"
 bash scripts/build-evaluation.sh "$D/fixture" --fixtures
 B="$D/fixture/bin/boombox"
 bash tests/evaluation.sh "$B" "$D/qa"
+bash tests/evaluation-flac.sh "$B" "$D/qa"
+bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
 bash tests/evaluation-image.sh "$B" "$D/qa" --scale
 ```
@@ -47,8 +49,19 @@ boombox orphans "$MEDIA_FOLDER" --format json
 * 名前は完全一致。複数はアルバムのみ。明示IDと名前は併用しない。選曲の固定には tracks select。順番・再生範囲・重複を照合し、異なるライブラリや変化した選曲からは再開しない。
 * 準備は機器がなくても可能。録音が必要なときはターミナルでの確認後に「ミュージック」の再生を開始し、直接録音する。試し録音は本録音の照合対象外。参照診断での移動は対話端末の --trash だけ。
 * 通常保存は既存の書き込み可能なフォルダを --output で指定する。指定の誤りを全入れ替えに切り替えない。無変換とタグ変更を区別し、既存の変換済みファイルは照合記録が必要。機器の formats と preferred、形式別 limits、layout（album / artist / flat）、order（ascending / descending / shuffle）を使う。シャッフルは計画の seed を --seed で再指定する。
-* 全入れ替えは既存データを消去する。SCR-B2 の暗黙指定はない。--volume で実ラベルを指定し、消去直前に改めて端末で実ラベルを入力する。未承認・入力終了時は消去しない。消去後の取消で旧データは戻らない。実媒体による評価は行わない。
+* 全入れ替えは既存データを消去する。SCR-B2 の暗黙指定はない。--volume で実ラベルを指定し、消去直前に改めて端末で実ラベルを入力する。未承認・入力終了時は消去しない。消去後の取消で旧データは戻らない。実媒体による評価は行わない。選曲外の原本を含むライブラリの参照と、保存記録に残る通常保存先・録音領域・未完了の作業場所を確認する。消去承認後も再照合し、重複や不確実な状態では消去を始めない。
 * 設定は XDG_CONFIG_HOME、録音索引と作業用は XDG_CACHE_HOME の各 boombox-tools 配下。絶対パス以外はそれぞれ ~/.config、~/.cache を基点とする。旧設定は読み取り時に移行案を返し、config migrate または設定保存で検証後に更新する。設定変更で音源を移動しない。jobs に選曲・実行・照合記録を保持する。
+
+## 1.4.0 からの対応
+
+| 旧操作 | 評価用 CLI | 独立した確認が残る箇所 |
+|---|---|---|
+| config | config | 旧設定への割り込みと復旧 |
+| import-file / import-ytdlp | import | 実際の登録・権限・外部ネットワーク |
+| tracks / info | tracks / tracks info | 実ライブラリの同名候補と形式 |
+| orphans | orphans | 診断以外の操作は端末限定。移動直前に毎件照合し、一括処理は提供しない |
+| export / record | prepare | 録音・再生中の中断と設定復元 |
+| convert / writesd | write | 接続中の媒体交換・中断再開・GUIからの承認 |
 
 ## 応答と未完了の範囲
 

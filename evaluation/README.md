@@ -16,6 +16,8 @@ bash scripts/build-evaluation.sh "$D/cli"
 bash scripts/build-evaluation.sh "$D/fixture" --fixtures
 B="$D/fixture/bin/boombox"
 bash tests/evaluation.sh "$B" "$D/qa"
+bash tests/evaluation-flac.sh "$B" "$D/qa"
+bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
 bash tests/evaluation-image.sh "$B" "$D/qa" --scale
 ```
@@ -45,8 +47,19 @@ boombox orphans "$MEDIA_FOLDER" --format json
 * Names match exactly. Multiple names select albums only. Use one selector type. Use tracks select to retain the library, order, range and repeated positions. Reselect after changes.
 * Preparation requires no profile. Direct capture starts Music playback after terminal confirmation. Samples do not count as verified recordings. Only interactive --trash can move orphan candidates.
 * Specify an existing writable folder with --output. Errors never imply replacement. Audio passthrough may update output tags. Converted files require verification records. Profiles specify formats, preferred encoder, per-format limits, layout (album, artist or flat), and order (ascending, descending or shuffle). Pass the preview seed with --seed for the same shuffle.
-* Full replacement erases previous data. No implicit SCR-B2. Select with --volume and type the exact label again at the terminal before erasure. EOF or no approval cancels. Cancellation after erasure cannot restore old contents. Do not evaluate on physical media.
+* Full replacement erases previous data. No implicit SCR-B2. Select with --volume and type the exact label again at the terminal before erasure. EOF or no approval cancels. Cancellation after erasure cannot restore old contents. Do not evaluate on physical media. Replacement checks library references beyond the selection and previously recorded folder destinations, recording storage and unfinished work areas. These checks run again after confirmation. Unresolved conflicts prevent erasure.
 * Use boombox-tools under XDG_CONFIG_HOME for settings and jobs, XDG_CACHE_HOME for recording index and work. Relative or missing roots fall back independently to ~/.config and ~/.cache. Reads preview old settings. Use config migrate or save settings to commit a validated migration. Changing storage does not move recordings.
+
+## 1.4.0 operation mapping
+
+| Earlier operation | Evaluation CLI | Independent checks remaining |
+|---|---|---|
+| config | config | Recovery from interrupted migration |
+| import-file / import-ytdlp | import | Live registration, permissions, external network |
+| tracks / info | tracks / tracks info | Real library ambiguities and formats |
+| orphans | orphans | Interactive moves only, recheck each item. No batch mode |
+| export / record | prepare | Interrupted recording and restoring settings |
+| convert / writesd | write | Hot swaps, resuming transfers and GUI approvals |
 
 ## Responses and pending checks
 

@@ -82,6 +82,15 @@ bad from_path write ./input --output output
 bad missing_profile write Mix --output output
 bad removed write Mix --copy-only
 bad noTTY orphans --trash music
+bad batch orphans --trash --batch music
+"$cli" orphans --help > orphans.help
+if grep -q -- '--batch' orphans.help; then exit 1; fi
+bad protect_work orphans "$out/cache/boombox-tools/work"
+for op in tracks prepare write; do
+    bad "path_$op" "$op" "$out/input"
+    bad "selector_$op" "$op" --folder input
+    bad "unknown_$op" "$op" --selection "no-such-selector"
+done
 [[ ! -e config ]]
 ok selection_guards
 run selected tracks select Mix --items 1,2

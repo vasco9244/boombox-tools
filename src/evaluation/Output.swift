@@ -53,6 +53,7 @@ final class Output {
             }
             if let id = profile.raw["volume_uuid"] as? String, id != card.uuid { throw Failure(message:"Registered volume mismatch.",code:"media.changed") }
             volume = card; root = try OutputRoot(card.url)
+            try card.protect(settings)
             old = try card.snapshot()
         }
         for area in [stateDir,cacheDir,settings.work,settings.recordings] where overlap(root.url,area) {
@@ -210,6 +211,7 @@ final class Output {
             guard allowed >= bytes else { throw Failure(message:"Insufficient usable space.") }
             try settings.unchanged()
             try settings.checkDrive("work_dir")
+            try volume.protect(settings)
             try volume.confirm(old,profile:name,count:rows.count)
         } else if try capacity(root.url) < bytes { throw Failure(message:"Insufficient free space.") }
         try prep.verify(settings)
@@ -224,8 +226,8 @@ final class Output {
         try cancellation.check()
         defer { response.payload["items"] = deliveries.map(\.record) }
         if let volume {
-            response.payload["media_state"] = "erase_started"
             try volume.erase(old,root:root) {
+                try volume.protect(settings)
                 try settings.unchanged()
                 try settings.checkDrive("work_dir")
                 for d in deliveries {
