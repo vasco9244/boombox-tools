@@ -92,6 +92,24 @@ for op in tracks prepare write; do
     bad "unknown_$op" "$op" --selection "no-such-selector"
 done
 [[ ! -e config ]]
+# File Imports is itself a protected directory. Verify each registered
+# identity separately via hard links in an ordinary synthetic directory.
+mkdir music/Leftover music/Current
+for n in 0 1 2; do
+    source_file=$(jq -er ".[$n].location" music/registered.json)
+    ln "$source_file" music/Current/
+done
+cp input/02.mp3 music/Leftover/orphan.mp3
+shasum -a 256 music/Leftover/orphan.mp3 music/registered.json > diag.sha256
+run diagnosis orphans music
+assert diagnosis '.busy>=3 and ([.candidates[]|select(.folder==false)]|length)==1 and
+    any(.candidates[];.reason=="audio.unreferenced" and (.path|endswith("/Leftover/orphan.mp3"))) and
+    any(.candidates[];.reason=="folder.requires_moves" and (.path|endswith("/Leftover")) and (.requires|length)==1)'
+bad refuse_trash orphans --trash music
+shasum -a 256 -c diag.sha256
+for link in music/Current/*; do unlink "$link"; done
+rmdir music/Current
+ok read_only_diagnosis
 ok selection_guards
 run selected tracks select Mix --items 1,2
 id=$(jq -er '.selection_id' selected.json)

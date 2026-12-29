@@ -162,12 +162,28 @@ func diagnose(_ a:Arguments,_ settings:Settings) throws {
         throw Failure(message:"Choose a media folder separate from managed storage.",code:"storage.protected")
     }
     #if EVALUATION_FIXTURES
-    let snapshot = OrphanSnapshot(references:[],libraryID:"fixture",mediaRoot:root.path)
+    let media = try fixtureRoot()
+    let data = try readPersonalFile(media.appendingPathComponent("registered.json")) ?? Data("[]".utf8)
+    guard let rows = try JSONSerialization.jsonObject(with:data) as? [Object] else { throw invalid("Invalid simulated Music data.") }
+    var references = [OrphanReference]()
+    for row in rows {
+        guard let path = row["location"] as? String, let id = row["id"] as? String else { throw invalid("Incomplete simulated Music reference.") }
+        for music in [true,false] {
+            references.append(OrphanReference(id:id,title:row["title"] as? String ?? "",album:"",disc:0,track:0,
+                                               path:path,cloud:false,music:music,playlistID:nil,playlistName:nil,playlistKind:nil))
+        }
+    }
+    let snapshot = OrphanSnapshot(references:references,libraryID:try Library().id,mediaRoot:media.path)
     #else
     let snapshot = try OrphanReferences.load()
     #endif
     let diagnosis = try OrphanDiagnosis(OrphanTree.scan(root.path,mediaRoot:snapshot.mediaRoot),snapshot,metrics:OrphanMetrics())
-    response.payload["candidates"] = diagnosis.candidates.map { ["path":$0.path,"folder":$0.isFolder,"bytes":$0.bytes,"requires":$0.requires] as Object }
+    response.payload["candidates"] = diagnosis.candidates.enumerated().map { i,entry -> Object in
+        let reason = !entry.isFolder ? "audio.unreferenced" : (entry.requires.isEmpty ? "folder.empty_audio" : "folder.requires_moves")
+        let contents = entry.contents.map { ["path":$0.path,"folder":$0.kind == .folder,"bytes":$0.size] as Object }
+        return ["ordinal":i+1, "path":entry.path,"folder":entry.isFolder,"bytes":entry.bytes,
+                "reason":reason,"requires":entry.requires,"contents":contents]
+    }
     response.payload["busy"] = diagnosis.busy
     response.payload["held"] = diagnosis.heldReasons
     guard trash else { return }
