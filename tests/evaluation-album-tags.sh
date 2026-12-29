@@ -70,6 +70,22 @@ EOF
             if [[ $rc == 1 ]] && jq -e '.items[0]|.state=="conflict" and .reason=="output.tags"' stale.json >/dev/null; then
                 echo 'PASS invalid existing take'
             else echo 'FAIL invalid existing take'; fail=1; fi
+            converted="2-0-mp3"
+            file="$converted/$(jq -er '.items[0].relative_path' "$converted.retry")"
+            hash=$(jq -er '.items[0].sha256' "$converted.retry")
+            ticket=$(grep -l "$hash" config/boombox-tools/jobs/check-*.json)
+            cp "$file" new.mp3
+            ffmpeg -nostdin -v error -i new.mp3 -c copy -metadata disc=2 old.mp3
+            cp old.mp3 "$file"
+            jq --arg hash "$(shasum -a 256 old.mp3 |cut -d' ' -f1)" '.output=$hash' "$ticket" >receipt
+            cp receipt "$ticket"
+            rc=0
+            "$b" write Album --profile mp3 --output "$converted" --format json >stale-mp3.json || rc=$?
+            cmp old.mp3 "$file"
+            cmp receipt "$ticket"
+            if [[ $rc == 1 ]] && jq -e '.items[0].state=="conflict" and .items[0].reason=="output.tags"' stale-mp3.json >/dev/null; then
+                echo "PASS stale converted receipt"
+            else echo "FAIL stale converted receipt"; fail=1; fi
         fi
     done
     jq 'del(.[0].artist)' original.json >lib/catalog.json
