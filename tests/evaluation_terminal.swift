@@ -27,7 +27,7 @@ try client.run()
 try endpoint.close()
 alarm(90)
 let masterHandle = FileHandle(fileDescriptor:master,closeOnDealloc:true)
-var received = Data(), sent = false
+var received = Data(), sent = false, repliedToRecording = false
 var buffer = [UInt8](repeating:0,count:16384)
 while true {
     let n = Darwin.read(master,&buffer,buffer.count)
@@ -38,6 +38,24 @@ while true {
     received.append(b)
     let text = String(decoding:received,as:UTF8.self)
     if !sent && (text.contains("exact volume name") || text.contains("Type yes to continue")) {
+        if args[0] == "RECORD-ONLY" {
+            if !repliedToRecording && text.contains("Type yes to continue") {
+                try masterHandle.write(contentsOf:Data("yes\n".utf8))
+                repliedToRecording = true
+                received.removeAll()
+            } else if repliedToRecording && text.contains("exact volume name") {
+                try masterHandle.write(contentsOf:Data([4]))
+                sent = true
+            } else { exit(2) }
+            continue
+        }
+        // Allow the disk image test to check the staged bytes and swap
+        // its own image while this process is waiting for confirmation.
+        if let gate = ProcessInfo.processInfo.environment["BB_TEST_GATE"] {
+            guard text.contains("exact volume name") else { exit(2) }
+            try Data().write(to:URL(fileURLWithPath:gate+".ready"),options:.withoutOverwriting)
+            while !FileManager.default.fileExists(atPath:gate+".continue") { usleep(20000) }
+        }
         if let path = ProcessInfo.processInfo.environment["BB_TEST_NEW_REFERENCE"] {
             // Simulate a Music reference appearing while the operator is reading the plan.
             let db = URL(fileURLWithPath:ProcessInfo.processInfo.environment["BOOMBOX_FIXTURE"]!).appendingPathComponent("registered.json")

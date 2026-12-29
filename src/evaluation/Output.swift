@@ -52,13 +52,17 @@ final class Output {
                 throw Failure(message:"Registered medium replaced.",code:"media.changed")
             }
             if let id = profile.raw["volume_uuid"] as? String, id != card.uuid { throw Failure(message:"Registered volume mismatch.",code:"media.changed") }
-            volume = card; root = try OutputRoot(card.url)
+            if let disk = profile.raw["disk_uuid"] as? String, disk != card.partition {
+                throw Failure(message:"Registered partition mismatch.",code:"media.changed")
+            }
+            volume = card; root = try OutputRoot(card.url,replacement:true)
             try card.protect(settings)
             old = try card.snapshot()
         }
         for area in [stateDir,cacheDir,settings.work,settings.recordings] where overlap(root.url,area) {
             throw Failure(message:"The destination overlaps managed storage.",code:"storage.protected")
         }
+        if volume == nil { try root.protectOriginals() }
     }
 
     func run(_ prep:Preparation,preview:Bool) throws {
@@ -133,6 +137,11 @@ final class Output {
                     if let info = try entryInfo(dest) {
                         guard info.st_mode & S_IFMT == S_IFREG,info.st_dev == root.device else { throw invalid("Conflicting destination.") }
                         let found = try fingerprint(dest)
+                        // Old receipts and byte-identical takes can both contain stale tags.
+                        if let album = RecordedAlbum(row,recorded:record["action"] as? String == "reuse") {
+                            do { try album.verify(dest) }
+                            catch { record["state"] = "conflict"; throw error }
+                        }
                         let exact = !playlist && action.copy && !row.track.needsTrim && found == hash
                         let check = try readPersonalFile(evidence).map(jsonObject)
                         guard exact || (check?["key"] as? String == key && check?["output"] as? String == found) else {
@@ -223,6 +232,7 @@ final class Output {
                 guard try fingerprint(file) == d.record["sha256"] as? String else { throw Failure(message:"Staged file changed.") }
             } else { guard try fingerprint(d.destination) == d.existing else { throw Failure(message:"Existing file changed.") } }
         }
+        if volume == nil { try root.protectOriginals() }
         try cancellation.check()
         defer { response.payload["items"] = deliveries.map(\.record) }
         if let volume {

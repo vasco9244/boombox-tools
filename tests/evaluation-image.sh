@@ -29,6 +29,10 @@ hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname "$volume" "$c
 [[ ! -e $card && ! -L $card ]]
 hdiutil attach -quiet -nobrowse "$card_image"
 verify_card
+node=$(image_entity "$card_image" "$card")
+printf '%s\t%s\t%s\t%s\n' "$card_image" "$node" "$card" "$volume" > "$work/identity.tsv"
+cp "$work/images.plist" "$work/attached.plist"
+cp "$work/card.plist" "$work/attached-card.plist"
 "$cli" config media --format json > "$work/media.json"
 jq -e --arg v "$volume" '.available|map(.volume)|index($v)!=null' "$work/media.json"
 "$cli" config register "$volume" --format json > "$work/register.json"
@@ -46,11 +50,14 @@ if ./tty wrong "$cli" write --volume "$volume" --selection "$id" > "$work/cancel
 grep -q 'Cancelled' "$work/cancel.log"
 verify_card
 [[ $(cat "$card/old.mp3") == previous ]]
+shasum -a 256 "$card/old.mp3" >"$work/old.sha256"
 for answer in "" EOF-TEST "$(echo "$volume"|tr A-Z a-z)" Car; do
     verify_card
     if ./tty "$answer" "$cli" write --volume "$volume" --selection "$id" >>"$work/reject.log"; then exit 1; else [[ $? == 130 ]]; fi
     verify_card
     [[ $(cat "$card/old.mp3") == previous ]]
+    printf 'rejected=%q exit=130 ' "$answer" >> "$work/negative.log"
+    shasum -a 256 -c "$work/old.sha256" >> "$work/negative.log"
 done
 cp music/registered.json "$work/registration.json"
 verify_card
@@ -68,6 +75,7 @@ echo "PASS unselected original, late registration, case, device name, EOF and em
 verify_card
 [[ ! -e $card/old.mp3 && $(find "$card" -type f -name '*.mp3'|wc -l) -eq 2 ]]
 for f in output/Mix/*.mp3; do cmp "$f" "$card/Mix/${f##*/}"; done
+(cd "$card"; shasum -a 256 Mix/*.mp3) > "$work/two.sha256"
 echo "PASS exFAT write and readback $work"
 if [[ ${3:-} == --scale ]]; then
     [[ -f scale/retry.json && -f scale/good.json ]]
@@ -80,6 +88,8 @@ if [[ ${3:-} == --scale ]]; then
     ! grep -q 'exact volume name' "$work/refused.log" || exit 1
     verify_card
     for f in output/Mix/*.mp3; do cmp "$f" "$card/Mix/${f##*/}"; done
+    (cd "$card"; shasum -a 256 -c "$work/two.sha256") > "$work/refusal-readback.log"
+    [[ ! -e "$card/Scale" ]]
     cp scale/good.json music/catalog.json
     verify_card
     ./tty "$volume" "$cli" write Scale --volume "$volume" > "$work/scale.log"
@@ -87,5 +97,8 @@ if [[ ${3:-} == --scale ]]; then
     verify_card
     [[ ! -e "$card/Mix" && $(find "$card/Scale" -type f |wc -l) -eq 200 ]]
     for f in scale/Scale/*; do cmp "$f" "$card/Scale/${f##*/}"; done
+    (cd "$card"; shasum -a 256 Scale/*) > "$work/scale.sha256"
+    (cd scale; shasum -a 256 -c "$work/scale.sha256") > "$work/compare200.log"
+    [[ $(grep -c ': OK$' "$work/compare200.log") -eq 200 ]]
     echo "PASS exFAT 200 track readback"
 fi

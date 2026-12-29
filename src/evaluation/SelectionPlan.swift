@@ -32,16 +32,19 @@ struct Selection {
     }
     func save() throws {
         let file = try Self.file(id)
+        try cancellation.check()
         if try entryInfo(file) == nil { try privateFile(record,file) }
         guard try readPersonalFile(file) == record else { throw invalid("Changed selection file.") }
     }
     init(library:Library, groups:[MusicCollection], items:String?) throws {
         var all = [Occurrence](), source = [Object]()
         for (g,c) in groups.enumerated() {
+            try cancellation.check()
             let (group,tracks) = try c.resolved(in:library.collections)
             guard !tracks.isEmpty else { throw Failure(message:"Empty collection.",code:"selection.empty") }
             source.append(["kind":group.kind.rawValue,"id":group.id])
             for (i,t) in tracks.enumerated() {
+                try cancellation.check()
                 let bounds = PlaybackBounds(t)
                 let key = try digest(encoded([library.id,t.id,bounds.start,bounds.end,bounds.total] as [Any]))
                 all.append(Occurrence(ordinal:all.count+1,group:g,position:i+1,collection:group,track:t,key:key))
@@ -65,7 +68,14 @@ struct Selection {
             guard found.count == 1 else { throw changed }
             return found[0]
         }
-        let current = try Selection(library:library,groups:groups,items:saved.map(String.init).joined(separator:","))
+        // These positions came from the pinned record, not the user's --items.
+        // Resolve the full source first, even when only a subset was pinned.
+        let current:Selection
+        do {
+            current = try Selection(library:library,groups:groups,items:saved.map(String.init).joined(separator:","))
+        } catch let failure as Failure where ["selection.empty","arguments.invalid"].contains(failure.code) {
+            throw changed
+        }
         guard current.id == id else { throw changed }
         guard let subset else { return current }
         let numbers = try indices(subset,limit:saved.count).map { saved[$0-1] }
@@ -109,12 +119,13 @@ struct Preparation {
     var items = [Object](), files = [Int:URL](), pending = [Occurrence]()
     var blocked = false
     var seconds = 0.0
-    init(_ selection:Selection,_ settings:Settings,force:Bool) throws {
+    init(_ selection:Selection,_ settings:Settings,force:Bool, test:String? = nil) throws {
         self.selection = selection
         let plans = try makePlans(selection.rows.map(\.track))
         let store = RecordingStore(settings:settings)
         var decisions = [String:(String,String,URL?)](), total = 0.0, unknown = false
         for (row,plan) in zip(selection.rows,plans) {
+            try cancellation.check()
             var data = row.data
             if row.bounds.valid { total += row.bounds.duration } else { unknown = true }
             var action = "review", reason = plan.reasonCode
@@ -126,9 +137,9 @@ struct Preparation {
                 if decisions[row.key] == nil {
                     do {
                         let saved = try store.find(row.key)
-                        if let saved, !force { decisions[row.key] = ("reuse","recording.verified",saved) }
+                        if let saved, !force, test == nil { decisions[row.key] = ("reuse","recording.verified",saved) }
                         else {
-                            decisions[row.key] = ("record",force ? "recording.requested" : "recording.missing",nil)
+                            decisions[row.key] = ("record",force || test != nil ? "recording.requested" : "recording.missing",nil)
                             pending.append(row)
                             seconds += row.bounds.duration
                         }
@@ -147,11 +158,22 @@ struct Preparation {
             data["action"] = action; data["reason"] = reason
             items.append(data)
         }
-        response.payload = ["items":items,"selection_id":selection.id,"selected":items.count,
+        if let test, !blocked {
+            guard let length = Double(test), (1...60).contains(length), pending.count == 1, !force else {
+                throw invalid("Test requires one recording and 1–60 seconds.")
+            }
+            seconds = min(length,seconds)
+        }
+        response.payload = ["items":items,"selected":items.count,
             "total_duration_seconds":json(unknown ? nil : total),"known_recording_seconds":seconds,
             "known_recording_count":pending.count,"new_recording_count":json(blocked ? nil : pending.count),
             "recording_duration_seconds":json(blocked ? nil : seconds),
             "estimated_seconds":NSNull(),"estimate_reason":"unknown_throughput"]
+        if test != nil { response.payload["sample_only"] = true }
+        // Read-only plans can return an ID only when this exact record exists.
+        if try readPersonalFile(Selection.file(selection.id)) == selection.record {
+            response.payload["selection_id"] = selection.id
+        }
     }
     func verify(_ settings:Settings) throws {
         try settings.unchanged()
@@ -181,11 +203,16 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
               let id = job["selection_id"] as? String else { throw invalid("Cannot resume this job. Check settings.") }
         selection = try Selection.load(id,library:Library())
     } else { selection = try select(a,names) }
+    try cancellation.check()
     if command == "info", selection.rows.count != 1 { throw invalid("Select one track with --items.") }
     if a["rerecord"] != nil && a["items"] == nil { throw invalid("Select explicit --items for rerecording.") }
-    var prep = try Preparation(selection,settings,force:a["rerecord"] != nil || a["test"] != nil)
+    var prep = try Preparation(selection,settings,force:a["rerecord"] != nil,test:a["test"])
+    try cancellation.check()
     if tracks {
-        if command == "select" { try selection.save() }
+        if command == "select" {
+            try selection.save()
+            response.payload["selection_id"] = selection.id
+        }
         else if a["selection"] == nil { response.payload["selection_id"] = nil }
         if command == "info", let source = prep.files.values.first { response.payload["audio"] = try inspect(source).data }
         return
@@ -194,13 +221,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     let writing = a.operation == .write
     let output = writing ? try Output(a,settings:settings) : nil
     try output?.run(prep,preview:true)
-    let sample:Double?
-    if let value = a["test"] {
-        guard let length = Double(value), (1...60).contains(length), prep.pending.count == 1, a["rerecord"] == nil else { throw invalid("Test requires one missing recording and 1–60 seconds.") }
-        sample = min(length,prep.seconds)
-        response.payload["recording_duration_seconds"] = sample
-        response.payload["sample_only"] = true
-    } else { sample = nil }
+    let sample = a["test"] == nil ? nil : prep.seconds
     if !writing && !prep.pending.isEmpty {
         try settings.checkDrive("work_dir")
         try capacityBudget(settings:settings,recording:sample ?? prep.seconds,stage:0,output:nil)
@@ -219,6 +240,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     try MusicImport.withLock(stateDir) {
         try settings.unchanged()
         try selection.save()
+        response.payload["selection_id"] = selection.id
         try selection.recheck()
         var job:Object = ["command":a.operation.rawValue,"selection_id":selection.id,"settings":try settings.storageID(),
                            "work":settings.work.path,"recordings":settings.recordings.path]
@@ -228,7 +250,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             let startCount = prep.pending.count
             try settings.checkDrive("work_dir")
             try settings.checkDrive("recording_cache_dir")
-            let updated = try Preparation(selection,settings,force:a["rerecord"] != nil || a["test"] != nil)
+            let updated = try Preparation(selection,settings,force:a["rerecord"] != nil,test:a["test"])
             guard !updated.blocked,updated.pending.map(\.key) == prep.pending.map(\.key) else { throw Failure(message:"Recording plan changed.") }
             for row in prep.pending {
                 try cancellation.check()

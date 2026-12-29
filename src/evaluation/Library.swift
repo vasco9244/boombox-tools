@@ -79,11 +79,47 @@ func activityLock() throws -> RecordingLock {
     return try RecordingLock(path:stateDir.appendingPathComponent("operation.lock").path)
 }
 
+// Apply the same registration checks to both importers before either can
+// accept a duplicate or modify a playlist. Never fetch a URL on retry.
+private func checkedImportBridge(_ input:URL?, ffmpeg:URL) -> MusicRequest {
+    return { action, request in
+        try cancellation.check()
+        let result = try musicRequest(action,request)
+        guard action == "inspect" else { return result }
+        let snapshot = try MusicImport.object(result)
+        guard let path = snapshot["mediaFolder"] as? String, path.hasPrefix("/"),
+              let tracks = snapshot["tracks"] as? [Object] else {
+            throw MusicImportError("Cannot determine Music state.")
+        }
+        let media = MusicImport.canonical(URL(fileURLWithPath:path))
+        if let input, overlap(input,media.appendingPathComponent("File Imports")) {
+            throw MusicImportError("The input overlaps the Music registration directory. Choose a separate source.")
+        }
+        if tracks.count == 1 {
+            do {
+                let file = try MusicImport.verifyTrack(tracks[0],media:media)
+                guard let id = tracks[0]["id"] as? String, !id.isEmpty,
+                      let st = try entryInfo(file), st.st_size > 0 else { throw invalid("Empty registration.") }
+                let before = try fingerprint(file)
+                _ = try inspect(file)
+                _ = try ImportProcesses.output(ffmpeg,["-nostdin","-v","error","-xerror","-abort_on","empty_output",
+                    "-i",file.path,"-map","0:a:0","-f","null","-"],timeout:3600)
+                guard try fingerprint(file) == before else { throw invalid("Registration changed.") }
+            } catch {
+                try cancellation.check()
+                throw MusicImportError("Cannot verify registered audio. Check the existing Music entry before retrying.")
+            }
+        }
+        return result
+    }
+}
+
 func importMedia(_ a:Arguments,_ settings:Settings) throws {
     guard a.words.count == 1 else { throw invalid(Operation.import.usage) }
     let source = a.words[0]
     let remote = source.range(of:"^[a-zA-Z][a-zA-Z0-9+.-]*:",options:.regularExpression) != nil
     var inputs = [URL]()
+    var inputRoot:URL?
     if remote {
         guard let url = URL(string:source,encodingInvalidCharacters:false), ["http","https"].contains(url.scheme?.lowercased()),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { throw invalid("Invalid HTTP(S) URL.") }
@@ -92,6 +128,7 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         let file = URL(fileURLWithPath:source)
         guard let st = try entryInfo(file), !overlap(file,settings.work), !overlap(file,settings.recordings),!overlap(file,stateDir) else { throw invalid("Missing or unsafe input.") }
         let directory = st.st_mode & S_IFMT == S_IFDIR
+        inputRoot = file
         let files = directory ? try fm.contentsOfDirectory(at:file,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) : [file]
         inputs = try files.filter {
             guard FileImporter.extensions.contains($0.pathExtension.lowercased()), let info = try entryInfo($0) else { return false }
@@ -115,6 +152,8 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         try realDirectory(settings.work,create:true)
         try settings.unchanged()
     }
+    let bridge = checkedImportBridge(inputRoot,ffmpeg:ffmpeg)
+    response.progress("import",0,max(1,inputs.count))
     if remote {
         response.payload["input_kind"] = "url"
         let opts = VideoOptions(cookiesFromBrowser:a["cookies-from-browser"],url:source,playlist:a["playlist"],
@@ -134,11 +173,11 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         let importer = VideoImporter(extract:extract,download:download,prepare:{
             try audio.prepare(source:$0.audio,thumbnail:$0.thumbnail,work:$1,tags:$2,best:$3,expectedCodec:$0.codec)
         },verify:{ try AudioMediaTools.verifyStoredCopy(ffmpeg:ffmpeg,ffprobe:probe,source:$0,result:$1) },
-        bridge:musicRequest,log:report,output:report,cancelled:{ cancellation.requested })
+        bridge:bridge,log:report,output:report,cancelled:{ cancellation.requested })
         try importer.run(opts,support:settings.work) { add("URL",$0,$1) }
     } else {
         let importer = FileImporter(ffmpeg:ffmpeg,ffprobe:probe,shasum:URL(fileURLWithPath:"/usr/bin/shasum"),
-            bridge:musicRequest,log:report,cancelled:{ cancellation.requested })
+            bridge:bridge,log:report,cancelled:{ cancellation.requested })
         _ = try importer.importDirectory(URL(fileURLWithPath:source),support:settings.work,playlist:a["playlist"],dryRun:a.dry,inputs:inputs) {
             add($0.lastPathComponent,$1,$2)
         }
@@ -147,6 +186,9 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
     for key in ["imported","planned","existing","failed","skipped"] { response.payload[key] = rows.filter { $0["action"] as? String == key }.count }
     try cancellation.check()
     guard !rows.contains(where:{ $0["action"] as? String == "failed" }) else {
+        guard rows.contains(where:{ ["imported","planned","existing"].contains($0["action"] as? String ?? "") }) else {
+            throw Failure(message:"Import failed. No inputs succeeded.",code:"import.failed")
+        }
         response.payload["status"] = "partial"
         throw Failure(message:"Import incomplete.",code:"import.partial")
     }

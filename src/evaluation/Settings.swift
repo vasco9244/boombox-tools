@@ -67,6 +67,18 @@ struct Profile {
         guard Set(p.keys).isSubset(of:keys.union(Self.limits)), let f = p["formats"] as? [String],
               Set(f).count == f.count, Set(f).isSubset(of:Self.codecs),
               (p["limits"] == nil || p["limits"] is [String:Object]) else { throw error }
+        if let label = p["volume"] {
+            guard let value = label as? String, Preferences.valid(value),
+                  ![".",".."].contains(value), !value.contains("/"), !value.contains(":") else {
+                throw invalid("Invalid volume label.")
+            }
+        }
+        for key in ["volume_uuid","disk_uuid"] where p[key] != nil {
+            guard let value = p[key] as? String, UUID(uuidString:value) != nil else {
+                throw invalid("Invalid \(key).")
+            }
+        }
+        guard p["disk_uuid"] == nil || p["volume_uuid"] != nil else { throw invalid("Missing volume_uuid.") }
         formats = f
         raw = p
         preferred = p["preferred"] as? String ?? (f.count == 1 ? f[0] : "")

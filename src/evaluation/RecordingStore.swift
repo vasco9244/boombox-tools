@@ -49,11 +49,13 @@ struct RecordingStore {
         return try database(write:false) { conn in
             var q:OpaquePointer?
             defer { sqlite3_finalize(q) }
-            guard sqlite3_prepare_v2(conn,"SELECT file,hash,store,inode FROM takes WHERE id=? AND verified=1",-1,&q,nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(conn,"SELECT file,hash,store,inode,verified FROM takes WHERE id=?",-1,&q,nil) == SQLITE_OK,
                   sqlite3_bind_text(q,1,key,-1,transient) == SQLITE_OK else { throw conflict }
             let step = sqlite3_step(q)
             if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW, let f = sqlite3_column_text(q,0), let h = sqlite3_column_text(q,1),
+            // Only a genuinely absent key means that a recording is missing.
+            guard step == SQLITE_ROW, sqlite3_column_type(q,4) == SQLITE_INTEGER,
+                  sqlite3_column_int64(q,4) == 1, let f = sqlite3_column_text(q,0), let h = sqlite3_column_text(q,1),
                   let s = sqlite3_column_text(q,2), let i = sqlite3_column_text(q,3) else { throw conflict }
             let name = String(cString:f)
             guard let uuid = UUID(uuidString:String(name.dropLast(4))), name == uuid.uuidString+".m4a",

@@ -34,6 +34,32 @@ func inspect(_ file:URL) throws -> AudioSpec {
     return AudioSpec(codec:codec,rate:rate,bits:depth,channels:channels,kbps:bits/1000 + (bits%1000 > 0 ? 1 : 0))
 }
 
+// A take belongs to the recording cache. Album metadata belongs to the
+// current Music selection, including original (not output) track numbers.
+struct RecordedAlbum {
+    let fields:[String:String]
+    init?(_ row:Occurrence, recorded:Bool) {
+        guard recorded, row.collection.kind == .album else { return nil }
+        let t = row.track
+        var tags = ["title":t.title,"album":row.collection.name]
+        if let artist = t.mediaItem?.artist?.name ?? row.collection.albumArtist, !artist.isEmpty {
+            tags["artist"] = artist
+        }
+        if let artist = row.collection.albumArtist, !artist.isEmpty { tags["album_artist"] = artist }
+        if t.originalTrack > 0 { tags["track"] = String(t.originalTrack) }
+        if t.originalDisc > 0 { tags["disc"] = String(t.originalDisc) }
+        fields = tags
+    }
+    func verify(_ file:URL) throws {
+        let bytes = try AudioMediaTools.output(executable("ffprobe"),["-v","error","-show_format","-of","json",file.path])
+        let format = try jsonObject(bytes)["format"] as? Object
+        let tags = format?["tags"] as? [String:String] ?? [:]
+        guard fields.allSatisfy({ key,value in
+            tags.contains { $0.key.lowercased() == key && $0.value == value }
+        }) else { throw Failure(message:"Recorded album tags do not match the selection.",code:"output.tags") }
+    }
+}
+
 struct Conversion {
     let source:AudioSpec, target:AudioSpec, reasons:[String]
     var copy:Bool { reasons.isEmpty }
@@ -77,7 +103,8 @@ struct Conversion {
         let ffmpeg = try executable("ffmpeg")
         let preserve = trim && copy && ["m4a","alac","mp4"].contains(input.pathExtension.lowercased()) && row.collection.kind == .playlist
         let original = preserve ? try Compilation(album:row.collection.name,artist:artist,count:total).checkLayout(input,preserveItems:true) : nil
-        if copy && !trim && input.pathExtension.lowercased() == target.ext {
+        let album = RecordedAlbum(row,recorded:recorded)
+        if copy && !trim && album == nil && input.pathExtension.lowercased() == target.ext {
             try fm.copyItem(at:input,to:output)
         } else {
             var args = ["-nostdin","-n","-v","error","-xerror"]
@@ -85,6 +112,11 @@ struct Conversion {
             args += ["-i",input.path]
             if trim { args += ["-t",String(row.bounds.duration)] }
             args += ["-map","0:a:0","-map","0:v?","-map_metadata","0","-c:v","copy"]
+            if let album {
+                for (key,value) in album.fields.sorted(by:{ $0.key < $1.key }) {
+                    args += ["-metadata",key+"="+value]
+                }
+            }
             if copy { args += ["-c:a","copy"] }
             else {
                 args += ["-ar",String(target.rate),"-ac",String(target.channels)]
@@ -107,6 +139,7 @@ struct Conversion {
             _ = try tags.apply(output,ext:target.ext,ordinal:playlistOrdinal,originalItems:original)
             try tags.verifyCompleted(output,ordinal:playlistOrdinal)
         }
+        try album?.verify(output)
         let actual = try inspect(output)
         guard actual.codec == target.codec, actual.rate == target.rate, actual.channels == target.channels,
               actual.violations(profile).isEmpty, target.bits == 0 || target.bits == actual.bits || copy else {

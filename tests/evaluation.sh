@@ -27,10 +27,12 @@ tone 410 44100 -sample_fmt s16 -c:a flac -metadata title=First "input/01 テス�
 tone 520 44100 -c:a libmp3lame -b:a 128k input/02.mp3
 tone 630 96000 -sample_fmt s32 -bits_per_raw_sample 24 -c:a flac input/03.flac
 mkdir input/sub
+cp input/02.mp3 input/.hidden.mp3
+cp input/03.flac input/sub/nested.flac
 ln -s 03.flac input/link.flac
 chmod 444 input/0*
 chmod 555 input
-shasum -a 256 input/*.* > sources.sha256
+shasum -a 256 input/*.* input/.hidden.mp3 input/sub/nested.flac > sources.sha256
 run initial config
 run plan import input --dry-run
 assert plan '.planned==3'
@@ -43,6 +45,8 @@ bad missing import missing
 bad double import input http://example.invalid
 bad arg import
 [[ ! -e config && ! -e cache && ! -e music/registered.json ]]
+bad empty_library orphans music
+assert empty_library '.message|contains("Empty library")'
 ok import_preflight
 run three import input
 assert three '.imported==3 and .failed==0'
@@ -68,6 +72,11 @@ cat > music/catalog.json <<'JSON'
  {"kind":"playlist","name":"Repeat","id":"14","tracks":[{"id":"p","title":"Protected","protected":true,"seconds":180},{"id":"1","title":"One","seconds":0.4},{"id":"p","title":"Protected","protected":true,"seconds":180}]},
  {"kind":"album","name":"More","artist":"Group","id":"15","tracks":[{"id":"1","title":"One","track":1,"seconds":0.4}]}]
 JSON
+cp music/catalog.json combined.json
+jq '.+[.[0]+{id:"same-name"}]' combined.json >music/catalog.json
+bad two_lists tracks --playlist Mix
+assert two_lists '.reason=="selection.ambiguous" and (.candidates|length)==2'
+cp combined.json music/catalog.json
 run list tracks list
 bad ambiguous tracks Album
 assert ambiguous '.reason=="selection.ambiguous" and (.candidates|length)==2'
@@ -113,6 +122,11 @@ ok read_only_diagnosis
 ok selection_guards
 run selected tracks select Mix --items 1,2
 id=$(jq -er '.selection_id' selected.json)
+run replay tracks --selection "$id"
+run named tracks Mix --items 1,2
+for n in selected replay named; do jq -S .items "$n.json" >"$n.items"; done
+cmp selected.items replay.items
+cmp selected.items named.items
 run prep prepare --selection "$id"
 assert prep '.selected==2 and .new_recording_count==0'
 run car config profile Car '{"formats":["mp3"],"max_bitrate":192}'

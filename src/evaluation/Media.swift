@@ -7,7 +7,33 @@ func folded(_ s:String) -> String {
     s.precomposedStringWithCanonicalMapping.folding(options:[.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US_POSIX"))
 }
 
+// Include originals outside the selected rows and playlist-only references.
+private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) throws {
+    #if EVALUATION_FIXTURES
+    let root = try fixtureRoot()
+    try check(root.path)
+    if let data = try readPersonalFile(root.appendingPathComponent("registered.json")) {
+        guard let rows = try JSONSerialization.jsonObject(with:data) as? [Object] else { throw failure }
+        for row in rows {
+            guard let path = row["location"] as? String else { throw failure }
+            try check(path)
+        }
+    }
+    for group in try Library().collections {
+        for track in group.syntheticTracks ?? [] { if let location = track.location { try check(location.path) } }
+    }
+    #else
+    let snapshot = try OrphanReferences.load()
+    try check(snapshot.mediaRoot)
+    for reference in snapshot.references {
+        if let path = reference.path { try check(path) }
+        else if !reference.cloud { throw failure }
+    }
+    #endif
+}
+
 struct Volume {
+    let partition:String?
     let url:URL, label:String, uuid:String, device:dev_t, identity:String, size:Int, allocation:Int
     var data:Object { ["volume":label,"uuid":uuid,"capacity":size,"allocation_unit":allocation] }
 
@@ -32,9 +58,10 @@ struct Volume {
         #if EVALUATION_FIXTURES
         guard bus == "Disk Image", name == environment["BOOMBOX_TEST_VOLUME"] else { throw mediaError }
         #endif
+        partition = d["DiskUUID"] as? String
         label = name; uuid = id; device = root.st_dev; size = bytes; allocation = unit
         url = URL(fileURLWithPath:path,isDirectory:true)
-        identity = "\(id):\(node):\(disk.st_ino):\(disk.st_ctimespec.tv_sec):\(disk.st_ctimespec.tv_nsec):\(bytes):\(unit)"
+        identity = "\(id):\(partition ?? ""):\(node):\(disk.st_ino):\(disk.st_ctimespec.tv_sec):\(disk.st_ctimespec.tv_nsec):\(bytes):\(unit)"
     }
     static func list() throws -> [Object] {
         try fm.contentsOfDirectory(atPath:"/Volumes").sorted().compactMap { try? Volume($0).data }
@@ -76,27 +103,7 @@ struct Volume {
                 }
             }
         }
-        #if EVALUATION_FIXTURES
-        let root = try fixtureRoot()
-        try check(root.path)
-        if let data = try readPersonalFile(root.appendingPathComponent("registered.json")) {
-            guard let rows = try JSONSerialization.jsonObject(with:data) as? [Object] else { throw mediaError }
-            for row in rows {
-                guard let path = row["location"] as? String else { throw mediaError }
-                try check(path)
-            }
-        }
-        for group in try Library().collections {
-            for track in group.syntheticTracks ?? [] { if let location = track.location { try check(location.path) } }
-        }
-        #else
-        let snapshot = try OrphanReferences.load()
-        try check(snapshot.mediaRoot)
-        for reference in snapshot.references {
-            if let path = reference.path { try check(path) }
-            else if !reference.cloud { throw mediaError }
-        }
-        #endif
+        try visitLibraryPaths(mediaError,check:check)
         try verify()
     }
     func snapshot() throws -> [String:String] {
@@ -162,8 +169,12 @@ func stamp(_ st:stat) -> String {
 // there. Incomplete files remain unverified and must never be overwritten.
 final class OutputRoot {
     let url:URL, fd:Int32, device:dev_t, inode:ino_t
-    init(_ url:URL) throws {
-        try realDirectory(url)
+    private let changed:Failure
+    init(_ url:URL, replacement:Bool = false) throws {
+        changed = replacement ? mediaError :
+            Failure(message:"Output folder changed or disconnected. Select the folder again.",code:"output.changed")
+        do { try realDirectory(url) }
+        catch { throw replacement ? mediaError : Failure(message:"Choose an existing writable output folder.",code:"output.unavailable") }
         var st = stat()
         let opened = open(url.path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)
         guard opened >= 0, fstat(opened,&st) == 0, access(url.path,W_OK | X_OK) == 0 else {
@@ -174,21 +185,35 @@ final class OutputRoot {
     }
     deinit { close(fd) }
     func check() throws {
-        try realDirectory(url)
-        guard let st = try entryInfo(url), st.st_dev == device, st.st_ino == inode else { throw mediaError }
+        do {
+            try realDirectory(url)
+            guard let st = try entryInfo(url), st.st_dev == device, st.st_ino == inode else { throw changed }
+        } catch { throw changed }
+    }
+    func protectOriginals() throws {
+        try check()
+        let unsafe = Failure(message:"Choose an output folder separate from Music originals.",code:"storage.protected")
+        var seen = Set<String>()
+        try visitLibraryPaths(unsafe) { path in
+            guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw unsafe }
+            guard seen.insert(path).inserted else { return }
+            try cancellation.check()
+            if overlap(url,URL(fileURLWithPath:path)) { throw unsafe }
+        }
+        try check()
     }
     func directory(_ parts:[String],create:Bool) throws -> Int32 {
         try check()
         var p = dup(fd)
-        guard p >= 0 else { throw mediaError }
+        guard p >= 0 else { throw changed }
         for name in parts {
-            if create && mkdirat(p,name,0o700) != 0 && errno != EEXIST { close(p); throw mediaError }
+            if create && mkdirat(p,name,0o700) != 0 && errno != EEXIST { close(p); throw changed }
             let next = openat(p,name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)
             close(p)
             var st = stat()
             guard next >= 0, fstat(next,&st) == 0, st.st_dev == device else {
                 if next >= 0 { close(next) }
-                throw mediaError
+                throw changed
             }
             p = next
         }
@@ -198,11 +223,11 @@ final class OutputRoot {
         let p = try directory(Array(parts.dropLast()),create:true)
         defer { close(p) }
         var fs = statfs()
-        guard fstatfs(p,&fs) == 0 else { throw mediaError }
+        guard fstatfs(p,&fs) == 0 else { throw changed }
         let atomic = withUnsafeBytes(of:&fs.f_fstypename) { String(decoding:$0.prefix(while:{$0 != 0}),as:UTF8.self) == "apfs" }
         let partial = atomic ? ".boombox-\(UUID().uuidString).partial" : parts.last!
         let fd = openat(p,partial,O_EXCL|O_CREAT|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0o600)
-        guard fd >= 0 else { throw mediaError }
+        guard fd >= 0 else { throw changed }
         let out = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer { try? out.close() }
         let input = try FileHandle(forReadingFrom:staged)

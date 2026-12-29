@@ -21,10 +21,12 @@ bash tests/evaluation.sh "$B" "$D/qa"
 bash tests/evaluation-flac.sh "$B" "$D/qa"
 bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
+bash tests/evaluation-acceptance.sh "$B" "$D/acceptance"
 bash tests/evaluation-image.sh "$B" "$D/qa" --scale
+bash tests/evaluation-destinations.sh "$B" "$D/qa"
 ```
 
-最後の試験だけが新規の仮想exFATを扱う。テストスクリプトはイメージのパスと接続先を検査し、試験版のCLIは指定されたラベルのディスクイメージだけを全入れ替えの対象にする。試験は同じ qa を使って順に行う。繰り返すときは新しい D を使う。#10 の指定PNGのコピーから左側だけを取り出す場合は `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` を使う。原本と生成物をリポジトリに保存しない。
+最後の2試験は新規の仮想exFATだけを使用する。最後の試験は消去承認待ちの間に作成元を確認したイメージを切断し、別の同名イメージに交換する。テストスクリプトはイメージのパスと接続先を検査し、試験版のCLIは指定されたラベルのディスクイメージだけを全入れ替えの対象にする。試験は同じ qa を使って順に行う。繰り返すときは新しい D を使う。#10 の指定PNGのコピーから左側だけを取り出す場合は `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` を使う。原本と生成物をリポジトリに保存しない。
 
 ## 利用例と確認項目
 
@@ -51,6 +53,13 @@ boombox orphans "$MEDIA_FOLDER" --format json
 * 通常保存は既存の書き込み可能なフォルダを --output で指定する。指定の誤りを全入れ替えに切り替えない。無変換とタグ変更を区別し、既存の変換済みファイルは照合記録が必要。機器の formats と preferred、形式別 limits、layout（album / artist / flat）、order（ascending / descending / shuffle）を使う。シャッフルは計画の seed を --seed で再指定する。
 * 全入れ替えは既存データを消去する。SCR-B2 の暗黙指定はない。--volume で実ラベルを指定し、消去直前に改めて端末で実ラベルを入力する。未承認・入力終了時は消去しない。消去後の取消で旧データは戻らない。実媒体による評価は行わない。選曲外の原本を含むライブラリの参照と、保存記録に残る通常保存先・録音領域・未完了の作業場所を確認する。消去承認後も再照合し、重複や不確実な状態では消去を始めない。
 * 設定は XDG_CONFIG_HOME、録音索引と作業用は XDG_CACHE_HOME の各 boombox-tools 配下。絶対パス以外はそれぞれ ~/.config、~/.cache を基点とする。旧設定は読み取り時に移行案を返し、config migrate または設定保存で検証後に更新する。設定変更で音源を移動しない。jobs に選曲・実行・照合記録を保持する。
+
+## CLI単体の再試験（#50〜#62）
+
+* 取り込み元と登録用コピーの作成先が重なる場合は拒否する。既登録の判定には登録先の音声を最後まで復号できることが必要。全件失敗は failed、成功と失敗の混在は partial とし、どちらも終了値1。経過時間は先頭の処理から測る。
+* 媒体識別子の形式が不正な場合は設定を更新しない。通常保存でも選曲外を含む参照先との重複を事前と書き込み前に調べる。保存先の差し替えは output.changed、全入れ替えでの媒体変更は media.changed。
+* 固定選曲の短縮や空化は selection.changed。読み取りだけの部分照会では、同じ選曲を保存済みの場合だけ selection_id を返す。開始通知後の中断は cancelled の終端結果1件、終了値130。
+* 検証済みでない録音索引行は要確認とし、新規録音件数・秒数は未確定とする。試し録音の秒数は指定長と選んだ録音範囲の短い方を使う。アルバム用の再利用では保存時に現在の曲名などを反映して照合し、録音原本は変えない。
 
 ## 1.4.0 からの対応
 

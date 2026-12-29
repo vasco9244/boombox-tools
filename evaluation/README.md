@@ -19,10 +19,12 @@ bash tests/evaluation.sh "$B" "$D/qa"
 bash tests/evaluation-flac.sh "$B" "$D/qa"
 bash tests/evaluation-reuse.sh "$B" "$D/qa"
 bash tests/evaluation-scale.sh "$B" "$D/qa"
+bash tests/evaluation-acceptance.sh "$B" "$D/acceptance"
 bash tests/evaluation-image.sh "$B" "$D/qa" --scale
+bash tests/evaluation-destinations.sh "$B" "$D/qa"
 ```
 
-Only the last test mounts a fresh virtual exFAT image. It checks the backing file and mount. The fixture executable restricts replacement to the named disk image. Use the same qa directory in order and a fresh D for each full run. Run `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` on the approved original to extract the left artwork from a copy. Keep both original and generated resources outside source control.
+Only the last two tests mount fresh virtual exFAT images. The last one detaches a verified test image and mounts a second one with the same label during confirmation. It checks the backing file and mount. The fixture executable restricts replacement to the named disk image. Use the same qa directory in order and a fresh D for each full run. Run `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` on the approved original to extract the left artwork from a copy. Keep both original and generated resources outside source control.
 
 ## Examples for an isolated library
 
@@ -49,6 +51,13 @@ boombox orphans "$MEDIA_FOLDER" --format json
 * Specify an existing writable folder with --output. Errors never imply replacement. Audio passthrough may update output tags. Converted files require verification records. Profiles specify formats, preferred encoder, per-format limits, layout (album, artist or flat), and order (ascending, descending or shuffle). Pass the preview seed with --seed for the same shuffle.
 * Full replacement erases previous data. No implicit SCR-B2. Select with --volume and type the exact label again at the terminal before erasure. EOF or no approval cancels. Cancellation after erasure cannot restore old contents. Do not evaluate on physical media. Replacement checks library references beyond the selection and previously recorded folder destinations, recording storage and unfinished work areas. These checks run again after confirmation. Unresolved conflicts prevent erasure.
 * Use boombox-tools under XDG_CONFIG_HOME for settings and jobs, XDG_CACHE_HOME for recording index and work. Relative or missing roots fall back independently to ~/.config and ~/.cache. Reads preview old settings. Use config migrate or save settings to commit a validated migration. Changing storage does not move recordings.
+
+## Standalone CLI checks (#50–#62)
+
+* Reject overlap between the input and the registration directory. Fully decode registered audio before accepting a duplicate. All failures give failed, mixed successes and failures give partial. Both exit 1. Elapsed time includes the first item.
+* Invalid medium identifiers block settings updates. Folder output checks unselected library references before planning and before writing. A replaced folder gives output.changed. A changed medium during replacement gives media.changed.
+* A shortened or emptied pinned selection gives selection.changed. Read-only subsets return selection_id only for an identical saved selection. Interruption after start returns one cancelled result and exit 130.
+* Unverified index rows require review and leave new recording count and seconds unknown. Sample duration is capped by the selected range. Reused album takes receive current track metadata at output, verified without editing the cached take.
 
 ## 1.4.0 operation mapping
 

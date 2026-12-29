@@ -160,18 +160,23 @@ enum CLI {
             print("Use --format json or --events. See boombox --capabilities for this internal build.")
             return
         }
-        ImportProcesses.interrupted = { cancellation.requested }
+        // Install both signal sources before the first observable start event.
+        let monitor = cancellation
+        ImportProcesses.interrupted = { monitor.requested }
         do {
             guard let op = Operation(rawValue:response.command) else { throw invalid("See boombox --help.") }
             let a = try Arguments(op,Array(args.dropFirst()))
             response.send("start",["dry_run":a.dry])
+            try monitor.check()
             let settings = try Settings()
+            try monitor.check()
             switch op {
             case .config: try settings.configure(a.words)
             case .tracks, .prepare, .write: try operate(a,settings)
             case .import: try importMedia(a,settings)
             case .orphans: try diagnose(a,settings)
             }
+            try monitor.check()
             response.payload["status"] = "ok"
             response.send("result",response.payload)
         } catch {
