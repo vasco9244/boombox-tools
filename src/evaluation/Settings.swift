@@ -61,12 +61,7 @@ struct Profile {
     func limit(_ name:String, for codec:String) -> Int? {
         (raw["limits"] as? [String:Object])?[codec]?[name] as? Int ?? raw[name] as? Int
     }
-    init(_ p:Object, allowPending:Bool = false) throws {
-        let error = invalid("Check supported formats, preferred encoder, limits, layout and order.")
-        let keys:Set<String> = ["formats","preferred","layout","order","limits","bitrate","quality","volume","volume_uuid","disk_uuid","needs_review"]
-        guard Set(p.keys).isSubset(of:keys.union(Self.limits)), let f = p["formats"] as? [String],
-              Set(f).count == f.count, Set(f).isSubset(of:Self.codecs),
-              (p["limits"] == nil || p["limits"] is [String:Object]) else { throw error }
+    private static func validateMedia(_ p:Object) throws {
         if let label = p["volume"] {
             guard let value = label as? String, Preferences.valid(value),
                   ![".",".."].contains(value), !value.contains("/"), !value.contains(":") else {
@@ -79,6 +74,63 @@ struct Profile {
             }
         }
         guard p["disk_uuid"] == nil || p["volume_uuid"] != nil else { throw invalid("Missing volume_uuid.") }
+    }
+    private static func validateLimits(_ c:Object) throws {
+        for k in Self.limits where c[k] != nil {
+            let error = invalid("Invalid limit for \(k).")
+            guard let v = positiveInt(c[k]) else { throw error }
+            switch k {
+            case "max_sample_rate": guard (8000...384000).contains(v) else { throw error }
+            case "max_bit_depth": guard [16,24,32].contains(v) else { throw error }
+            case "max_channels": guard (1...32).contains(v) else { throw error }
+            default: guard (8...9999).contains(v) else { throw error }
+            }
+        }
+    }
+    // Validate the complete v1 input before any v2 fields can hide invalid values.
+    static func validateLegacy(_ p:Object) throws -> String {
+        let keys:Set<String> = ["format","quality","bitrate","max_bitrate","max_sample_rate","max_bit_depth",
+            "volume","volume_uuid","disk_uuid","channels","order","layout","passthrough","copy_only"]
+        guard Set(p.keys).isSubset(of:keys) else { throw invalid("Unknown legacy profile field.") }
+        guard let codec = p["format"] as? String, codecs.contains(codec) else { throw invalid("Invalid legacy format.") }
+        try validateMedia(p)
+        try validateLimits(p)
+        guard let order = (p["order"] ?? "ascending") as? String, ["ascending","descending","shuffle"].contains(order),
+              (p["layout"] ?? "preserve") as? String == (order == "shuffle" ? "flat" : "preserve") else {
+            throw invalid("Check legacy order and layout.")
+        }
+        guard let channels = (p["channels"] ?? "preserve") as? String,
+              ["stereo","exclude","preserve"].contains(channels) else { throw invalid("Invalid legacy channels.") }
+        guard let pass = (p["passthrough"] ?? [String]()) as? [String],
+              Set(pass).count == pass.count, Set(pass).isSubset(of:codecs) else { throw invalid("Invalid legacy passthrough.") }
+        guard let only = (p["copy_only"] ?? false) as? NSNumber, CFGetTypeID(only) == CFBooleanGetTypeID() else {
+            throw invalid("Expected a boolean for copy_only.")
+        }
+        if only.boolValue && (channels == "stereo" || p["bitrate"] != nil || p["quality"] != nil) {
+            throw invalid("copy_only conflicts with stereo mixing or encoding options.")
+        }
+        if let q = p["quality"], codec != "mp3" || q as? String != "V0" || p["bitrate"] != nil {
+            throw invalid("Legacy quality requires MP3 V0 without a fixed bitrate.")
+        }
+        if let value = p["bitrate"] {
+            guard codec == "mp3", let n = positiveInt(value),
+                  [32,40,48,56,64,80,96,112,128,160,192,224,256,320].contains(n) else {
+                throw invalid("Expected a supported legacy MP3 bitrate.")
+            }
+        }
+        if let cap = positiveInt(p["max_bitrate"]),
+           (positiveInt(p["bitrate"]) ?? 0) > cap || (codec == "aac" && !only.boolValue && cap < 256) {
+            throw invalid("Legacy encoder bitrate exceeds max_bitrate.")
+        }
+        return codec
+    }
+    init(_ p:Object, allowPending:Bool = false) throws {
+        let error = invalid("Check supported formats, preferred encoder, limits, layout and order.")
+        let keys:Set<String> = ["formats","preferred","layout","order","limits","bitrate","quality","volume","volume_uuid","disk_uuid","needs_review"]
+        guard Set(p.keys).isSubset(of:keys.union(Self.limits)), let f = p["formats"] as? [String],
+              Set(f).count == f.count, Set(f).isSubset(of:Self.codecs),
+              (p["limits"] == nil || p["limits"] is [String:Object]) else { throw error }
+        try Self.validateMedia(p)
         formats = f
         raw = p
         preferred = p["preferred"] as? String ?? (f.count == 1 ? f[0] : "")
@@ -91,15 +143,7 @@ struct Profile {
         let specific = p["limits"] as? [String:Object] ?? [:]
         guard specific.allSatisfy({ f.contains($0.key) && Set($0.value.keys).isSubset(of:Self.limits) }) else { throw error }
         for c in [p] + Array(specific.values) {
-            for k in Self.limits where c[k] != nil {
-                guard let v = positiveInt(c[k]) else { throw error }
-                switch k {
-                case "max_sample_rate": guard (8000...384000).contains(v) else { throw error }
-                case "max_bit_depth": guard [16,24,32].contains(v) else { throw error }
-                case "max_channels": guard (1...32).contains(v) else { throw error }
-                default: guard (8...9999).contains(v) else { throw error }
-                }
-            }
+            try Self.validateLimits(c)
         }
         if let rate = p["bitrate"], !(32...320).contains(positiveInt(rate) ?? 0) { throw error }
         if let quality = p["quality"], quality as? String != "V0" || p["bitrate"] != nil { throw error }
@@ -162,16 +206,13 @@ struct Settings {
         for (key,var p) in entries {
             guard Preferences.valid(key), !key.hasPrefix("--") else { throw invalid("Invalid profile name.") }
             if legacy {
-                guard let target = p.removeValue(forKey:"format") as? String, Profile.codecs.contains(target),
-                      p["copy_only"] == nil || (p["copy_only"] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true,
-                      p["passthrough"] == nil || p["passthrough"] is [String],
-                      p["layout"] == nil || ["preserve","flat"].contains(p["layout"] as? String ?? "") else { throw invalid("Invalid legacy profile.") }
+                let target = try Profile.validateLegacy(p)
+                p["format"] = nil
                 var f = p.removeValue(forKey:"passthrough") as? [String] ?? []
                 if p.removeValue(forKey:"copy_only") as? Bool == true { p["needs_review"] = true }
                 else { if !f.contains(target) { f.insert(target,at:0) }; p["preferred"] = target }
                 p["formats"] = f
                 if let channels = p.removeValue(forKey:"channels") {
-                    guard ["stereo","exclude","preserve"].contains(channels as? String ?? "") else { throw invalid("Invalid legacy channels.") }
                     if channels as? String == "stereo" { p["max_channels"] = 2 }
                     if channels as? String == "exclude" { p["needs_review"] = true }
                 }
