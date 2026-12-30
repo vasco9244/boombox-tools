@@ -13,7 +13,7 @@ rev=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then rev=$rev-dirty; fi
 printf 'let buildCommit = "%s"\n' "$rev" >"$tmp/Version.swift"
 { printf 'import Foundation\nimport iTunesLibrary\nimport Darwin\n'; cat src/common/{logging,selection}.swift; } >"$tmp/Selection.swift"
-cp src/{album_snapshot,music_import_bridge,orphan_snapshot}.js "$out/Resources/"
+cp src/{album_snapshot,orphan_snapshot}.js src/evaluation/music_import_bridge.js "$out/Resources/"
 cp src/record.swift "$tmp/main.swift"
 sources=(src/orphan_{references,tree,diagnosis,log,report,trash}.swift src/evaluation/*.swift "$tmp"/*.swift
     src/common/{collection_io,media_protection,album_reconciliation,export_planning,subprocess,messages,events,selection_events,playlist_output,cover,preferences,compilation_flag,compilation,audio_conversion,audio_media,audio_verify,music_import}.swift

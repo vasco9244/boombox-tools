@@ -190,6 +190,11 @@ enum MusicImport {
         if first.path == canonical(target).path { confirmedReference = true }
         try verify(ready, first)
         guard let id = track["id"] as? String, !id.isEmpty else { throw MusicImportError("Missing Music track ID.") }
+        #if BOOMBOX_UNIFIED
+        // Commit only after verifying the actual registered audio. An optional
+        // playlist failure can then be retried without registering twice.
+        _ = try bridge("confirmed", ["id":id])
+        #endif
         if let playlist = playlist { _ = try bridge("playlist", ["id": id, "name": playlist]) }
         let final = try verifyTrack(object(bridge("status", ["id": id])), media: media)
         if final.path == canonical(target).path { confirmedReference = true }

@@ -8,6 +8,14 @@ struct VideoIdentity {
 }
 
 enum VideoPolicy {
+    private static func identifier(_ site:String,_ id:String) -> String {
+        #if BOOMBOX_UNIFIED
+        // The validated extractor name cannot contain a colon. IDs may.
+        return site + ":" + id
+        #else
+        return "boombox-tools:" + site + ":" + id
+        #endif
+    }
     static func watchVideoID(_ url: URLComponents) throws -> String {
         let hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
         guard let host = url.host?.lowercased(), url.port == nil else { throw MusicImportError("Invalid video URL.") }
@@ -36,14 +44,14 @@ enum VideoPolicy {
         }
         if ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].contains(host) {
             let id = try watchVideoID(url)
-            // Use the same comment marker for all URL forms of a video.
-            return (VideoIdentity(canonicalURL: "https://www.youtube.com/watch?v=" + id, marker: "boombox-tools:youtube:" + id, expectedVideoID: id), nil)
+            // Use the same identity for all URL forms of a video.
+            return (VideoIdentity(canonicalURL: "https://www.youtube.com/watch?v=" + id, marker: identifier("youtube",id), expectedVideoID: id), nil)
         }
         let info = try extract(address)
         if info["entries"] != nil || ["playlist", "multi_video"].contains(info["_type"] as? String ?? "") { throw MusicImportError("Multiple videos unsupported.") }
         let site = (info["extractor_key"] as? String ?? info["extractor"] as? String ?? "").lowercased()
         guard !site.isEmpty, !site.contains(":"), site != "file", let id = info["id"] as? String, !id.isEmpty, !site.contains(where: { $0.isNewline }), !id.contains(where: { $0.isNewline }) else { throw MusicImportError("Cannot verify video ID.") }
-        return (VideoIdentity(canonicalURL: address, marker: "boombox-tools:" + site + ":" + id, expectedVideoID: nil), info)
+        return (VideoIdentity(canonicalURL: address, marker: identifier(site,id), expectedVideoID: nil), info)
     }
     static func number(_ value: Any?) -> Double {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return 0 }

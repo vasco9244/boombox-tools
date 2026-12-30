@@ -51,8 +51,12 @@ struct FileImporter {
         let original = try metadata(source)
         let title = original.tags["title"].flatMap { $0.isEmpty ? nil : $0 } ?? source.deletingPathExtension().lastPathComponent
         let originalComment = original.tags["comment"] ?? ""
+        #if BOOMBOX_UNIFIED
+        let comment = originalComment
+        #else
         let needsBreak = originalComment.utf8.last.map { $0 != 10 && $0 != 13 } ?? false
         let comment = originalComment + (needsBreak ? "\n" : "") + marker
+        #endif
         let output = work.appendingPathComponent(source.deletingPathExtension().lastPathComponent).appendingPathExtension(registrationExtension(plan))
         let gain = plan.needsPeakScan ? try AudioConversion.peakGain(ffmpeg: ffmpeg, source: source) : 1
         if gain < 1 { log("INFO Preventing clipping with \(-20 * log10(gain)) dB attenuation.") }
@@ -74,7 +78,12 @@ struct FileImporter {
         try AudioMediaTools.verifyAttributes(plan, output: AudioMediaTools.probe(ffprobe, output))
         try AudioVerifier.verify(ffmpeg: ffmpeg, source: source, result: output, gain: gain, quantized: plan.needsPeakScan)
         let actual = try metadata(output)
-        guard actual.tags["comment"] == comment, actual.tags["title"] == title else { throw MusicImportError("Import comment or title lost.") }
+        #if BOOMBOX_UNIFIED
+        let matches = (actual.tags["comment"] ?? "").utf8.elementsEqual(comment.utf8)
+        #else
+        let matches = actual.tags["comment"] == comment
+        #endif
+        guard matches, actual.tags["title"] == title else { throw MusicImportError("Import comment or title lost.") }
         let beforePictures = try pictureHashes(source, original.pictures)
         let afterPictures = try pictureHashes(output, actual.pictures)
         guard beforePictures == afterPictures else { throw MusicImportError("Artwork mismatch.") }
@@ -103,11 +112,20 @@ struct FileImporter {
                 do {
                     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-                    let digest = try hash(source), marker = "boombox-tools:file:" + digest
+                    let digest = try hash(source)
+                    #if BOOMBOX_UNIFIED
+                    let marker = ""
+                    #else
+                    let marker = "boombox-tools:file:" + digest
+                    #endif
                     let input = try AudioMediaTools.probe(ffprobe, source)
                     if input.audio.isEmpty { item(source,"skipped","no_audio"); skipped += 1; (dryRun ? (preview ?? log) : log)("SKIP No audio in \(source.lastPathComponent)"); continue }
                     let plan = try AudioMediaTools.plan(input, extension: source.pathExtension)
+                    #if BOOMBOX_UNIFIED
+                    var request: [String: Any] = ["kind":"file","inputKey":digest]
+                    #else
                     var request: [String: Any] = ["marker": marker]
+                    #endif
                     if let playlist = playlist { request["playlist"] = playlist }
                     let snapshot = try MusicImport.object(bridge("inspect", request))
                     guard let path = snapshot["mediaFolder"] as? String, let tracks = snapshot["tracks"] as? [[String: Any]] else { throw MusicImportError("Cannot determine Music state.") }

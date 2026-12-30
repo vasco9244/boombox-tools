@@ -66,7 +66,11 @@ struct VideoImporter {
         func perform() throws {
             try checkCancellation()
             let (identity, resolved) = try VideoPolicy.identity(options.url, extract: extract)
+            #if BOOMBOX_UNIFIED
+            var request: [String: Any] = ["kind":"url","inputKey":identity.marker]
+            #else
             var request: [String: Any] = ["marker": identity.marker]
+            #endif
             if let playlist = options.playlist { request["playlist"] = playlist }
             let snapshot = try MusicImport.object(bridge("inspect", request))
             guard let path = snapshot["mediaFolder"] as? String, !path.isEmpty,
@@ -98,7 +102,12 @@ struct VideoImporter {
                 throw MusicImportError("Mismatched video ID, live stream or multiple videos.")
             }
             let selected = try VideoPolicy.format(info, best: options.best)
+            #if BOOMBOX_UNIFIED
+            var tags = VideoPolicy.tags(info, marker: "", title: options.title, artist: options.artist, album: options.album)
+            tags.removeValue(forKey:"comment")
+            #else
             let tags = VideoPolicy.tags(info, marker: identity.marker, title: options.title, artist: options.artist, album: options.album)
+            #endif
             let codec = (selected["acodec"] as? String ?? "").lowercased()
             let destination = codec == "mp3" ? "MP3" : (codec == "aac" || codec.hasPrefix("mp4a") || codec == "alac" ? "M4A (no re-encoding)" : "ALAC .m4a")
             if tags["date"]?.isEmpty != false { log("INFO Upload date unknown. Omitting date.") }

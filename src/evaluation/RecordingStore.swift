@@ -47,6 +47,17 @@ struct RecordingStore {
         }
         try realDirectory(cacheDir)
         return try database(write:false) { conn in
+            // Import can create its own table first. A missing takes table
+            // must never mask the loss of the index for a nonempty directory.
+            var schema:OpaquePointer?
+            defer { sqlite3_finalize(schema) }
+            guard sqlite3_prepare_v2(conn,"SELECT name FROM sqlite_master WHERE type='table' AND name IN ('takes','imports') ORDER BY name DESC",-1,&schema,nil) == SQLITE_OK,
+                  sqlite3_step(schema) == SQLITE_ROW, let table = sqlite3_column_text(schema,0) else { throw conflict }
+            if String(cString:table) == "imports" {
+                guard sqlite3_step(schema) == SQLITE_DONE else { throw conflict }
+                if try entryInfo(dir) != nil, try !fm.contentsOfDirectory(atPath:dir.path).isEmpty { throw conflict }
+                return nil
+            }
             var q:OpaquePointer?
             defer { sqlite3_finalize(q) }
             guard sqlite3_prepare_v2(conn,"SELECT file,hash,store,inode,verified FROM takes WHERE id=?",-1,&q,nil) == SQLITE_OK,

@@ -50,12 +50,22 @@ func fixtureRoot() throws -> URL {
 // Only replace Music's Apple Events. File conversion, registration copy and verification are real.
 func musicRequest(_ action:String,_ request:Object) throws -> Any {
     let root = try fixtureRoot(), db = root.appendingPathComponent("registered.json")
-    var rows = try entryInfo(db) == nil ? [] : try JSONSerialization.jsonObject(with:Data(contentsOf:db)) as! [Object]
+    guard request["libraryID"] as? String == (try String(contentsOf:root.appendingPathComponent("library-id"),encoding:.utf8)) else {
+        throw MusicImportError("Music library changed.")
+    }
+    let bytes = try entryInfo(db) == nil ? Data("[]".utf8) : Data(contentsOf:db)
+    guard var rows = try JSONSerialization.jsonObject(with:bytes) as? [Object],
+          rows.allSatisfy({ ($0["id"] as? String)?.isEmpty == false }) else { throw invalid("Cannot read Music registrations.") }
+    let previous = request["previous"] as? String
+    let matches = rows.filter { $0["id"] as? String == previous }
     switch action {
     case "inspect":
-        return ["mediaFolder":root.path,"tracks":rows.filter { $0["marker"] as? String == request["marker"] as? String }] as Object
+        return ["mediaFolder":root.path,"tracks":matches] as Object
     case "add":
-        let row:Object = ["location":request["path"]!,"title":request["title"] ?? "Test","marker":request["marker"]!,"id":String(rows.count+1)]
+        guard matches.isEmpty else { throw invalid("Previous registration returned.") }
+        var index = rows.count+1
+        while String(index) == previous || rows.contains(where:{ $0["id"] as? String == String(index) }) { index += 1 }
+        let row:Object = ["location":request["path"]!,"title":request["title"] ?? "Test","id":String(index)]
         rows.append(row)
         try encoded(rows).write(to:db,options:.atomic)
         return row
@@ -81,14 +91,47 @@ func activityLock() throws -> RecordingLock {
 
 // Apply the same registration checks to both importers before either can
 // accept a duplicate or modify a playlist. Never fetch a URL on retry.
-private func checkedImportBridge(_ input:URL?, ffmpeg:URL) -> MusicRequest {
+private func checkedImportBridge(_ input:URL?, ffmpeg:URL, dry:Bool) throws -> MusicRequest {
+    #if EVALUATION_FIXTURES
+    let libraryID = try String(contentsOf:fixtureRoot().appendingPathComponent("library-id"),encoding:.utf8)
+    #else
+    let primary = try ITLibrary(apiVersion:"1.0").allPlaylists.filter { $0.isPrimary }
+    guard primary.count == 1, primary[0].persistentID.uint64Value != 0 else { throw invalid("Unknown Music library.") }
+    let libraryID = String(format:"%016llX",primary[0].persistentID.uint64Value)
+    #endif
+    let history = try ImportHistory(library:libraryID,dry:dry)
+    var registered:String?
     return { action, request in
+        if action == "confirmed" {
+            guard let id = registered, request["id"] as? String == id else { throw invalid("Cannot confirm registration.") }
+            do { try history.confirm(id) }
+            catch {
+                throw MusicImportError("Registered in Music but import history could not be saved. Retrying may create a duplicate.")
+            }
+            return true
+        }
         try cancellation.check()
-        let result = try musicRequest(action,request)
+        if action == "inspect" {
+            registered = nil
+            guard let kind = request["kind"] as? String, let key = request["inputKey"] as? String else {
+                throw invalid("Missing import identity.")
+            }
+            try history.select(kind:kind,key:key)
+        }
+        // Only Music IDs cross the bridge. Never send a digest or a URL key.
+        var fields = request.filter { ["id","name","title","path","playlist"].contains($0.key) }
+        fields["libraryID"] = libraryID
+        fields["previous"] = history.previous
+        if action == "add" { try history.reserve() }
+        let result = try musicRequest(action,fields)
+        if action == "add" {
+            registered = try MusicImport.object(result)["id"] as? String
+            guard registered?.isEmpty == false else { throw invalid("Cannot verify Music registration.") }
+        }
         guard action == "inspect" else { return result }
         let snapshot = try MusicImport.object(result)
         guard let path = snapshot["mediaFolder"] as? String, path.hasPrefix("/"),
-              let tracks = snapshot["tracks"] as? [Object] else {
+              let tracks = snapshot["tracks"] as? [Object], tracks.allSatisfy({ $0["id"] as? String == history.previous && history.previous != nil }) else {
             throw MusicImportError("Cannot determine Music state.")
         }
         let media = MusicImport.canonical(URL(fileURLWithPath:path))
@@ -152,7 +195,7 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         try realDirectory(settings.work,create:true)
         try settings.unchanged()
     }
-    let bridge = checkedImportBridge(inputRoot,ffmpeg:ffmpeg)
+    let bridge = try checkedImportBridge(inputRoot,ffmpeg:ffmpeg,dry:a.dry)
     response.progress("import",0,max(1,inputs.count))
     if remote {
         response.payload["input_kind"] = "url"
@@ -177,7 +220,9 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         #endif
         let audio = VideoAudio(ffmpeg:ffmpeg,ffprobe:probe,log:report)
         let importer = VideoImporter(extract:extract,download:download,prepare:{
-            try audio.prepare(source:$0.audio,thumbnail:$0.thumbnail,work:$1,tags:$2,best:$3,expectedCodec:$0.codec)
+            var tags = $2
+            tags["comment"] = try inspect($0.audio).comment
+            return try audio.prepare(source:$0.audio,thumbnail:$0.thumbnail,work:$1,tags:tags,best:$3,expectedCodec:$0.codec)
         },verify:{ try AudioMediaTools.verifyStoredCopy(ffmpeg:ffmpeg,ffprobe:probe,source:$0,result:$1) },
         bridge:bridge,log:report,output:report,cancelled:{ cancellation.requested })
         try importer.run(opts,support:settings.work) { add("URL",$0,$1) }
