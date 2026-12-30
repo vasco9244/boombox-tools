@@ -5,7 +5,7 @@ app=$1
 work=$2
 here=$(cd "$(dirname "$0")" && pwd -P)
 bin="$app/Contents/MacOS"
-[[ $app == /* && $work == /* && ! -e $work && ! -L $work ]]
+[[ $app == /* && $work == /* && ! -e $work && ! -L $work ]] || exit 1
 "$bin/boombox" --capabilities | jq -e '.fixtures and .approval_events==1' >/dev/null
 mkdir -m 700 "$work"
 cd "$work"
@@ -30,7 +30,7 @@ volume=BB$(uuidgen|cut -c1-8)
 export BOOMBOX_TEST_VOLUME=$volume
 card=/Volumes/$volume
 card_image="$work/test.dmg"
-[[ ! -e $card && ! -L $card && $volume =~ ^BB[A-F0-9]{8}$ ]]
+[[ ! -e $card && ! -L $card && $volume =~ ^BB[A-F0-9]{8}$ ]] || exit 1
 source "$here/image_identity.sh"
 cleanup() {
     local rc=$? node
@@ -42,7 +42,7 @@ cleanup() {
 pid=
 trap cleanup EXIT
 hdiutil create -quiet -size 96m -layout MBRSPUD -fs ExFAT -volname "$volume" "$card_image"
-[[ ! -e $card && ! -L $card ]]
+[[ ! -e $card && ! -L $card ]] || exit 1
 hdiutil attach -quiet -nobrowse "$card_image"
 verify_card
 node=$(image_entity "$card_image" "$card")
@@ -70,17 +70,17 @@ jq '[{kind:"playlist",id:"10",name:"Mix",tracks:map({id,title,seconds:0.4})},
 touch listed
 waitfor waiting
 verify_card
-[[ $(cat "$card/previous.mp3") == previous ]]
+[[ $(cat "$card/previous.mp3") == previous ]] || exit 1
 touch authorize-image
 wait "$pid"
 pid=
 verify_card
-[[ ! -e "$card/previous.mp3" ]]
+[[ ! -e "$card/previous.mp3" ]] || exit 1
 jq -se '.[-1]|.new==2 and .verified==2 and [.items[].operation]==["convert","copy"]' write.ndjson
 jq -se '.[-1]|.new==0 and .existing==2 and .verified==2' retry.ndjson
 jq -se '.[-1]|.new==2 and .verified==2 and .media_state=="verified"' replace.ndjson
 for dir in out "$card"; do
-    [[ $(find "$dir" -type f -name '*.mp3' ! -name '._*'|wc -l) -eq 2 ]]
+    [[ $(find "$dir" -type f -name '*.mp3' ! -name '._*'|wc -l) -eq 2 ]] || exit 1
 done
 for n in 0 1; do
     rel=$(jq -sr ".[-1].items[$n].relative_path" write.ndjson)
