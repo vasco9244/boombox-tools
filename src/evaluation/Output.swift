@@ -97,7 +97,7 @@ final class Output {
                 let token = hash + ":" + stamp
                 if let first = expected[row.ordinal],first != token { throw Failure(message:"Changed source.") }
                 expected[row.ordinal] = token
-                let action = try Conversion(spec,profile,track:row.track)
+                let action = try Conversion(spec,profile)
                 var parts = [String]()
                 if !flat {
                     let artist = playlist ? settings.artist : collection.albumArtist ?? collection.artist
@@ -115,8 +115,9 @@ final class Output {
                 guard paths.insert(folded(relative)).inserted else { throw invalid("Destination collision.") }
                 let dest = root.url.appendingPathComponent(relative)
                 guard !overlap(dest,input) else { throw invalid("Cannot use source as output.") }
-                let receipt:Object = ["hash":hash,"key":row.key,"settings":profile.raw,"artist":settings.artist,
+                var receipt:Object = ["hash":hash,"key":row.key,"settings":profile.raw,"artist":settings.artist,
                     "track":row.data,"number":number,"count":counts[row.group]!,"path":dest.path,"root":"\(root.device):\(root.inode)"]
+                receipt["encoder_quality"] = action.target.quality
                 let key = digest(try encoded(receipt))
                 let evidence = jobs.appendingPathComponent("check-\(key).json")
                 var existing:String?
@@ -137,15 +138,13 @@ final class Output {
                     if let info = try entryInfo(dest) {
                         guard info.st_mode & S_IFMT == S_IFREG,info.st_dev == root.device else { throw invalid("Conflicting destination.") }
                         let found = try fingerprint(dest)
-                        // Old receipts and byte-identical takes can both contain stale tags.
-                        if let album = RecordedAlbum(row,recorded:record["action"] as? String == "reuse") {
-                            do { try album.verify(dest) }
-                            catch { record["state"] = "conflict"; throw error }
-                        }
-                        if let registration = action.registration {
-                            do { try registration.verify(inspect(dest)) }
-                            catch { record["state"] = "conflict"; throw error }
-                        }
+                        // Receipts and byte equality cannot prove the tags match Music.
+                        do {
+                            var actual = try found == hash ? spec : inspect(dest)
+                            try action.verifyTags(actual,row)
+                            actual.quality = action.target.quality
+                            record["output_audio"] = actual.data
+                        } catch { record["state"] = "conflict"; throw error }
                         let exact = !playlist && action.copy && !row.track.needsTrim && found == hash
                         let check = try readPersonalFile(evidence).map(jsonObject)
                         guard exact || (check?["key"] as? String == key && check?["output"] as? String == found) else {

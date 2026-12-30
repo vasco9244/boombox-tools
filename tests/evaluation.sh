@@ -161,18 +161,18 @@ ok stale_and_conflict
 run high config profile Hi '{"formats":["mp3","flac","alac"],"preferred":"flac","limits":{"alac":{"max_sample_rate":48000,"max_bit_depth":16},"flac":{"max_sample_rate":48000,"max_bit_depth":16}}}'
 run albums write --album-id 11 --album-id 15 --profile Hi --output alt
 assert albums '.items|map(.operation)==["copy","convert","copy"] and .[1].output_audio.bit_depth==16 and .[1].output_audio.sample_rate==48000'
-# A registration copy contains a private deduplication comment. The public
-# file must omit it without changing the audio. Also exercise the unchanged
-# whole-file copy contract on the original unmarked MP3.
+# No marker at registration or delivery. Verify both audio passthrough
+# after a tag update and a whole-file copy when all tags already match.
 registered=$(jq -er '.[1].location' music/registered.json)
 delivery='alt/DJ - Album/001 Two.mp3'
-ffprobe -v error -show_format -of json "$registered" | jq -e '.format.tags.comment|startswith("boombox-tools:file:")'
+ffprobe -v error -show_format -of json "$registered" | jq -e '.format.tags.comment==null'
 ffprobe -v error -show_format -of json "$delivery" | jq -e '.format.tags.comment==null'
 packets() { ffmpeg -nostdin -v error -i "$1" -map 0:a:0 -c:a copy -f hash -hash sha256 -; }
 packets "$registered" >registered.packets
 packets "$delivery" >delivery.packets
 cmp registered.packets delivery.packets
-cp input/02.mp3 music/plain.mp3
+ffmpeg -v error -nostdin -i input/02.mp3 -c copy -metadata title=Two -metadata artist=DJ \
+    -metadata album_artist=DJ -metadata album=Album -metadata track=1 music/plain.mp3
 jq '.[1].tracks[1].file="plain.mp3"' original.json >music/catalog.json
 mkdir unmarked
 run plain write --album-id 11 --profile Hi --output unmarked
@@ -189,6 +189,9 @@ run surround write Multi --profile Stereo --output alt
 assert surround '.items[0] | .input_audio.channels==6 and .input_audio.bit_depth==24 and .output_audio.channels==2 and .output_audio.bit_depth==16 and .output_audio.sample_rate==48000'
 cp original.json music/catalog.json
 ok profiles_and_layout
+db=cache/boombox-tools/cache.sqlite3
+test "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name='takes'")" = 0
+cp "$db" before-sample.sqlite3
 run repeat tracks Repeat
 assert repeat '.selected==3 and .new_recording_count==1 and .recording_duration_seconds==180'
 run preview_record prepare Repeat --dry-run
@@ -196,12 +199,14 @@ run preview_write write Repeat --output alt --dry-run
 assert preview_record '.new_recording_count==1'
 assert preview_write '.new_recording_count==1'
 bad noninteractive prepare Repeat
-[[ ! -e cache/boombox-tools/cache.sqlite3 ]]
+cmp before-sample.sqlite3 "$db"
 tone 550 48000 -c:a alac -sample_fmt s32p -bits_per_raw_sample 24 music/take.m4a
 if ./tty no "$cli" prepare Repeat >cancel.log; then exit 1; fi
 grep -q Cancelled cancel.log
-[[ ! -e cache/boombox-tools/cache.sqlite3 ]]
+cmp before-sample.sqlite3 "$db"
 ./tty yes "$cli" prepare Repeat >take.log
+diff <(sqlite3 before-sample.sqlite3 'SELECT * FROM imports ORDER BY input_key') <(sqlite3 "$db" 'SELECT * FROM imports ORDER BY input_key')
+test "$(sqlite3 "$db" 'SELECT count(*) FROM takes')" = 1
 run hit tracks Repeat
 assert hit '.new_recording_count==0 and .items[0].action=="reuse" and .items[2].recording_id==.items[0].recording_id'
 run test_only prepare Repeat --test 5 --dry-run

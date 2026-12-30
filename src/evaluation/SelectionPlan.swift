@@ -7,7 +7,7 @@ struct Occurrence {
     var bounds:PlaybackBounds { PlaybackBounds(track) }
     var data:Object {
         ["ordinal":ordinal,"source_ordinal":position,"collection":describe(collection),"id":track.id,"title":track.title,
-         "artist":track.mediaItem?.artist?.name ?? collection.artist,"disc":track.originalDisc,"track":track.originalTrack,
+         "artist":track.mediaItem == nil ? collection.artist : (track.mediaItem?.artist?.name ?? ""),"disc":track.originalDisc,"track":track.originalTrack,
          "duration_seconds":json(bounds.valid ? bounds.duration : nil),"start":bounds.start,"end":bounds.end]
     }
 }
@@ -84,6 +84,7 @@ struct Selection {
     func recheck() throws {
         let current = try Selection.load(id,library:Library())
         guard try encoded(current.rows.map(\.data)) == encoded(rows.map(\.data)),
+              rows.map({ $0.track.mediaItem?.album.albumArtist }) == current.rows.map({ $0.track.mediaItem?.album.albumArtist }),
               rows.map(\.track.location) == current.rows.map(\.track.location),
               rows.map(\.track.protected) == current.rows.map(\.track.protected) else {
             throw Failure(message:"Track data changed. Plan again.",code:"selection.changed")

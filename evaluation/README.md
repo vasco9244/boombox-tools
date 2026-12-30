@@ -25,6 +25,9 @@ bash tests/evaluation-config-size.sh "$B" "$D/config-size"
 bash tests/evaluation-album-tags.sh "$B" "$D/album-tags"
 bash tests/evaluation-comments.sh "$B" "$D/comments"
 bash tests/evaluation-url-comments.sh "$B" "$D/url-comments"
+bash tests/evaluation-history.sh "$B" "$D/history"
+for i in 68 69 70 71 72; do bash tests/evaluation-recheck.sh "$B" "$D/case$i" "$i"; done
+bash tests/evaluation-bridge.sh "$D/cli" "$D/bridge"
 bash tests/evaluation-image.sh "$B" "$D/qa" --scale
 bash tests/evaluation-destinations.sh "$B" "$D/qa"
 ```
@@ -57,12 +60,17 @@ boombox orphans "$MEDIA_FOLDER" --format json
 * Full replacement erases previous data. No implicit SCR-B2. Select with --volume and type the exact label again at the terminal before erasure. EOF or no approval cancels. Cancellation after erasure cannot restore old contents. Do not evaluate on physical media. Replacement checks library references beyond the selection and previously recorded folder destinations, recording storage and unfinished work areas. These checks run again after confirmation. Unresolved conflicts prevent erasure.
 * Use boombox-tools under XDG_CONFIG_HOME for settings and jobs, XDG_CACHE_HOME for recording index and work. Relative or missing roots fall back independently to ~/.config and ~/.cache. Reads preview old settings. Use config migrate or save settings to commit a validated migration. Changing storage does not move recordings.
 
-## Standalone CLI checks (#50–#62)
+## Standalone CLI checks (#50–#72)
 
 * Reject overlap between the input and the registration directory. Fully decode registered audio before accepting a duplicate. All failures give failed, mixed successes and failures give partial. Both exit 1. Elapsed time includes the first item.
 * Before migrating, config migrate checks all v1 profiles for unknown fields, types, codec and bitrate constraints, copy-only restrictions, limits and layout/order combinations. Invalid inputs remain untouched. Saving or exporting settings larger than 1 MiB after encoding is refused. Resolve any pending profile reviews before use.
 * Reused album recordings take the current title, album, artist, album artist, track and disc on the output copy. Verification includes absence of optional fields. The recording cache stays intact.
-* Registration copies keep their deduplication markers. Deliveries remove the final import hash line or the whole URL import marker, checking the import path structure or Music registration metadata. Other comment text stays intact. Audio passthrough can include metadata edits. If an older output still contains a stale field or marker, use a separate empty folder. No overwrite is attempted.
+* #68 Album exports and reused recordings both reflect current titles, album, artist, album artist, track and disc. New and existing files must also match cleared fields. Metadata changes alone do not re-encode audio. Conflicting files remain untouched. Playlist order and compilation rules still apply.
+* #69 Legacy MP3 defaults to V0, including omitted quality. Plans report quality V0 and null bitrate_kbps. Saved outputs include the measured rate. V0 below a 320 kbps ceiling requires review after migration. Explicit fixed rates must be achievable. Compliant audio still passes through.
+* #70 Settings files must be UTF-8 JSON within 1 MiB on input and output, including migration, import, export and edits.
+* #71 #72 File, folder and URL imports add no management tags. Write preserves user comments including trailing spaces, line endings and exact legacy identifiers. There is no cleanup of earlier registrations.
+* Local import history lives in the imports table in boombox-tools/cache.sqlite3 under XDG_CACHE_HOME (default ~/.cache). It holds only library ID, input kind, whole-file SHA-256 or site and video ID, Music persistent ID and registration time. Keep this database when clearing recordings from takes. Import works without the external recording drive. Dry runs leave history untouched.
+* Retries verify the Music ID and registered audio. Confirmed deletion permits a new registration. Missing or damaged media, failed queries and database errors stop the affected import. Missing history, another Mac or older registrations can cause duplicates. No reconstruction is attempted. If history fails after registration, check Music before retrying.
 * Invalid medium identifiers block settings updates. Folder output checks unselected library references before planning and before writing. A replaced folder gives output.changed. A changed medium during replacement gives media.changed.
 * A shortened or emptied pinned selection gives selection.changed. Read-only subsets return selection_id only for an identical saved selection. Interruption after start returns one cancelled result and exit 130.
 * Unverified index rows require review and leave new recording count and seconds unknown. Sample duration is capped by the selected range. Reused album takes receive current track metadata at output, verified without editing the cached take.

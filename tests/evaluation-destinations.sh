@@ -154,7 +154,7 @@ for mode in cold warm; do
         jq -e --arg i "$i" '(.format.tags.comment//"")== (if $i=="2" then "User text" else "" end)' "$i.probe"
         registered=$(jq -er ".[$((i-1))].location" lib/registered.json)
         ffprobe -v error -show_format -of json "$registered" >"$i.registration"
-        jq -e '.format.tags.comment | test("boombox-tools:file:[a-f0-9]{64}$")' "$i.registration"
+        jq -e --arg i "$i" '(.format.tags.comment//"")== (if $i=="2" then "User text" else "" end)' "$i.registration"
         pcm "$path" >"$i.pcm"
         cmp "$work/cold/$i.expected" "$i.pcm"
     done

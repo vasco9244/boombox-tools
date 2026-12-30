@@ -29,12 +29,12 @@ enum Operation: String, CaseIterable {
     case config, tracks, prepare, write, orphans, `import`
     var usage: String {
         switch self {
-        case .config: return "[show | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]"
-        case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL"
+        case .config: return "[show | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]\nSettings must be UTF-8 JSON, at most 1 MiB. Review migrated V0 profiles with lower bitrate limits."
+        case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL\nDuplicates use local SQLite history and Music track IDs. Lost history may cause duplicates. No private tags are added."
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal."
+        case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nAlbum tags reflect Music. Comments, including legacy identifiers, are preserved.\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal."
         }
     }
     var selection: String {

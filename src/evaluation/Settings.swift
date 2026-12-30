@@ -146,7 +146,12 @@ struct Profile {
             try Self.validateLimits(c)
         }
         if let rate = p["bitrate"], !(32...320).contains(positiveInt(rate) ?? 0) { throw error }
-        if let quality = p["quality"], quality as? String != "V0" || p["bitrate"] != nil { throw error }
+        if let quality = p["quality"] {
+            guard preferred == "mp3", quality as? String == "V0", p["bitrate"] == nil else { throw error }
+            if (limit("max_bitrate",for:"mp3") ?? 320) < 320 && p["needs_review"] == nil {
+                throw invalid("V0 cannot guarantee a lower MP3 ceiling. Review the profile or choose a fixed bitrate.")
+            }
+        }
     }
 }
 
@@ -180,6 +185,13 @@ struct Settings {
     static let empty:Object = ["schema_version":2,"profiles":[String:Object](),"default_profile":""]
     init(data:Data? = nil) throws {
         original = try data ?? readPersonalFile(personalURL)
+        if let bytes = original {
+            guard bytes.count <= 1_048_576 else { throw invalid("Configuration exceeds 1 MiB.") }
+            // JSONSerialization guesses UTF-16/32, including input without a BOM.
+            guard !bytes.contains(0), String(data:bytes,encoding:.utf8) != nil else {
+                throw invalid("Configuration must be UTF-8 JSON.")
+            }
+        }
         var r = try original.map(jsonObject) ?? Self.empty
         guard let schema = positiveInt(r["schema_version"]), [1,2].contains(schema),
               var entries = r["profiles"] as? [String:Object], let name = r["default_profile"] as? String,
@@ -210,7 +222,16 @@ struct Settings {
                 p["format"] = nil
                 var f = p.removeValue(forKey:"passthrough") as? [String] ?? []
                 if p.removeValue(forKey:"copy_only") as? Bool == true { p["needs_review"] = true }
-                else { if !f.contains(target) { f.insert(target,at:0) }; p["preferred"] = target }
+                else {
+                    if !f.contains(target) { f.insert(target,at:0) }
+                    if target == "mp3", p["bitrate"] == nil {
+                        // v1 defaults to V0. Do not silently replace it with CBR.
+                        p["quality"] = "V0"
+                        if (positiveInt(p["max_bitrate"]) ?? 320) < 320 { p["needs_review"] = true }
+                        // A single format implies its own encoder.
+                        if f.count > 1 { p["preferred"] = target }
+                    } else { p["preferred"] = target }
+                }
                 p["formats"] = f
                 if let channels = p.removeValue(forKey:"channels") {
                     if channels as? String == "stereo" { p["max_channels"] = 2 }
@@ -269,7 +290,8 @@ struct Settings {
             try privateFile(serialized(root),URL(fileURLWithPath:args[1]))
             return
         case ("import",2):
-            result = try Settings(data:Data(contentsOf:URL(fileURLWithPath:args[1]))).root
+            guard let input = try readPersonalFile(URL(fileURLWithPath:args[1])) else { throw invalid("Missing configuration file.") }
+            result = try Settings(data:input).root
         case ("reset",1): result = Self.empty
         case ("migrate",1): if !legacy { return }
         case ("profile",3):

@@ -23,7 +23,7 @@ url=https://example.invalid/video
 jq -e '.imported==1' import.json
 registered=$(jq -er '.[0].location' lib/registered.json)
 ffprobe -v error -show_format -of json "$registered" >registered.tags
-jq -e '.format.tags.comment=="boombox-tools:mock:item:1"' registered.tags
+jq -e '.format.tags.comment==null' registered.tags
 pcm "$registered" >input.pcm
 shasum -a 256 "$registered" lib/video.m4a lib/registered.json >before.sha
 cat >lib/catalog.json <<'CAT'
@@ -51,7 +51,7 @@ done
 jq -e '.existing==1 and .imported==0' again.json
 shasum -a 256 -c before.sha
 # A non-imported file can have a comment resembling an ID. Leave it alone.
-ffmpeg -v error -nostdin -f lavfi -i sine=f=422:d=1 -c:a aac -metadata comment=boombox-tools:mock:mine lib/local.m4a
+ffmpeg -v error -nostdin -f lavfi -i sine=f=422:d=1 -c:a aac -metadata title=Local -metadata album=Local -metadata track=1 -metadata comment=boombox-tools:mock:mine lib/local.m4a
 echo '[{"kind":"album","id":"l","name":"Local","tracks":[{"id":"2","title":"Local","track":1,"seconds":1,"file":"local.m4a"}]}]' >lib/catalog.json
 for codec in aac mp3; do
     mkdir "$codec"
