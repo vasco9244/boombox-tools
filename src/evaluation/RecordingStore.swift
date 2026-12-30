@@ -58,25 +58,31 @@ struct RecordingStore {
                 if try entryInfo(dir) != nil, try !fm.contentsOfDirectory(atPath:dir.path).isEmpty { throw conflict }
                 return nil
             }
-            var q:OpaquePointer?
-            defer { sqlite3_finalize(q) }
-            guard sqlite3_prepare_v2(conn,"SELECT file,hash,store,inode,verified FROM takes WHERE id=?",-1,&q,nil) == SQLITE_OK,
-                  sqlite3_bind_text(q,1,key,-1,transient) == SQLITE_OK else { throw conflict }
-            let step = sqlite3_step(q)
-            if step == SQLITE_DONE { return nil }
-            // Only a genuinely absent key means that a recording is missing.
-            guard step == SQLITE_ROW, sqlite3_column_type(q,4) == SQLITE_INTEGER,
-                  sqlite3_column_int64(q,4) == 1, let f = sqlite3_column_text(q,0), let h = sqlite3_column_text(q,1),
-                  let s = sqlite3_column_text(q,2), let i = sqlite3_column_text(q,3) else { throw conflict }
-            let name = String(cString:f)
-            guard let uuid = UUID(uuidString:String(name.dropLast(4))), name == uuid.uuidString+".m4a",
-                  try location() == String(cString:s) else { throw conflict }
-            let url = dir.appendingPathComponent(name)
-            try validate(url)
-            guard let info = try entryInfo(url), String(info.st_ino) == String(cString:i),
-                  try fingerprint(url) == String(cString:h), sqlite3_step(q) == SQLITE_DONE else { throw conflict }
-            return url
+            return try verifiedFile(key, in:conn)
         }
+    }
+
+    // Use the same read-back checks inside the write transaction, while a
+    // failed replacement can still roll back to the previous verified row.
+    private func verifiedFile(_ key:String, in conn:OpaquePointer) throws -> URL? {
+        var q:OpaquePointer?
+        defer { sqlite3_finalize(q) }
+        guard sqlite3_prepare_v2(conn,"SELECT file,hash,store,inode,verified FROM takes WHERE id=?",-1,&q,nil) == SQLITE_OK,
+              sqlite3_bind_text(q,1,key,-1,transient) == SQLITE_OK else { throw conflict }
+        let step = sqlite3_step(q)
+        if step == SQLITE_DONE { return nil }
+        // Only a genuinely absent key means that a recording is missing.
+        guard step == SQLITE_ROW, sqlite3_column_type(q,4) == SQLITE_INTEGER,
+              sqlite3_column_int64(q,4) == 1, let f = sqlite3_column_text(q,0), let h = sqlite3_column_text(q,1),
+              let s = sqlite3_column_text(q,2), let i = sqlite3_column_text(q,3) else { throw conflict }
+        let name = String(cString:f)
+        guard let uuid = UUID(uuidString:String(name.dropLast(4))), name == uuid.uuidString+".m4a",
+              try location() == String(cString:s) else { throw conflict }
+        let url = settings.recordings.appendingPathComponent(name)
+        try validate(url)
+        guard let info = try entryInfo(url), String(info.st_ino) == String(cString:i),
+              try fingerprint(url) == String(cString:h), sqlite3_step(q) == SQLITE_DONE else { throw conflict }
+        return url
     }
     private var transient:sqlite3_destructor_type { unsafeBitCast(-1,to:sqlite3_destructor_type.self) }
 
@@ -84,27 +90,59 @@ struct RecordingStore {
     func store(_ key:String, _ file:URL) throws {
         try settings.unchanged()
         try settings.checkDrive("recording_cache_dir")
+        try validate(file)
+        let hash = try fingerprint(file)
         try realDirectory(cacheDir,create:true)
         try realDirectory(settings.recordings,create:settings.root["recording_cache_dir"] == nil)
         let root = try location()
         let dest = settings.recordings.appendingPathComponent(UUID().uuidString+".m4a")
-        let hash = try fingerprint(file)
-        try fm.copyItem(at:file,to:dest)
+        let dir = open(settings.recordings.path,O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard dir >= 0 else { throw unavailable }
+        defer { close(dir) }
+        let name = dest.lastPathComponent
+        let fd = openat(dir,name,O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,0o600)
+        guard fd >= 0 else { throw unavailable }
+        var committed = false
+        // Never sweep unindexed files. Keep both descriptors open so a
+        // replacement at either path cannot be mistaken for our new copy.
+        defer {
+            var owned = stat(), current = stat()
+            if !committed, fstat(fd,&owned) == 0,
+               fstatat(dir,name,&current,AT_SYMLINK_NOFOLLOW) == 0,
+               owned.st_dev == current.st_dev, owned.st_ino == current.st_ino {
+                _ = unlinkat(dir,name,0)
+            }
+            close(fd)
+        }
+        let src = open(file.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard src >= 0 else { throw unavailable }
+        defer { close(src) }
+        var owned = stat()
+        guard fcopyfile(src,fd,nil,copyfile_flags_t(COPYFILE_DATA)) == 0,
+              fsync(fd) == 0, fstat(fd,&owned) == 0 else { throw unavailable }
         try validate(dest)
-        guard try fingerprint(dest) == hash, let info = try entryInfo(dest), try location() == root else { throw conflict }
+        guard try fingerprint(dest) == hash, let info = try entryInfo(dest),
+              owned.st_dev == info.st_dev, owned.st_ino == info.st_ino, try location() == root else { throw conflict }
         try cancellation.check()
         try database(write:true) { conn in
-            var stmt:OpaquePointer?
-            defer { sqlite3_finalize(stmt) }
             let sql = "CREATE TABLE IF NOT EXISTS takes(id TEXT PRIMARY KEY,file TEXT,hash TEXT,store TEXT,inode TEXT,verified INTEGER)"
             guard sqlite3_exec(conn,sql,nil,nil,nil) == SQLITE_OK,
-                  sqlite3_prepare_v2(conn,"INSERT OR REPLACE INTO takes VALUES(?,?,?,?,?,1)",-1,&stmt,nil) == SQLITE_OK else { throw conflict }
+                  sqlite3_exec(conn,"BEGIN IMMEDIATE",nil,nil,nil) == SQLITE_OK else { throw conflict }
+            defer { if !committed { sqlite3_exec(conn,"ROLLBACK",nil,nil,nil) } }
+            var stmt:OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(conn,"INSERT OR REPLACE INTO takes VALUES(?,?,?,?,?,1)",-1,&stmt,nil) == SQLITE_OK else { throw conflict }
             for (idx,value) in [key,dest.lastPathComponent,hash,root,String(info.st_ino)].enumerated() {
                 guard sqlite3_bind_text(stmt,Int32(idx+1),value,-1,transient) == SQLITE_OK else { throw conflict }
             }
-            guard sqlite3_step(stmt) == SQLITE_DONE else { throw conflict }
+            guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(conn) == 1,
+                  try verifiedFile(key,in:conn)?.path == dest.path else { throw conflict }
+            try settings.unchanged()
+            try settings.checkDrive("recording_cache_dir")
+            try cancellation.check()
+            guard sqlite3_exec(conn,"COMMIT",nil,nil,nil) == SQLITE_OK else { throw conflict }
+            committed = true
         }
-        guard try find(key)?.path == dest.path else { throw conflict }
     }
 }
 
