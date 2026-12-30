@@ -219,7 +219,7 @@ final class OutputRoot {
         }
         return p
     }
-    func publish(_ staged:URL,parts:[String],hash:String) throws {
+    func publish(_ staged:URL,parts:[String],hash:String,row:Object) throws {
         let p = try directory(Array(parts.dropLast()),create:true)
         defer { close(p) }
         var fs = statfs()
@@ -232,9 +232,20 @@ final class OutputRoot {
         defer { try? out.close() }
         let input = try FileHandle(forReadingFrom:staged)
         defer { try? input.close() }
+        var sent:Int64 = 0
+        let since = now(), total = try entryInfo(staged)?.st_size ?? 0
+        var next = since
         while let chunk = try input.read(upToCount:262144),!chunk.isEmpty {
             try cancellation.check()
             try out.write(contentsOf:chunk)
+            sent += Int64(chunk.count)
+            if response.events && total > 0 && (now() >= next || sent == total) {
+                let elapsed = now()-since
+                response.send("progress",["stage":"transfer","completed":sent,"total":total,
+                    "unit":"bytes","id":json(row["id"]),"ordinal":json(row["ordinal"]),"title":json(row["title"]),
+                    "elapsed_seconds":elapsed,"remaining_seconds":elapsed*Double(total-sent)/Double(sent)])
+                next = now()+0.25
+            }
         }
         try out.synchronize()
         try out.close()

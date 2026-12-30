@@ -1,0 +1,53 @@
+import Foundation
+
+let revision = "0123456789abcdef0123456789abcdef01234567"
+@main struct Checks {
+    static func main() throws {
+        let root = URL(fileURLWithPath:CommandLine.arguments[1])
+        let files = try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil).filter{$0.pathExtension=="json"}
+        let en = Catalog(root.appendingPathComponent("en.json"))
+        var failed = en.values.isEmpty || !en.errors.isEmpty || !files.contains{ $0.lastPathComponent=="ja.json" }
+        for f in files {
+            let c = Catalog(f,base:en.values)
+            let required = ["en.json","ja.json"].contains(f.lastPathComponent)
+            print(f.lastPathComponent,c.values.count,"keys",c.errors,"missing",c.missing)
+            if !c.errors.isEmpty || (required && !c.missing.isEmpty) { failed = true }
+        }
+        if failed { exit(1) }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:temp) }
+        for (i,text) in ["{",#"{"settings":"a","\u0073ettings":"b"}"#,#"{"fake":"x"}"#,
+                         #"{"settings":" "}"#,#"{"tracks.one":"{count}"}"#,#"{"settings":"{bad}"}"#].enumerated() {
+            let file = temp.appendingPathComponent("fr.json")
+            try Data(text.utf8).write(to:file)
+            precondition(!Catalog(file,base:en.values).errors.isEmpty,"invalid fixture \(i)")
+        }
+        precondition(!Catalog.language("../fr") && !Catalog.language("en_US") && Catalog.language("fr-CA"))
+        print("PASS locale validation, escaped duplicate and plural checks")
+        let run = UUID().uuidString
+        func event(_ n:Int,_ type:String,_ values:Row = [:]) throws -> Data {
+            try JSONSerialization.data(withJSONObject:values.merging(["run_id":run,"sequence":n,"command":"write",
+                "version":edition,"commit":revision,"protocol_version":"1.9","type":type]) { a,_ in a })
+        }
+        var start = StreamCheck(command:"write")
+        _ = try start.consume(event(1,"start"))
+        for data in [Data("bad".utf8),try event(2,"future"),try event(2,"result",["run_id":UUID().uuidString]),
+                     try event(3,"result"),try event(2,"approval"),try event(2,"result",["commit":"old"])] {
+            var copy = start
+            precondition((try? copy.consume(data)) == nil)
+        }
+        precondition(start.verified(0) == nil)
+        var done = start
+        _ = try done.consume(event(2,"result",["status":"ok"]))
+        precondition(done.verified(1) == nil && done.verified(0) != nil)
+        precondition((try? done.consume(event(3,"result"))) == nil)
+        var aborted = start
+        _ = try aborted.consume(event(2,"result",["status":"cancelled"]))
+        precondition(aborted.verified(130) != nil && aborted.verified(0) == nil)
+        let challenge:Row = ["kind":"record","request_id":UUID().uuidString,"plan":["items":[["ordinal":1]]]]
+        _ = try start.consume(event(2,"approval",challenge))
+        precondition((try? start.consume(event(3,"approval",challenge))) == nil)
+        print("PASS stream: malformed, unknown, wrong run/revision, gap, missing/duplicate terminal, cancellation, status mismatch, repeated challenge")
+    }
+}

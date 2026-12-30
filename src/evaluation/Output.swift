@@ -185,6 +185,11 @@ final class Output {
         let space = try volume.map { Int64($0.size) } ?? capacity(root.url)
         guard space >= required else { throw Failure(message:"Insufficient destination space.",code:"capacity.insufficient") }
         if preview { return }
+        if volume == nil && response.approvals {
+            try response.confirmEvent("folder")
+            try root.check()
+            try prep.verify(settings)
+        }
         guard deliveries.count == rows.count else { throw Failure(message:"Incomplete preparation.") }
         try realDirectory(settings.work,create:settings.root["work_dir"] == nil)
         let work = settings.work.appendingPathComponent(runID)
@@ -211,7 +216,7 @@ final class Output {
                 bytes += ((size+unit-1)/unit+1)*unit
             } else { d.record["sha256"] = d.existing }
             deliveries[i] = d
-            response.progress("stage",i+1,rows.count)
+            response.progress("stage",i+1,rows.count,row:d.record)
         }
         response.payload["items"] = deliveries.map(\.record)
         if let volume {
@@ -224,7 +229,9 @@ final class Output {
             try settings.unchanged()
             try settings.checkDrive("work_dir")
             try volume.protect(settings)
-            try volume.confirm(old,profile:name,count:rows.count)
+            response.payload["required_bytes"] = bytes
+            if response.approvals { try response.confirmEvent("erase",label:volume.label) }
+            else { try volume.confirm(old,profile:name,count:rows.count) }
         } else if try capacity(root.url) < bytes { throw Failure(message:"Insufficient free space.") }
         try prep.verify(settings)
         try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".plan.json"))
@@ -260,7 +267,7 @@ final class Output {
             let hash = d.record["sha256"] as! String
             deliveries[i].record["state"] = "unconfirmed"
             if let staged = d.staged {
-                try root.publish(staged,parts:d.parts,hash:hash)
+                try root.publish(staged,parts:d.parts,hash:hash,row:d.record)
                 added += 1
             }
             try root.check()
@@ -273,7 +280,7 @@ final class Output {
             d.record["state"] = d.existing == nil ? "saved_verified" : "existing_verified"
             deliveries[i] = d
             try privateFile(encoded(d.record),jobs.appendingPathComponent("\(runID).\(i+1).json"))
-            response.progress("verified",i+1,rows.count)
+            response.progress("verified",i+1,rows.count,row:d.record)
             response.payload["verified"] = i+1
             response.payload["new"] = added
             response.payload["existing"] = i+1-added
@@ -302,6 +309,7 @@ final class Output {
 // Dry-run resolves the nearest existing ancestor without creating any folders.
 // Group concurrent reservations by device, including temporary PCM and the new take.
 func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) throws {
+    var paths = [dev_t:[String]]()
     var needs = [dev_t:Int64](), free = [dev_t:Int64]()
     func add(_ dir:URL,_ bytes:Int64) throws {
         guard bytes > 0 else { return }
@@ -313,6 +321,7 @@ func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) 
         try realDirectory(base)
         guard let stat = try entryInfo(base),access(base.path,W_OK|X_OK) == 0 else { throw Failure(message:"Storage is not writable.") }
         let dev = stat.st_dev
+        paths[dev,default:[]].append(dir.path)
         free[dev] = try capacity(base)
         needs[dev,default:0] += bytes
     }
@@ -325,4 +334,7 @@ func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) 
         throw Failure(message:"Insufficient free space on shared storage.",code:"capacity.insufficient")
     }
     response.payload["reservations_bytes"] = needs.values.sorted()
+    response.payload["reservations"] = needs.keys.sorted().map { dev -> Object in
+        ["paths":paths[dev] ?? [],"required_bytes":needs[dev] ?? 0,"available_bytes":free[dev] ?? 0]
+    }
 }

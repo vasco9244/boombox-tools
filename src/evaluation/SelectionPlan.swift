@@ -197,7 +197,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     }
     let selection:Selection
     if let resume = a["resume"] {
-        guard UUID(uuidString:resume) != nil,names.isEmpty,a.values.keys.allSatisfy({ ["--format","--events","--resume","--dry-run"].contains($0) }),
+        guard UUID(uuidString:resume) != nil,names.isEmpty,a.values.keys.allSatisfy({ ["--format","--events","--approval-events","--resume","--dry-run"].contains($0) }),
               let bytes = try readPersonalFile(jobs.appendingPathComponent(resume+".json")),
               let job = try? jsonObject(bytes), job["command"] as? String == "prepare",
               job["settings"] as? String == (try settings.storageID()),
@@ -218,6 +218,8 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
         if command == "info", let source = prep.files.values.first { response.payload["audio"] = try inspect(source).data }
         return
     }
+    response.payload["work"] = settings.work.path
+    response.payload["recordings"] = settings.recordings.path
     guard !prep.blocked else { throw Failure(message:"Resolve unavailable tracks before continuing.",code:"preparation.blocked") }
     let writing = a.operation == .write
     let output = writing ? try Output(a,settings:settings) : nil
@@ -229,12 +231,16 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     }
     if a.dry { return }
     if !prep.pending.isEmpty {
-        guard !response.machine, isatty(0) == 1, isatty(1) == 1 else {
-            throw Failure(message:"Interactive recording approval required.",code:"recording.approval_required")
+        if response.approvals {
+            try response.confirmEvent("record")
+        } else {
+            guard !response.machine, isatty(0) == 1, isatty(1) == 1 else {
+                throw Failure(message:"Interactive recording approval required.",code:"recording.approval_required")
+            }
+            for row in prep.pending { report("RECORD \(row.ordinal) \(clean(row.track.title))") }
+            report("Record \(prep.pending.count) track(s), \(sample ?? prep.seconds) seconds? Type yes to continue.")
+            guard OrphanPlan.readTerminalLine(from:0) == "yes" else { throw Failure(message:"Cancelled.",exitCode:130) }
         }
-        for row in prep.pending { report("RECORD \(row.ordinal) \(clean(row.track.title))") }
-        report("Record \(prep.pending.count) track(s), \(sample ?? prep.seconds) seconds? Type yes to continue.")
-        guard OrphanPlan.readTerminalLine(from:0) == "yes" else { throw Failure(message:"Cancelled.",exitCode:130) }
     }
     let lock = try activityLock()
     defer { lock.release() }
@@ -245,7 +251,12 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
         try selection.recheck()
         var job:Object = ["command":a.operation.rawValue,"selection_id":selection.id,"settings":try settings.storageID(),
                            "work":settings.work.path,"recordings":settings.recordings.path]
-        if let output, output.volume == nil { job["folder"] = output.root.url.path }
+        if let output {
+            job["profile"] = output.name
+            job["volume"] = output.volume?.label
+            job["seed"] = response.payload["seed"]
+            if output.volume == nil { job["folder"] = output.root.url.path }
+        }
         if sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
         if !prep.pending.isEmpty {
             let startCount = prep.pending.count
@@ -253,16 +264,18 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             try settings.checkDrive("recording_cache_dir")
             let updated = try Preparation(selection,settings,force:a["rerecord"] != nil,test:a["test"])
             guard !updated.blocked,updated.pending.map(\.key) == prep.pending.map(\.key) else { throw Failure(message:"Recording plan changed.") }
-            for row in prep.pending {
+            for (index,row) in prep.pending.enumerated() {
+                response.progress("record",index,startCount,row:row.data)
                 try cancellation.check()
                 try settings.checkDrive("work_dir")
                 try settings.checkDrive("recording_cache_dir")
                 try selection.recheck()
                 let take = try capture(row,settings:settings,sample:sample)
+                response.progress("record",index+1,startCount,row:row.data)
                 if sample != nil { response.payload["sample"] = take.path; return }
                 try RecordingStore(settings:settings).store(row.key,take)
                 try fm.removeItem(at:take)
-                response.send("recorded",["ordinal":row.ordinal])
+                response.send("recorded",["ordinal":row.ordinal,"id":row.track.id])
             }
             prep = try Preparation(selection,settings,force:false)
             response.payload["recorded"] = startCount

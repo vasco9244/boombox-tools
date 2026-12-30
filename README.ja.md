@@ -266,3 +266,4 @@ Boombox Tools のコードとドキュメントは、[GNU General Public License
 `SAVED` は今回保存、`VERIFIED` は記録と照合済み、`EXISTING` は同名の未照合出力、`EXCLUDED` は対象外、`FAILED` は失敗、`PENDING` は予定または未着手です。試し録音 `SAMPLE`、中断 `INTERRUPTED`、保存未確認 `UNCONFIRMED` は別に示します。同じ出現は1回だけ数えます。自動処理には構造化された判定コードを使います。
 
 `boombox-config --new Player` と `--edit Player` では最初に無変換のみかを選びます。`y` ではビットレート・周波数・深度の上限とチャンネルの条件が4形式すべてに適用されます。多チャンネルは維持または除外を選びます。`--format mp3 --copy-only` でも条件内のMP3・AAC・ALAC・FLACが対象です。`n` では出力形式、追加の無変換形式、該当するエンコード設定を選びます。保存前に条件を確認してください。`--Player` など無効な名前で停止したときは、設定を退避し既定名も含めて修正してください。
+[評価版GUIの翻訳ガイド](TRANSLATING.md)

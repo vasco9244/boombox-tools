@@ -92,4 +92,12 @@ boombox orphans "$MEDIA_FOLDER" --format json
 
 --format json は結果1件、--events は1行1件のJSON。protocol_version、version、commit、command、run_id、sequence、type を共通に使う。result は1回。status は ok（0）、failed（引数2・その他1）、partial（1）、cancelled（130）。selection.ambiguous は候補提示、selection.changed は再選曲、preparation.blocked は要確認、output.blocked は保存不能、media.changed は再照合、media.approval_required は対話待ちを意味する。理由と曲別状態を確認する。録音の回数と時間は重複を除き、未確定は null。録音予定秒数は操作全体の所要時間と異なる。
 
-この段階では対話承認を機械向け出力から行えない。GUI専用の返信経路、媒体転送の途中再開、実際の録音・取り込み、外付け媒体の交換、ネットワーク切断、全機器条件、音質・メタデータの網羅的な評価は別途必要。既存1.4.0の試験と1.9.0の試験を区別する。
+## 内部評価版GUI
+
+Apple Silicon、macOS 27.3.1以降。リポジトリ直下で `bash scripts/build-gui.sh "$NEW_ABSOLUTE_DIR" "$ICON_PNG"`。末尾に --fixtures を付けると別識別子の合成試験専用版です。原画は採用済みの原本を使います。通常版に試験ドライバーは含まれません。同梱した Contents/MacOS/boombox はGUIを起動せずに単独でも使えます。外部のFFmpegとyt-dlpを利用します。
+
+取り込みではファイル・フォルダ・URLを指定し、計画を確認してから登録します。選曲で読み込み、アルバムを並べるかプレイリスト1件を選び、選曲を確定します。チェックした曲だけを使えます。チェックなしは全曲です。設定で機器を作り、出力先を指定し、プレビュー後に開始します。準備は任意です。未参照音源は診断だけです。設定画面で言語を再読み込みできます。[翻訳ガイド](../TRANSLATING.md)
+
+--events に --approval-events を追加した実行中の prepare / write に限り、同じプロセスのパイプで承認します。approval の run_id、request_id、kind と answer を1行のJSONで返します。録音とフォルダ保存は別々の yes、消去は実ボリューム名のUTF-8完全一致が必要です。応答は保存しません。取消時は処理済みの内容が残り得ます。config jobs で作業を確認し、準備は --resume、出力は選曲とシャッフル順を再取得して再計画します。通常保存は照合済みファイルを再利用します。媒体の部分追記・自動再消去はありません。未確認の媒体は内容を確認して新たに全入れ替えを承認します。
+
+評価用Caskは隔離した領域だけで使用します。新旧のコマンドは異なります。旧スクリプトを点検し、既存の同名コマンドがあれば停止します。旧設定の保存後、設定から移行します。成功時のみ旧形式を置き換えます。旧録音は移行しません。更新・再導入・削除には同じ隔離領域を使い、設定・キャッシュ・原本や出力は残します。復旧時は評価版を外し、旧版のリンクと退避した設定を確認して戻します。実機、ネットワーク、署名・公証、一般配布は別途検証します。

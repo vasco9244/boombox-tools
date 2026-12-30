@@ -274,6 +274,32 @@ struct Settings {
         case ("show",0...1):
             response.payload = ["configuration":root,"migration_pending":legacy,"work":work.path,"recordings":recordings.path,"jobs":jobs.path]
             return
+        case ("jobs",1):
+            var history = [Object]()
+            if try entryInfo(jobs) != nil {
+                try realDirectory(jobs)
+                let files = try fm.contentsOfDirectory(at:jobs,includingPropertiesForKeys:nil)
+                var counts = [String:Int]()
+                for file in files {
+                    let parts = file.lastPathComponent.split(separator:".")
+                    if parts.count == 3, Int(parts[1]) != nil,parts[2] == "json" { counts[String(parts[0]),default:0] += 1 }
+                }
+                for file in files
+                    where file.pathExtension == "json" && UUID(uuidString:file.deletingPathExtension().lastPathComponent) != nil {
+                    try cancellation.check()
+                    guard let bytes = try readPersonalFile(file),let st = try entryInfo(file) else { throw invalid("Unavailable job.") }
+                    let job = try jsonObject(bytes)
+                    let id = file.deletingPathExtension().lastPathComponent
+                    var item = job.filter { ["command","selection_id","folder","profile","volume","seed"].contains($0.key) }
+                    item["job_id"] = id
+                    item["storage_matches"] = try job["settings"] as? String == storageID()
+                    if item["command"] as? String == "write" { item["confirmed"] = counts[id,default:0] }
+                    item["date"] = Int(st.st_mtimespec.tv_sec)
+                    item["finished"] = try entryInfo(jobs.appendingPathComponent(id+".result.json")) != nil
+                    history.append(item)
+                }
+            }
+            response.payload["jobs"] = history.sorted { ($0["date"] as? Int ?? 0) > ($1["date"] as? Int ?? 0) }
         case ("media",1):
             response.payload = ["registered":media,"available":try Volume.list()]
             return
@@ -326,6 +352,6 @@ struct Settings {
             try bytes.write(to:personalURL,options:.atomic)
             guard try readPersonalFile(personalURL) == bytes else { throw Failure(message:"Cannot verify settings.") }
         }
-        response.payload = ["configuration":result,"migration_pending":false]
+        response.payload = ["configuration":result,"migration_pending":false,"work":validated.work.path,"recordings":validated.recordings.path]
     }
 }

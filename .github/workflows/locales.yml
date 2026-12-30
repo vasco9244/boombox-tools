@@ -1,0 +1,19 @@
+name: GUI translations
+on:
+  pull_request:
+    paths:
+      - 'gui/Locales/**'
+      - 'gui/Catalog.swift'
+      - 'gui/Companion.swift'
+      - 'tests/gui-checks.*'
+      - '.github/workflows/locales.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tests/gui-checks.sh

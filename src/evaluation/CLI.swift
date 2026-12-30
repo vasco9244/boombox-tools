@@ -29,12 +29,12 @@ enum Operation: String, CaseIterable {
     case config, tracks, prepare, write, orphans, `import`
     var usage: String {
         switch self {
-        case .config: return "[show | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]\nSettings must be UTF-8 JSON, at most 1 MiB. Review migrated V0 profiles with lower bitrate limits."
+        case .config: return "[show | jobs | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]\nSettings must be UTF-8 JSON, at most 1 MiB. Review migrated V0 profiles with lower bitrate limits."
         case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL\nDuplicates use local SQLite history and Music track IDs. Lost history may cause duplicates. No private tags are added."
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nAlbum tags reflect Music. Comments, including legacy identifiers, are preserved.\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal."
+        case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nAlbum tags reflect Music. Comments, including legacy identifiers, are preserved.\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal or an explicit approval event."
         }
     }
     var selection: String {
@@ -46,8 +46,8 @@ enum Operation: String, CaseIterable {
         case .config: return []
         case .import: return ["--playlist","--title","--album","--artist","--best","--cookies-from-browser","--dry-run"]
         case .tracks: return select
-        case .prepare: return select.union(["--dry-run","--rerecord","--resume","--test"])
-        case .write: return select.union(["--profile","--output","--volume","--seed","--dry-run"])
+        case .prepare: return select.union(["--dry-run","--approval-events","--rerecord","--resume","--test"])
+        case .write: return select.union(["--approval-events","--profile","--output","--volume","--seed","--dry-run"])
         case .orphans: return ["--trash"]
         }
     }
@@ -69,7 +69,7 @@ struct Arguments {
                   values[a] == nil || (operation != .import && ["--album","--album-id"].contains(a)) else {
                 throw invalid("Unknown or repeated option \(a).")
             }
-            if ["--dry-run","--events","--rerecord","--best","--trash"].contains(a) {
+            if ["--dry-run","--approval-events","--events","--rerecord","--best","--trash"].contains(a) {
                 values[a] = ["true"]
             } else {
                 guard let val = it.next(), !val.hasPrefix("--"),
@@ -77,11 +77,13 @@ struct Arguments {
                 values[a,default:[]].append(val)
             }
         }
+        if self["approval-events"] != nil && (self["events"] == nil || dry) { throw invalid("Use --approval-events only with live --events.") }
         if let format = self["format"], format != "json" || self["events"] != nil { throw invalid("Use --format json or --events.") }
     }
 }
 final class Response {
     let command: String, events: Bool, machine: Bool
+    var approvals = false
     var payload = Object()
     var sequence = 0
     var stageStarts = [String:TimeInterval]()
@@ -127,12 +129,12 @@ final class Response {
         bytes.append(10)
         FileHandle.standardOutput.write(bytes)
     }
-    func progress(_ stage:String, _ count:Int, _ total:Int) {
+    func progress(_ stage:String, _ count:Int, _ total:Int, row:Object = [:]) {
         if count == 0 { stageStarts[stage] = now() }
         let elapsed = max(0,now() - (stageStarts[stage] ?? now()))
         let eta = count > 0 && elapsed > 0 ? elapsed * Double(total-count) / Double(count) : nil
-        send("progress",["stage":stage,"completed":count,"total":total,"unit":"tracks","elapsed_seconds":elapsed,
-                         "remaining_seconds":json(eta),"estimate_reason":eta == nil ? "unknown_throughput" : "stage_observed"])
+        send("progress",row.filter { ["ordinal","id","write_ordinal","title"].contains($0.key) }.merging(["stage":stage,"completed":count,"total":total,"unit":"tracks","elapsed_seconds":elapsed,
+                         "remaining_seconds":json(eta),"estimate_reason":eta == nil ? "unknown_throughput" : "stage_observed"]) { _,v in v })
     }
 }
 let response = Response(Array(CommandLine.arguments.dropFirst()))
@@ -150,14 +152,14 @@ enum CLI {
             let fixture = false
             #endif
             response.send("result",["fixtures":fixture,"status":"ok","operations":Operation.allCases.map(\.rawValue),
-                "tools":tools,"formats":["json","events"],"full_replace":true,"recording":true,"internal":true])
+                "tools":tools,"formats":["json","events"],"approval_events":1,"full_replace":true,"recording":true,"internal":true])
             return
         }
         if args == ["--help"] || (args.count == 2 && args.last == "--help" && Operation(rawValue:args[0]) != nil) {
             for op in Operation.allCases where args.count == 1 || args.first == op.rawValue {
                 print("boombox \(op.rawValue) \(op.usage)")
             }
-            print("Use --format json or --events. See boombox --capabilities for this internal build.")
+            print("Use --format json or --events. For live prepare/write only, --events --approval-events requests one-shot confirmations on stdin. See boombox --capabilities for this internal build.")
             return
         }
         // Install both signal sources before the first observable start event.
@@ -166,6 +168,7 @@ enum CLI {
         do {
             guard let op = Operation(rawValue:response.command) else { throw invalid("See boombox --help.") }
             let a = try Arguments(op,Array(args.dropFirst()))
+            response.approvals = a["approval-events"] != nil
             response.send("start",["dry_run":a.dry])
             try monitor.check()
             let settings = try Settings()
