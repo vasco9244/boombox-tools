@@ -2,6 +2,7 @@
 # Offline recording-store regression. No live library, no real recording.
 set -euo pipefail
 umask 077
+here=$(cd "$(dirname "$0")" && pwd -P)
 b=$1
 [[ $b == /* && $2 == /* && ! -e $2 && ! -L $2 ]] || exit 2
 "$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.0-dev"' >/dev/null
@@ -16,6 +17,9 @@ for n in 16 24; do
     ffmpeg -nostdin -v error -xerror -i "a$n.m4a" -c:a pcm_s32le -f hash -hash sha256 - >"$n.pcm"
 done
 cmp 16.pcm 24.pcm
+bash "$here/gui-take.sh" check "$root/a24.m4a" >take24.json
+if bash "$here/gui-take.sh" check "$root/a16.m4a" >take16.json 2>take16.err; then exit 1; fi
+grep -q '24-bit ALAC' take16.err
 db=cache/boombox-tools/cache.sqlite3
 rec=cache/boombox-tools/recordings
 sql() { sqlite3 -readonly "$db" "$1"; }

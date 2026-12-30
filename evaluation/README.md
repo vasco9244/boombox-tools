@@ -35,6 +35,8 @@ bash tests/evaluation-destinations.sh "$B" "$D/qa"
 
 Only the last two tests mount fresh virtual exFAT images. The last one detaches a verified test image and mounts a second one with the same label during confirmation. It checks the backing file and mount. The fixture executable restricts replacement to the named disk image. Use the same qa directory in order and a fresh D for each full run. Run `bash scripts/evaluation-icon.sh "$PNG" "$D/icon"` on the approved original to extract the left artwork from a copy. Keep both original and generated resources outside source control.
 
+For synthetic full recordings, run `bash tests/gui-take.sh generate "$BOOMBOX_FIXTURE/take.m4a"` in a fresh fixture. It checks the actual audio stream for 24-bit ALAC and exactly 180 seconds before the GUI starts. Use `check` in place of `generate` to inspect an existing fixture. The recording-store regression also exercises a rejected 16-bit take and a same-cache retry with identical decoded audio.
+
 ## Examples for an isolated library
 
 The regular CLI requests Music access. URL input communicates with external services. Actual imports register media. Only import takes file or folder input. Music owns the selection.

@@ -13,7 +13,7 @@ work=$(pwd -P)
 export HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" COPYFILE_DISABLE=1
 export BOOMBOX_FIXTURE="$work/music" BB_GUI_TEST="$work"
 mkdir home input music out broken large
-ffmpeg -nostdin -v error -f lavfi -i sine=frequency=330:duration=180 -c:a alac -sample_fmt s32p -bits_per_raw_sample 24 music/take.m4a
+bash "$here/gui-take.sh" generate "$work/music/take.m4a" >take-probe.json
 printf 'corrupt' > broken/bad.flac
 ffmpeg -nostdin -v error -f lavfi -i sine=frequency=750:duration=0.6 -c:a flac broken/good.flac
 touch .new-gui-test
