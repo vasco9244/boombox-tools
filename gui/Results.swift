@@ -79,6 +79,9 @@ struct TracksView:View {
                                 let op = row.str("operation")
                                 let key = op.isEmpty ? row.str("reason") : op
                                 Text(t.reason(key)).font(.caption).foregroundStyle(.secondary)
+                                if row.str("action") == "record" {
+                                    Text(t("range")+" "+t.duration(row["start"])+" – "+t.duration(row["end"])).font(.caption)
+                                }
                                 if !row.str("state").isEmpty { Text(t(row.str("state"))).font(.caption) }
                             }.foregroundStyle(["failed","review","unavailable"].contains(row.str("action")) || ["unavailable","conflict"].contains(row.str("state")) ? Color.orange : Color.primary)
                             Button { detail = i == detail ? -1 : i } label: { Image(systemName:"chevron.down.circle") }
@@ -86,6 +89,9 @@ struct TracksView:View {
                         }.padding(.vertical,8).padding(.horizontal,5)
                         if detail == i {
                             VStack(alignment:.leading,spacing:5) {
+                                if row["start"] != nil {
+                                    Text(t("range")+" "+t.duration(row["start"])+" – "+t.duration(row["end"]))
+                                }
                                 if editable {
                                     Button(t("info")) { s.launch(["tracks","info","--selection",s.selection,"--items",String(i)]) }.disabled(s.running)
                                 }
@@ -149,6 +155,9 @@ struct ApprovalPage:View {
         VStack(alignment:.leading,spacing:12) {
             Label(t.safe("confirm."+kind),systemImage:kind=="erase" ? "exclamationmark.triangle.fill":"checkmark.circle")
                 .foregroundStyle(kind=="erase" ? Color.red : Color.primary).font(.title.bold())
+            if kind == "record" {
+                Text(t.safe("recordHint"))
+            }
             if kind == "erase" {
                 Text(t.safe("eraseWarning")).fontWeight(.semibold)
                 Text(verbatim:plan.str("profile")+"   /   "+label+"   ·   "+bytesText(disk["capacity"])+"   ·   "+disk.str("uuid"))

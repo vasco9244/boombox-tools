@@ -62,6 +62,10 @@ import SwiftUI
         while s.busy {
             if !s.approval.isEmpty {
                 if name == "cancel" { s.stop() }
+                else if name == "record-only" && s.approval.str("kind") == "erase" {
+                    // An explicit recording answer is not valid at an erase challenge.
+                    s.pipe?.answer(s.approval,"yes")
+                }
                 else if s.approval.str("kind") == "erase" {
                     let id = s.approval.str("request_id")
                     for bad in ["","Test",volume.lowercased()] {
@@ -70,6 +74,7 @@ import SwiftUI
                     }
                     s.token = volume
                     await shot("erase","ja")
+                    await shot("erase","en",true)
                     precondition(s.approval.str("request_id") == id)
                     save("waiting",Data())
                     await waitFor("authorize-image")
@@ -87,8 +92,15 @@ import SwiftUI
         guard rc == expected,s.last.str("status") == (expected == 0 ? "ok" : expected == 130 ? "cancelled":"partial") else { exit(94) }
     }
     await run("boot") { s.boot() }
+    if let icon = NSApp.applicationIconImage?.tiffRepresentation { save("app-icon.tiff",icon) }
+    if let icon = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath).tiffRepresentation { save("workspace-icon.tiff",icon) }
     precondition(s.volume.isEmpty && s.folder.isEmpty && s.capabilities.obj("tools")["ffmpeg"] as? Bool == true)
     s.page = "import"; s.source = root+"/input"
+    s.output("Test","",replace:false,preview:false)
+    precondition(!s.busy && s.volume.isEmpty)
+    await run("empty-jobs") { s.launch(["config","jobs"]) }
+    precondition(s.last["jobs"] is [Row] && s.jobList.isEmpty)
+    precondition(!FileManager.default.fileExists(atPath:root+"/config/boombox-tools/config.json"))
     await run("profile") { s.launch(["config","profile","Test",#"{"formats":["mp3"],"max_bitrate":192}"#]) }
     await run("preview") { s.launch(["import","--dry-run","--",root+"/input"]) }
     await shot("import","ja")
@@ -97,6 +109,7 @@ import SwiftUI
     await waitFor("listed")
     s.page = "library"; s.albums = false
     await run("list") { s.launch(["tracks","list"]) }
+    precondition(s.groups.count >= 3)
     await run("select") { s.launch(["tracks","select","--playlist-id","10","--items","1,2"]) }
     s.selectedGroups = s.groups.filter { $0.str("id") == "10" }
     await shot("library","ja")
@@ -119,6 +132,7 @@ import SwiftUI
     await run("settings") { s.launch(["config","show"]) }
     await shot("settings","ja")
     await shot("settings","en",true)
+    await run("info") { s.launch(["tracks","info","--selection",s.selection,"--items","1"]) }
     let translations = words.root.appendingPathComponent("locales")
     try! FileManager.default.createDirectory(at:translations,withIntermediateDirectories:true)
     let fr = translations.appendingPathComponent("fr.json")
@@ -136,6 +150,8 @@ import SwiftUI
     save("reload.pass",Data("fr / partial / fallback / edit / protected label / remove / same run".utf8))
     s.page = "prepare"
     await run("recSelect") { s.launch(["tracks","select","--playlist-id","20"]) }
+    await run("sample-plan") { s.launch(["prepare","--selection",s.selection,"--items","1","--test","5","--dry-run"]) }
+    precondition(s.last.num("recording_duration_seconds")==5)
     await run("recPlan") { s.launch(["prepare","--selection",s.selection,"--dry-run"]) }
     await shot("prepare","ja")
     await run("cancel",130) { s.launch(["prepare","--selection",s.selection]) }
@@ -145,12 +161,22 @@ import SwiftUI
     await run("reuse") { s.launch(["prepare","--selection",s.selection,"--dry-run"]) }
     await shot("prepare","en",true)
     await run("again") { s.launch(["prepare","--selection",s.selection,"--items","1","--rerecord"]) }
+    s.page = "replace"
+    await run("record-only",130) {
+        s.launch(["write","--playlist-id","21","--volume",volume,"--profile","Test"])
+    }
+    await run("unconfirmed") { s.launch(["config","jobs"]) }
+    precondition(s.jobList.contains { $0.str("command") == "write" && $0["finished"] as? Bool == false })
     s.page = "orphans"
     await run("orphans") { s.launch(["orphans","--",root+"/music"]) }
     await shot("diagnosis","ja")
+    await shot("diagnosis","en",true)
     s.page = "history"
     await run("jobs") { s.launch(["config","jobs"]) }
+    precondition(s.jobList.contains { $0.str("job_id") == previous && $0["finished"] as? Bool == true })
+    precondition(s.jobList.contains { $0.str("command") == "write" && $0.num("confirmed") == 2 })
     await shot("history","en",true)
+    await shot("history","ja")
     s.page = "import"
     await run("partial",1) { s.launch(["import","--",root+"/broken"]) }
     if env["BB_GUI_SCALE"] == "1" {

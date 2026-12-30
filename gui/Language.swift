@@ -6,10 +6,10 @@ import SwiftUI
     @Published var chosen = ""
     let root:URL
     private var builtin = [String:[String:String]](), external = [String:[String:String]]()
+    private var automatic = "en"
     var active:String {
         if !chosen.isEmpty && languages.contains(chosen) { return chosen }
-        let preferences = UserDefaults.standard.stringArray(forKey:"AppleLanguages") ?? Locale.preferredLanguages
-        return Bundle.preferredLocalizations(from:languages,forPreferences:preferences).first ?? "en"
+        return automatic
     }
     init() {
         let env = childEnvironment()
@@ -45,6 +45,8 @@ import SwiftUI
         }
         builtin = read(dir); external = read(root.appendingPathComponent("locales"))
         languages = Set(builtin.keys).union(external.keys).sorted()
+        let preferences = UserDefaults.standard.stringArray(forKey:"AppleLanguages") ?? Locale.preferredLanguages
+        automatic = Bundle.preferredLocalizations(from:languages,forPreferences:preferences).first ?? "en"
         if !languages.contains(chosen) { chosen = "" }
     }
     func callAsFunction(_ key:String) -> String {

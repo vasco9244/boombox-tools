@@ -64,6 +64,7 @@ waitfor import.status
 jq -se '.[-1].imported==3' import.ndjson
 jq '[{kind:"playlist",id:"10",name:"Mix",tracks:map({id,title,seconds:0.4})},
  {kind:"playlist",id:"20",name:"Repeated",tracks:[{id:"r",title:"Example",protected:true,seconds:180},{id:"r",title:"Example",protected:true,seconds:180}]},
+ {kind:"playlist",id:"21",name:"New recording",tracks:[{id:"new",title:"New",protected:true,seconds:180}]},
  {kind:"playlist",id:"30",name:"Large",tracks:[range(200) as $n | .[$n%2] | {id,title:("同じ曲の長いタイトルと出現位置を確認するテスト曲 — A very long track name "+($n|tostring)),seconds:0.4}]},
  {kind:"album",id:"40",name:"Mix",artist:"A",tracks:[{id:"3",title:"Third",seconds:0.4,track:1}]}]' music/registered.json > music/catalog.json
 touch listed
@@ -90,6 +91,17 @@ done
 jq -se '.[-1].recording_duration_seconds==180' recPlan.ndjson
 jq -se '.[-1].recording_duration_seconds==0' reuse.ndjson
 jq -se '.[-1].recorded==1' again.ndjson
+jq -se '([.[]|select(.type=="approval")|.kind]==["record","erase"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null' record-only.ndjson
+jq -se '.[-1].audio.codec=="alac"' info.ndjson
+mkdir standalone
+"$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --dry-run --format json > solo-plan.json
+"$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --format json > solo-result.json
+jq -S '.items' solo-plan.json > solo-items.json
+jq -sS '.[-1].items' plan.ndjson > gui-items.json
+cmp solo-items.json gui-items.json
+diff -rq standalone out
+jq -se '.[-1].jobs|length>0' jobs.ndjson
+test -s reload.pass
 jq -se '.[-1].status=="partial"' partial.ndjson
 if [[ ${BB_GUI_SCALE:-0} == 1 ]]; then
     jq -se '.[-1].verified==200 and .[-1].new==200' scale.ndjson

@@ -175,5 +175,7 @@
   "capacityEstimate": "Estimated space",
   "newOrder": "Discard saved shuffle order",
   "erase_started": "Erase started. Check the medium.",
-  "erased": "Previous contents erased"
+  "erased": "Previous contents erased",
+  "range": "Range",
+  "recordHint": "Check the source range and recording time. A test captures only the requested part."
 }

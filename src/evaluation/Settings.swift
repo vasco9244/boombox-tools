@@ -300,6 +300,7 @@ struct Settings {
                 }
             }
             response.payload["jobs"] = history.sorted { ($0["date"] as? Int ?? 0) > ($1["date"] as? Int ?? 0) }
+            return
         case ("media",1):
             response.payload = ["registered":media,"available":try Volume.list()]
             return

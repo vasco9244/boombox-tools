@@ -113,7 +113,7 @@ import SwiftUI
                     if args.starts(with:["config","jobs"]) { self.jobList = self.last.rows("jobs") }
                     if self.last["available"] != nil { self.volumes = self.last.rows("available") }
                 case "tracks":
-                    if args.contains("list") { self.groups = self.last.rows("collections") }
+                    if args.starts(with:["tracks","list"]) { self.groups = self.last.rows("collections") }
                     if args.starts(with:["tracks","select"]) {
                         self.pinned = self.last; self.marked = []; self.resume = ""
                         self.selection = self.last.str("selection_id")
