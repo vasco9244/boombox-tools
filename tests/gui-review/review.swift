@@ -93,9 +93,13 @@ import SwiftUI
             NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
                 windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
         }
-        NSApp.postEvent(mouse(.leftMouseUp),atStart:true)
-        window.sendEvent(mouse(.leftMouseDown))
-        await nap(320)
+        // Queue both events in order. AppKit may enter a nested tracking loop
+        // while another sheet is closing. Use a separate timer for the release.
+        let down = mouse(.leftMouseDown), release = mouse(.leftMouseUp)
+        let up = DispatchWorkItem { NSApplication.shared.postEvent(release,atStart:false) }
+        NSApp.postEvent(down,atStart:false)
+        DispatchQueue.global().asyncAfter(deadline:.now()+0.075,execute:up)
+        await nap(780)
     }
     func count(_ name:String) -> Int {
         (try! String(contentsOfFile:root+"/"+name,encoding:.utf8)).split(separator:"\n").count
@@ -267,6 +271,7 @@ import SwiftUI
     otherRun["run_id"]=UUID().uuidString
     precondition(otherRun.notices.isEmpty && !event.refers(to:["ordinal":5,"id":"other"]))
     precondition(after==count("spawns.tsv"))
+    print("PASS language and history: CLI launches",count("spawns.tsv")-after)
     mode("warning-partial")
     await run("partial",["tracks","select","--playlist-id","x"])
     precondition(s.last.str("status")=="partial" && s.last.notices.count==1)

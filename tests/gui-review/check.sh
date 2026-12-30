@@ -61,3 +61,9 @@ for lang in en ja; do
     for file in history check sort warn opened reason; do test -s "$file-$lang.png"; done
 done
 for issue in 74 75 76; do grep "^PASS $issue " ui.log; done
+for lang in en ja; do
+    if cmp -s "opened-$lang.png" "reason-$lang.png"; then
+        echo "Warning detail did not open ($lang)" >&2
+        exit 1
+    fi
+done
