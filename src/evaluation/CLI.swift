@@ -138,6 +138,13 @@ final class Response {
     }
 }
 let response = Response(Array(CommandLine.arguments.dropFirst()))
+func requireTool(_ name:String) throws -> URL {
+    guard let url = try? executable(name) else {
+        response.payload["tool"] = name
+        throw Failure(message:"Missing \(name). Check the dependencies in the installing Homebrew prefix.",code:"dependency.missing")
+    }
+    return url
+}
 enum CLI {
     static func main() {
         umask(0o077)
@@ -145,14 +152,18 @@ enum CLI {
         if args == ["--version"] { print("boombox \(version) \(buildCommit)"); return }
         if args == ["--capabilities"] {
             var tools = [String:Bool]()
-            for name in ["ffmpeg","ffprobe","yt-dlp"] { tools[name] = (try? executable(name)) != nil }
+            var paths = [String:String]()
+            for name in ["ffmpeg","ffprobe","yt-dlp"] {
+                paths[name] = (try? executable(name))?.path
+                tools[name] = paths[name] != nil
+            }
             #if EVALUATION_FIXTURES
             let fixture = true
             #else
             let fixture = false
             #endif
             response.send("result",["fixtures":fixture,"status":"ok","operations":Operation.allCases.map(\.rawValue),
-                "tools":tools,"formats":["json","events"],"approval_events":1,"full_replace":true,"recording":true,"internal":true])
+                "tools":tools,"tool_paths":paths,"formats":["json","events"],"approval_events":1,"full_replace":true,"recording":true,"internal":true])
             return
         }
         if args == ["--help"] || (args.count == 2 && args.last == "--help" && Operation(rawValue:args[0]) != nil) {

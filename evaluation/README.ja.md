@@ -112,6 +112,10 @@ Apple Silicon、macOS 27.3.1以降。リポジトリ直下で `bash scripts/buil
 
 ### #47 隔離Caskと起動許可
 
+Finderからの起動時も、Caskを導入したHomebrewの `bin` から ffmpeg、ffprobe、yt-dlp を探します。導入先の手入力やシェルの設定変更は不要です。新規導入・更新・再導入時にCaskがアプリ本体の拡張属性 `local.boombox.evaluation.prefix` に導入元を記録します。GUIは `bin/boombox` と Caskroom の両方がこのアプリを指すことを照合します。CLI自体は常にこのアプリ内の実行ファイルを起動します。アプリを手動で移動、複製しないでください。
+
+設定の技術情報の `tools` と `tool_paths` で各コマンドの有無とパスを確認してください。導入元を照合できない場合や必要なツールが足りない場合は、他のHomebrewを使わず、導入元で依存関係とリンクを確認してから再起動してください。URL取り込みにはyt-dlpも必要です。合成版のURL試験は設定を無視した版照会のみを実行し、音源は取得しません。`bash tests/evaluation-cask.sh "$NORMAL" "$FIXTURE" "$NEW_DIR"` は別の探索先との競合、欠落、リンクの不一致、合成音源の取り込みも確認します。Finderと起動中のDockは各導入段階で別途目視確認します。
+
 Apple Silicon搭載Mac、macOS 27.3.1以降で、まず通常版と合成試験版を別々に用意します。両方とも現行のラジカセのアイコンです。以下は内部評価専用です。日常のHomebrewや公開tapでは実行しません。
 
 1. 専用のMacアカウントまたは仮想環境で、専用Homebrew、アプリ導入先、HOME、XDG_CONFIG_HOME、XDG_CACHE_HOME、Homebrewのキャッシュとログ、録音・作業フォルダを分離します。Finderはターミナルの環境変数を継承するとは限りません。設定画面の実効パスと技術情報で版、コミット、ffmpeg、ffprobe、yt-dlpを確認します。

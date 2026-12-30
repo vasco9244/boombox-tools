@@ -110,6 +110,10 @@ After building with `--fixtures`, run `bash tests/gui-review/check.sh "$FIXTURE_
 
 ### #47 Isolated Cask and first launch
 
+When launched from Finder, the GUI looks for ffmpeg, ffprobe and yt-dlp in the installing Homebrew's `bin`. No prefix entry or shell changes are needed. On install, upgrade and reinstall, the Cask writes the prefix to the app directory's `local.boombox.evaluation.prefix` extended attribute. The GUI checks that both `bin/boombox` and the Caskroom entry point to this app. It always launches the CLI inside this bundle. Avoid moving or copying the installed app manually.
+
+Check `tools` and `tool_paths` in technical information under Settings. If the links cannot be verified or a dependency is missing, check the links and tools in the installing Homebrew and restart the app. The GUI does not try another Homebrew installation. URL import also requires yt-dlp. The fixture URL test only asks for its version with configuration ignored and downloads no media. Run `bash tests/evaluation-cask.sh "$NORMAL" "$FIXTURE" "$NEW_DIR"` to cover competing paths, missing tools, mismatched links and synthetic import. Check Finder and the running Dock visually at each stage.
+
 Use separate normal and synthetic builds with the existing radio icon on Apple Silicon and macOS 27.3.1 or later. These steps are for internal evaluation only. Keep the everyday Homebrew and public tap unchanged.
 
 1. Use a dedicated account or VM. Isolate the prefix, app directory, HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, Homebrew caches and logs, recordings and work folders. Finder may have a different environment from Terminal. Check effective paths, version, commit, ffmpeg, ffprobe and yt-dlp in Settings and technical details.

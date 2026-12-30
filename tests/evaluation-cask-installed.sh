@@ -20,6 +20,8 @@ diff -rq "$src" "$app"
 codesign --verify --deep --strict "$app"
 codesign --verify --strict "$bin/boombox"
 xattr -p com.apple.quarantine "$app" >quarantine
+xattr -p local.boombox.evaluation.prefix "$app" >installer-prefix
+test "$(realpath "$(cat installer-prefix)")" = "$prefix"
 ls -l "$link" >link.txt
 mkdir home cache config
 export HOME=$PWD/home XDG_CONFIG_HOME=$PWD/config XDG_CACHE_HOME=$PWD/cache
@@ -58,6 +60,10 @@ for method in link bundled;do
         then del(.run_id) else error("invalid capabilities") end' "$method.out" >"$method.json"
 done
 cmp link.json bundled.json
+for name in ffmpeg ffprobe yt-dlp;do
+    test "$(jq -r --arg n "$name" '.tool_paths[$n]' link.json)" = "$prefix/bin/$name"
+    realpath "$prefix/bin/$name" >>tools.txt
+done
 for name in config import tracks orphans prepare write;do
     launch "$name" "$link" "$name" --help
     test -s "$name.out"

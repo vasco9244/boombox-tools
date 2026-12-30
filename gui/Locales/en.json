@@ -35,6 +35,7 @@
   "recheck": "Check the destination and existing files, then preview again.",
   "checkHistory": "Check completed items before trying again.",
   "trouble": "Review details and settings before retrying.",
+  "dependency.missing": "Missing tool. Check dependencies in the Homebrew installation used for this app.",
   "preview.changed": "The output mode or destination changed. Check the target and preview again.",
   "unknownWarning": "Unknown warning",
   "warnings": "Warnings",

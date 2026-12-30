@@ -181,7 +181,8 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         response.payload["input_kind"] = directory ? "directory" : "file"
     }
     response.payload["source"] = source
-    let ffmpeg = try executable("ffmpeg"), probe = try executable("ffprobe")
+    let ffmpeg = try requireTool("ffmpeg"), probe = try requireTool("ffprobe")
+    let videoTool = remote ? try requireTool("yt-dlp") : nil
     var rows = [Object]()
     func add(_ title:String,_ action:String,_ reason:String) {
         rows.append(["ordinal":rows.count+1,"title":title,"action":action,"reason":reason])
@@ -197,11 +198,13 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
     }
     let bridge = try checkedImportBridge(inputRoot,ffmpeg:ffmpeg,dry:a.dry)
     response.progress("import",0,max(1,inputs.count))
-    if remote {
+    if let videoTool {
         response.payload["input_kind"] = "url"
         let opts = VideoOptions(cookiesFromBrowser:a["cookies-from-browser"],url:source,playlist:a["playlist"],
             title:a["title"],artist:a["artist"],album:a["album"],best:a["best"] != nil,dryRun:a.dry)
         #if EVALUATION_FIXTURES
+        // Exercise the selected dependency offline. Never pass it a fixture URL.
+        _ = try ImportProcesses.output(videoTool,["--ignore-config","--version"],timeout:15)
         let extract: (String)throws->Object = { _ in try jsonObject(Data(contentsOf:fixtureRoot().appendingPathComponent("video.json"))) }
         let download: (Object,Object,URL)throws->VideoDownloadResult = { _,format,_ in
             let input = try fixtureRoot().appendingPathComponent("video.m4a")
@@ -212,7 +215,7 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         }
         #else
         let downloader = VideoDownload(configFile:nil,cookiesFromBrowser:opts.cookiesFromBrowser,
-            executable:try executable("yt-dlp"),ffmpeg:ffmpeg,run:{ exe,args,dir,data in
+            executable:videoTool,ffmpeg:ffmpeg,run:{ exe,args,dir,data in
                 try ImportProcesses.output(exe,args,directory:dir,input:data,timeout:dir == nil ? 120 : 3600)
             },log:report)
         let extract = downloader.extract

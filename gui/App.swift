@@ -181,6 +181,7 @@ extension Words {
         let reason = row.str("reason")
         if row["media_state"] != nil && row.str("status") != "ok" { return self("partialMedia") }
         if reason == "preview.changed" { return self(reason) }
+        if reason == "dependency.missing" { return row.str("tool") + " · " + self(reason) }
         if reason == "preparation.blocked" || reason.hasPrefix("cache.") || reason == "volume.changed" { return self("reconnect") }
         if reason.hasPrefix("selection.") { return self("reselect") }
         if reason.hasPrefix("output.") || reason.hasPrefix("media.") { return self("recheck") }

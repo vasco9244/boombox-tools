@@ -189,6 +189,10 @@ struct Preparation {
 func operate(_ a:Arguments,_ settings:Settings) throws {
     var names = a.words
     let tracks = a.operation == .tracks
+    if !tracks {
+        _ = try requireTool("ffmpeg")
+        _ = try requireTool("ffprobe")
+    }
     let command = tracks && !a.literal && ["list","info","select"].contains(names.first ?? "") ? names.removeFirst() : ""
     if tracks && (command == "list" || (command.isEmpty && names.isEmpty && a.values.keys.allSatisfy({ ["--format","--events"].contains($0) }))) {
         guard names.isEmpty, a.values.keys.allSatisfy({ ["--format","--events"].contains($0) }) else { throw invalid("Unexpected list selector.") }

@@ -94,6 +94,10 @@ cat >> "$out/$cask" <<'RUBY'
 
   app "Boombox Tools.app"
   binary "#{appdir}/Boombox Tools.app/Contents/MacOS/boombox"
+  installed_app = "#{appdir}/Boombox Tools.app"
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-w", "local.boombox.evaluation.prefix", "#{HOMEBREW_PREFIX}", installed_app]
+  end
 end
 RUBY
 (cd "$out"; shasum -a 256 "$zip" "$cask" > SHA256SUMS)

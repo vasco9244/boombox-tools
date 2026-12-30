@@ -24,6 +24,8 @@ for kind in normal fixture; do
     for name in ffmpeg yt-dlp;do grep -Fq "depends_on formula: \"$name\"" "$file";done
     [[ $(grep -c '^  binary ' "$file") == 1 && $(grep -c '^  app ' "$file") == 1 ]] || exit 1
     grep -Fq 'binary "#{appdir}/Boombox Tools.app/Contents/MacOS/boombox"' "$file"
+    grep -Fq 'postflight_steps do' "$file"
+    grep -Fq '"local.boombox.evaluation.prefix", "#{HOMEBREW_PREFIX}", installed_app' "$file"
     blob=$stage/boombox-tools-evaluation-1.9.0-dev.1.zip
     grep -Fq "sha256 \"$(shasum -a 256 "$blob" |cut -d' ' -f1)\"" "$file"
     ditto -xk "$blob" "$root/$kind-copy"
@@ -63,3 +65,4 @@ printf 'damage' >>"$restored/Contents/Resources/Mark.png"
 if bash "$tool" diagnostic "$restored" "$root/rejected" 2;then exit 1;fi
 [[ ! -e "$root/rejected" ]] || exit 1
 echo "PASS damaged bundle rejected"
+bash tests/evaluation-tools.sh "$2" "$root/dependencies"

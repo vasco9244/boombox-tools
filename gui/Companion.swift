@@ -14,9 +14,46 @@ let synthetic = true
 let synthetic = false
 #endif
 
-func childEnvironment() -> [String:String] {
+// Homebrew moves the app out of Caskroom. Its destination need not be
+// anywhere near the prefix. Never execute a path based on a hint alone.
+private func toolSearchPath(_ bundle:URL) -> String {
+    let system = "/usr/bin:/bin:/usr/sbin:/sbin"
+    let key = "local.boombox.evaluation.prefix"
+    var bytes = [UInt8](repeating:0,count:Int(PATH_MAX))
+    let count = bytes.withUnsafeMutableBytes {
+        getxattr(bundle.path,key,$0.baseAddress,$0.count,0,XATTR_NOFOLLOW)
+    }
+    if count < 0 && errno == ENOATTR {
+        // Uninstalled builds have no Cask metadata.
+        #if EVALUATION_FIXTURES
+        if let path = ProcessInfo.processInfo.environment["PATH"] { return path }
+        #endif
+        return "/opt/homebrew/bin:" + system
+    }
+    guard count > 0, let path = String(bytes:bytes.prefix(count),encoding:.utf8),
+          path.hasPrefix("/"), !path.contains(":"), !path.utf8.contains(0),
+          !path.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) else { return system }
+    // Preserve Homebrew's spelling, including /private/tmp, for diagnostics.
+    let prefix = URL(fileURLWithPath:path)
+    let bin = prefix.appendingPathComponent("bin")
+    let app = bundle.resolvingSymlinksInPath()
+    let fm = FileManager.default
+    func points(_ link:URL, to target:URL) -> Bool {
+        (try? fm.destinationOfSymbolicLink(atPath:link.path)) != nil &&
+            link.resolvingSymlinksInPath().path == target.path && fm.fileExists(atPath:target.path)
+    }
+    let room = prefix.appendingPathComponent("Caskroom/boombox-tools-evaluation")
+    guard !bin.path.contains(":"),
+          points(bin.appendingPathComponent("boombox"),to:app.appendingPathComponent("Contents/MacOS/boombox")),
+          let entries = try? fm.contentsOfDirectory(at:room,includingPropertiesForKeys:nil,options:.skipsHiddenFiles),
+          entries.contains(where:{ points($0.appendingPathComponent("Boombox Tools.app"),to:app) })
+    else { return system }
+    return bin.path + ":" + system
+}
+
+func childEnvironment(bundle:URL = Bundle.main.bundleURL) -> [String:String] {
     var env = ProcessInfo.processInfo.environment
-    env["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    env["PATH"] = toolSearchPath(bundle)
     #if EVALUATION_FIXTURES
     if let root = env["BOOMBOX_FIXTURE"], root.hasPrefix("/") {
         let area = URL(fileURLWithPath:root).deletingLastPathComponent()
