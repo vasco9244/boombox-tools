@@ -157,6 +157,9 @@ struct Workspace:View {
                 Button(t("close")) { details = false }.keyboardShortcut(.cancelAction)
             }.frame(width:760,height:525).padding(20)
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didUnmountNotification)) { event in
+            s.storageRemoved(event.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)
+        }
         .onChange(of:s.ready) {
             if s.ready && (!synthetic || ProcessInfo.processInfo.environment["BB_GUI_TEST"] == nil) { s.launch(["config","show"]) }
         }
@@ -177,6 +180,7 @@ extension Words {
     func recovery(_ row:Row) -> String {
         let reason = row.str("reason")
         if row["media_state"] != nil && row.str("status") != "ok" { return self("partialMedia") }
+        if reason == "preview.changed" { return self(reason) }
         if reason == "preparation.blocked" || reason.hasPrefix("cache.") || reason == "volume.changed" { return self("reconnect") }
         if reason.hasPrefix("selection.") { return self("reselect") }
         if reason.hasPrefix("output.") || reason.hasPrefix("media.") { return self("recheck") }

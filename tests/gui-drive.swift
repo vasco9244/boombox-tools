@@ -116,6 +116,7 @@ import SwiftUI
     await shot("library","en",true,true)
     s.page = "folder"; s.profile = "Test"; s.folder = root+"/out"
     for name in ["plan","write","retry"] {
+        if name=="retry" { await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
         await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true) }
     }
@@ -126,6 +127,7 @@ import SwiftUI
         await run("media") { s.launch(["config","media"]) }
         precondition(s.volume.isEmpty && s.volumes.count == 1)
         s.volume = volume
+        await run("replace-preview") { s.output("Test",volume,replace:true,preview:true) }
         await run("replace") { s.output("Test",volume,replace:true,preview:false) }
     }
     s.page = "settings"
@@ -162,9 +164,9 @@ import SwiftUI
     await shot("prepare","en",true)
     await run("again") { s.launch(["prepare","--selection",s.selection,"--items","1","--rerecord"]) }
     s.page = "replace"
-    await run("record-only",130) {
-        s.launch(["write","--playlist-id","21","--volume",volume,"--profile","Test"])
-    }
+    await run("record-select") { s.launch(["tracks","select","--playlist-id","21"]) }
+    await run("record-plan") { s.output("Test",volume,replace:true,preview:true) }
+    await run("record-only",130) { s.output("Test",volume,replace:true,preview:false) }
     await run("unconfirmed") { s.launch(["config","jobs"]) }
     precondition(s.jobList.contains { $0.str("command") == "write" && $0["finished"] as? Bool == false })
     s.page = "orphans"
@@ -182,9 +184,11 @@ import SwiftUI
     if env["BB_GUI_SCALE"] == "1" {
         s.page = "library"
         await run("mixed") { s.launch(["tracks","select","--playlist-id","30"]) }
+        s.selectedGroups = s.groups.filter { $0.str("id")=="30" }
         await shot("mixed","ja",true,true)
         s.page = "folder"; s.folder = root+"/large"
         for name in ["scale","scale-retry"] {
+            await run(name+"-preview") { s.output("Test",s.folder,replace:false,preview:true) }
             await run(name) { s.output("Test",s.folder,replace:false,preview:false) }
         }
     }

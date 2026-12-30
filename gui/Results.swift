@@ -40,6 +40,7 @@ struct TracksView:View {
     @EnvironmentObject var t:Words
     var rows:[Row]
     var editable = false
+    var notices = [Row]()
     @LocalState private var sortTitle = false
     @LocalState private var detail = -1
     var body:some View {
@@ -59,11 +60,12 @@ struct TracksView:View {
                 LazyVStack(spacing:0) {
                     ForEach(ordered,id:\.position) { row in
                         let i = row.position
+                        let warnings = notices.filter { $0.refers(to:row) }
                         HStack(spacing:10) {
                             if editable {
                                 Toggle(t("choose")+" \(i)",isOn:Binding(get:{s.marked.contains(i)},set:{
                                     if $0 { s.marked.insert(i) } else { s.marked.remove(i) }
-                                })).labelsHidden().toggleStyle(.checkbox).disabled(s.running)
+                                })).labelsHidden().toggleStyle(.checkbox).disabled(s.running).accessibilityIdentifier("row.select.\(i)")
                             }
                             Text(String(format:"%03d",row["write_ordinal"] as? Int ?? i)).monospacedDigit().foregroundStyle(.secondary)
                             VStack(alignment:.leading,spacing:4) {
@@ -73,6 +75,17 @@ struct TracksView:View {
                                     .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(path)
                             }
                             Spacer()
+                            if !warnings.isEmpty {
+                                VStack(alignment:.leading) {
+                                    ForEach(warnings.indices,id:\.self) { index in
+                                        let warning = warnings[index]
+                                        Button { detail = i } label:{
+                                            Label(t.warning(warning),systemImage:"exclamationmark.triangle")
+                                        }.buttonStyle(.plain).foregroundStyle(.orange).help(warning.str("message"))
+                                            .accessibilityIdentifier("row.warning.\(i)")
+                                    }
+                                }
+                            }
                             if row["duration_seconds"] != nil { Text(t.duration(row["duration_seconds"])).monospacedDigit().font(.callout) }
                             VStack(alignment:.trailing,spacing:3) {
                                 Text(t(row.str("action"))).fontWeight(.medium)
@@ -85,7 +98,7 @@ struct TracksView:View {
                                 if !row.str("state").isEmpty { Text(t(row.str("state"))).font(.caption) }
                             }.foregroundStyle(["failed","review","unavailable"].contains(row.str("action")) || ["unavailable","conflict"].contains(row.str("state")) ? Color.orange : Color.primary)
                             Button { detail = i == detail ? -1 : i } label: { Image(systemName:"chevron.down.circle") }
-                                .accessibilityLabel(t("details")).buttonStyle(.plain)
+                                .accessibilityLabel(t("details")).buttonStyle(.plain).accessibilityIdentifier("row.detail.\(i)")
                         }.padding(.vertical,8).padding(.horizontal,5)
                         if detail == i {
                             VStack(alignment:.leading,spacing:5) {
@@ -93,7 +106,10 @@ struct TracksView:View {
                                     Text(t("range")+" "+t.duration(row["start"])+" – "+t.duration(row["end"]))
                                 }
                                 if editable {
-                                    Button(t("info")) { s.launch(["tracks","info","--selection",s.selection,"--items",String(i)]) }.disabled(s.running)
+                                    Button(t("info")) { s.info(i) }.disabled(s.running).accessibilityIdentifier("row.info.\(i)")
+                                }
+                                ForEach(warnings.indices,id:\.self) { index in
+                                    WarningDetail(warning:warnings[index])
                                 }
                                 Raw(row:row)
                             }.padding(6)
@@ -107,6 +123,32 @@ struct TracksView:View {
 }
 extension Dictionary where Key == String,Value == Any {
     var position:Int { num("ordinal") }
+    var notices:[Row] {
+        let run = str("run_id")
+        return rows("gui_warnings").filter { !run.isEmpty && $0.str("run_id") == run }
+    }
+    func refers(to item:Row) -> Bool {
+        let track = str("id").isEmpty ? str("track_id") : str("id")
+        return !track.isEmpty && track == item.str("id") && position > 0 && position == item.position
+    }
+    var warningCode:String { str("code").isEmpty ? str("reason") : str("code") }
+}
+extension Words {
+    func warning(_ event:Row) -> String {
+        let key = event.warningCode
+        return key.isEmpty || self(key) == key ? self("unknownWarning") : self(key)
+    }
+}
+struct WarningDetail:View {
+    @EnvironmentObject var t:Words
+    let warning:Row
+    var body:some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(t.warning(warning)).fontWeight(.medium)
+            Text(verbatim:[warning.warningCode,warning.str("reason"),warning.str("message")]
+                .filter { !$0.isEmpty }.joined(separator:" · ")).textSelection(.enabled)
+        }.foregroundStyle(.orange)
+    }
 }
 struct Raw:View {
     let row:Row
@@ -140,7 +182,14 @@ struct ResultView:View {
             DisclosureGroup(t("technical"),isExpanded:$expanded) {
                 ScrollView { Raw(row:row.filter{$0.key != "items"}) }.frame(maxHeight:180)
             }
-            if !row.rows().isEmpty { TracksView(rows:row.rows()) }
+            if !row.notices.isEmpty {
+                DisclosureGroup(t("warnings")+" \(row.notices.count)") {
+                    ScrollView { VStack(alignment:.leading) {
+                        ForEach(row.notices.indices,id:\.self) { i in WarningDetail(warning:row.notices[i]) }
+                    }.frame(maxWidth:.infinity,alignment:.leading) }.frame(maxHeight:96)
+                }
+            }
+            if !row.rows().isEmpty { TracksView(rows:row.rows(),notices:row.notices) }
             else { Spacer() }
         }
     }

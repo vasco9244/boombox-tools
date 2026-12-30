@@ -99,3 +99,11 @@ Preview a file, directory or URL before adding it to Music. Load collections, or
 Live prepare and write accept --approval-events with --events on a pipe. Answer an approval in the same process with one JSON line containing its run_id, request_id, kind and answer. Recording and saving to a folder require separate yes answers. Erasure requires the exact UTF-8 volume name. Never persist replies. Cancellation may leave completed changes. Inspect config jobs, use prepare --resume or recheck the pinned selection and shuffle seed for a new output plan. Folder retries reuse verified files. Partial media are never appended to or erased automatically. Inspect before authorizing a new full replacement.
 
 Keep the evaluation Cask in an isolated prefix. Check for existing command conflicts and update legacy scripts. Back up v1 settings before choosing Migrate. Only successful migration replaces the old format. Legacy recordings are not imported. Use the same isolated prefix for upgrade, reinstall and removal. Keep settings, cache, originals and outputs. To roll back, remove the evaluation app and verify the old command links and backed-up settings before restoring. Real hardware, network, notarization and public distribution need separate checks.
+
+### Reselection and write previews
+
+Restored rows show original occurrences. Sorting or repeated track IDs do not change which occurrences are checked. The GUI translates those occurrences to one-based positions within the pinned selection for details, preparation and writing.
+
+After a target change, a detected disconnection or a mismatch between the requested and returned mode or destination, check the target and preview again. Click a track warning to inspect its cause. Results and resume retains warnings for the last 30 runs in this app session, separate from the CLI's persistent job records.
+
+After building with `--fixtures`, run `bash tests/gui-review/check.sh "$FIXTURE_BUILD" "$NEW_ABSOLUTE_DIR"` from the repository root. Supply the build directory containing the synthetic app and a new absolute test path. The probe exercises history, row selection, Start and warnings inside its own window at standard display settings. Selection and output use the bundled synthetic CLI. Plan faults and warnings use scripted responses. Run `tests/gui.sh` separately for virtual media integration.

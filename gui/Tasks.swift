@@ -66,7 +66,7 @@ struct LibraryPage:View {
                     if s.arguments.starts(with:["tracks","info"]) && !s.last.isEmpty {
                         ScrollView { Raw(row:s.last.obj("audio").isEmpty ? (s.last.rows().first ?? s.last) : s.last.obj("audio")) }.frame(maxHeight:90)
                     }
-                    TracksView(rows:s.tracks,editable:true)
+                    TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices)
                     HStack {
                         Button(t("check")) { s.launch(["tracks","select","--selection",s.selection]) }
                         Spacer()
@@ -158,7 +158,7 @@ struct PreparePage:View {
             }.disabled(s.resume.isEmpty && (s.selection.isEmpty || (mode == "rerecord" && s.marked.isEmpty) || (mode == "test" && s.marked.count != 1)))
         }.disabled(s.running)
         if s.command == "prepare" { ResultView(row:s.last) }
-        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true) }
+        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices) }
         else { Spacer() }
     }
 }
@@ -182,14 +182,8 @@ struct WritePage:View {
     func run(_ preview:Bool) {
         s.output(s.profile,path,replace:replace,preview:preview,seed:preview ? s.replaySeed : s.last.str("seed"))
     }
-    var request:[String] {
-        var a = ["write","--selection",s.selection,replace ? "--volume":"--output",path]+s.positions
-        if !s.profile.isEmpty { a += ["--profile",s.profile] }
-        if !s.replaySeed.isEmpty { a += ["--seed",s.replaySeed] }
-        return a
-    }
     var planned:Bool {
-        s.arguments == request+["--dry-run"] && s.last.str("status") == "ok"
+        s.canStartWrite(s.writeArguments(s.profile,path,replace:replace,seed:s.last.str("seed")))
     }
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -210,17 +204,17 @@ struct WritePage:View {
                 HStack {
                     Text(verbatim:s.folder.isEmpty ? t("noFolder"):s.folder).truncationMode(.middle).lineLimit(2).textSelection(.enabled)
                     Spacer()
-                    Button(t("browse")) { if let url = pick() { s.folder = url } }
+                    Button(t("browse")) { s.invalidatePreview(); if let url = pick() { s.folder = url } }
                 }
             }
             HStack {
                 Button(t("preview")) { run(true) }
-                Button(t("begin")) { run(false) }.buttonStyle(.borderedProminent).disabled(!planned)
+                Button(t("begin")) { run(false) }.buttonStyle(.borderedProminent).disabled(!planned).accessibilityIdentifier("write.begin")
                 if replace { Text(t("separateApproval")).font(.caption).foregroundStyle(.secondary) }
             }.disabled(path.isEmpty || s.selection.isEmpty)
         }.disabled(s.running)
         if s.command == "write" && s.arguments.contains(replace ? "--volume":"--output") { ResultView(row:s.last) }
-        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true) }
+        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices) }
         else { Spacer() }
     }
 }
@@ -264,6 +258,7 @@ struct DiagnosticPage:View {
     }
 }
 struct HistoryPage:View {
+    @LocalState private var opened:Row?
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
     var body:some View {
@@ -289,13 +284,31 @@ struct HistoryPage:View {
                         Button(t("reselect")) {
                             s.clearPinned(); s.selectedGroups = []; s.returning = job
                             s.launch(["tracks","select","--selection",job.str("selection_id")]); s.page = "library"
-                        }
+                        }.accessibilityIdentifier("jobs.reselect."+job.str("job_id"))
                     }
                 }.disabled(s.running)
             }
             ForEach(s.history.indices,id:\.self) { i in
                 let row = s.history[i]
-                DisclosureGroup(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")) { Raw(row:row) }
+                let notices = row.rows("gui_warnings")
+                HStack {
+                    DisclosureGroup(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")) { Raw(row:row) }
+                    if !notices.isEmpty {
+                        Button { opened = row } label: {
+                            Label(t("warnings")+" \(notices.count)",systemImage:"exclamationmark.triangle")
+                        }.accessibilityIdentifier("history.warnings."+row.str("run_id"))
+                    }
+                }
+            }
+        }
+        .sheet(isPresented:Binding(get:{ opened != nil },set:{ if !$0 { opened = nil } })) {
+            if let row = opened {
+                VStack(alignment:.leading) {
+                    Text(t(row.str("command"))+" · "+t(row.str("status"))).font(.title2.bold())
+                    Text(verbatim:row.str("run_id")).font(.caption.monospaced()).textSelection(.enabled)
+                    ResultView(row:row)
+                    HStack { Spacer(); Button(t("close")) { opened = nil }.keyboardShortcut(.cancelAction) }
+                }.frame(width:765,height:535).padding(20)
             }
         }
     }
