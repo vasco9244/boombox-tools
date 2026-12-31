@@ -31,7 +31,11 @@ Settings use settings.json under the CLI configuration directory. Saving a folde
 
 On volumes such as exFAT, macOS can store metadata for documents, audio and folders in separate files. The **Other** breakdown groups these files under **AppleDouble** when both the `._` prefix and the header and entry layout match. One PDF and its metadata file count as two entries. Add retains existing metadata files. Empty includes them in the removal plan.
 
+The plan binds the contents of files scheduled for removal (including sidecars) to the choice using SHA-256. Link targets are never traversed. Empty checks the data again on confirmation, after staging and immediately before each removal. If verification fails, inspect the folder and approve a fresh plan. Large folders can take time to read. Pause other writers, including sync tools. Checking and deleting are separate filesystem operations.
+
 ## Local regression
+
+Run `bash tests/evaluation-erase.sh "$CLI" "$NEW_DIR"` with an isolated synthetic CLI and a fresh absolute path. To repeat on a newly created virtual exFAT disk, supply a third argument naming a new subfolder there. Keep the logs on the Mac. Check both approval phases, unchanged timestamps, plan renewal, interruption and the unchanged control.
 
 Run `bash tests/evaluation-appledouble.sh "$CLI" "$NEW_DIR"` with absolute paths to the synthetic CLI and a new directory. Check the breakdown and the exact scope of cancel, add and empty with regular files, malformed headers and a link. On a fresh virtual exFAT volume, also compare the PDF and audio metadata counts in both GUI languages and verify sibling files remain intact.
 

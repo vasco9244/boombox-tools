@@ -15,6 +15,7 @@ exec 3>"$log/in"
 while IFS= read -r line; do
     printf '%s\n' "$line" >> "$log/events"
     case $line in
+      *'"stage":"stage"'*) if [[ -n ${BB_AT_STAGE:-} ]];then "$BB_AT_STAGE" "$log";unset BB_AT_STAGE;fi;;
       *'"type":"approval"'*)
         answer=${answers%%,*}
         if [[ $answers == *,* ]];then answers=${answers#*,};else answers=cancel;fi

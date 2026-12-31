@@ -65,13 +65,18 @@ final class Output {
             throw Failure(message:"Requested action unavailable. Review the plan.",code:"output.blocked")
         }
         try settings.unchanged()
-        try checkContents()
+        try checkContents(includeBytes:answer == "empty")
         chosen = answer
         approvedPlan = token
     }
-    func checkContents() throws {
+    // Intermediate recording checks retain the inventory checks without
+    // re-reading an entire destination for each recording. Erase always
+    // verifies all bytes again after staging, before the first unlink.
+    func checkContents(includeBytes:Bool = false) throws {
         try root.check()
-        if let old, try root.contents() != old {
+        guard var expected = old else { return }
+        if !includeBytes { expected.fingerprints.removeAll() }
+        if try root.contents(includeBytes:includeBytes) != expected {
             throw Failure(message:"Folder contents changed. Review a new plan.",code:"output.changed")
         }
     }
@@ -230,9 +235,16 @@ final class Output {
         response.payload["examples"] = samples
         let identity:Object = ["settings":settings.root,"profile":name,"selection":prep.selection.id,
             "folder":root.url.path,"device":Int(root.device),"inode":String(root.inode),
-            "entries":json(old?.entries),"items":planned,"add":add,"empty":empty]
+            "entries":json(old?.entries),"contents":json(old?.fingerprints),
+            "items":planned,"add":add,"empty":empty]
         let token = try digest(encoded(identity))
         response.payload["plan_id"] = token
+        if !a.dry {
+            response.payload["written"] = 0
+            response.payload["deleted"] = 0
+            response.payload["verified"] = 0
+            response.payload["unconfirmed"] = rows.count
+        }
         guard !failed,!rows.isEmpty else { throw Failure(message:"Resolve all unavailable outputs.",code:"output.blocked") }
         if preview {
             try capacityBudget(settings:settings,recording:prep.seconds,stage:0,output:nil)
@@ -299,10 +311,6 @@ final class Output {
         try settings.checkDrive("work_dir")
         try checkContents()
         try cancellation.check()
-        response.payload["written"] = 0
-        response.payload["deleted"] = 0
-        response.payload["verified"] = 0
-        response.payload["unconfirmed"] = rows.count
         defer { response.payload["items"] = deliveries.map(\.record) }
         if replacing, let old { try root.erase(old) }
         response.progress("verified",0,rows.count)

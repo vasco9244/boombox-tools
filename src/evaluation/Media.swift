@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 private let protectedNames:Set<String> = [".trashes",".spotlight-v100",".fseventsd",".temporaryitems",".documentrevisions-v100",".volumeicon.icns",".ds_store",".metadata_never_index",".metadata_never_index_unless_rootfs"]
 func folded(_ s:String) -> String {
@@ -33,6 +34,7 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
 
 struct FolderContents: Equatable {
     var entries = [String:String]()
+    var fingerprints = [String:String]()
     var audio = 0, folders = 0, other = [String:Int]()
     var reclaimable:Int64 = 0
     var files:Int { entries.count - folders }
@@ -77,6 +79,43 @@ private func isAppleDouble(_ parent:Int32, _ name:String, _ original:stat) -> Bo
 }
 
 extension OutputRoot {
+    // Bind a choice to the bytes under this descriptor. Never resolve a link
+    // target or reopen an enumerated path relative to the working directory.
+    private func contentID(_ parent:Int32, _ name:String, _ observed:stat) throws -> String {
+        func stable(_ current:stat) -> Bool {
+            stamp(current) == stamp(observed) &&
+            observed.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec &&
+            observed.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec
+        }
+        var hash = SHA256(), current = stat()
+        if observed.st_mode & S_IFMT == S_IFLNK {
+            var bytes = [CChar](repeating:0,count:Int(PATH_MAX)+1)
+            let n = readlinkat(parent,name,&bytes,Int(PATH_MAX)+1)
+            guard n > 0, n <= Int(PATH_MAX) else { throw changed }
+            bytes.withUnsafeBytes { hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:$0[..<n])) }
+        } else {
+            guard observed.st_mode & S_IFMT == S_IFREG, observed.st_size >= 0 else { throw changed }
+            let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+            guard fd >= 0 else { throw changed }
+            defer { close(fd) }
+            guard fstat(fd,&current) == 0, stable(current) else { throw changed }
+            var remaining = current.st_size
+            var bytes = [UInt8](repeating:0,count:Int(min(262144,remaining)))
+            while remaining > 0 {
+                try cancellation.check()
+                let count = Int(min(262144,remaining))
+                let n = read(fd,&bytes,count)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw changed }
+                bytes.withUnsafeBytes { hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:$0[..<n])) }
+                remaining -= Int64(n)
+            }
+            guard fstat(fd,&current) == 0, stable(current) else { throw changed }
+        }
+        guard fstatat(parent,name,&current,AT_SYMLINK_NOFOLLOW) == 0, stable(current) else { throw changed }
+        return Data(hash.finalize()).base64EncodedString()
+    }
+
     func protectStorage(_ settings:Settings) throws {
         guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp",home.path, NSHomeDirectory()].contains(url.path),
               ![stateDir,cacheDir,settings.work,settings.recordings].contains(where:{ overlap(url,$0) }) else {
@@ -86,7 +125,7 @@ extension OutputRoot {
 
     // Never descend through a link, cross a mount, or erase system directories.
     // Keep exact relative names and check the original descriptor before unlink.
-    func contents() throws -> FolderContents {
+    func contents(includeBytes:Bool = true) throws -> FolderContents {
         try check()
         var result = FolderContents()
         func walk(_ parts:[String]) throws {
@@ -115,6 +154,7 @@ extension OutputRoot {
                     result.folders += 1
                     try walk(child)
                 case S_IFREG,S_IFLNK:
+                    if includeBytes { result.fingerprints[path] = try contentID(parent,name,st) }
                     let ext = (name as NSString).pathExtension.lowercased()
                     if st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 { result.reclaimable += st.st_blocks*512 }
                     if isAppleDouble(parent,name,st) {
@@ -136,7 +176,6 @@ extension OutputRoot {
         try cancellation.check()
         let keys = before.entries.keys.sorted { $0.utf8.count > $1.utf8.count }
         var removed = [String]()
-        response.payload["media_state"] = "erase_started"
         defer { response.payload["deleted_paths"] = removed }
         for key in keys {
             try cancellation.check()
@@ -149,8 +188,22 @@ extension OutputRoot {
             let folder = st.st_mode & S_IFMT == S_IFDIR
             if folder {
                 guard before.entries[key]?.hasPrefix("\(st.st_dev):\(st.st_ino):\(st.st_mode):") == true else { throw changed }
-            } else if before.entries[key] != stamp(st) { throw changed }
-            try check()
+            } else {
+                guard before.entries[key] == stamp(st),
+                      try contentID(parent,name,st) == before.fingerprints[key] else { throw changed }
+            }
+            // A slow read must not let a moved ancestor redirect deletion.
+            let live = try directory(Array(parts.dropLast()),create:false)
+            defer { close(live) }
+            var prior = stat(), current = stat()
+            guard fstat(parent,&prior) == 0, fstat(live,&current) == 0,
+                  prior.st_dev == current.st_dev, prior.st_ino == current.st_ino,
+                  fstatat(live,name,&current,AT_SYMLINK_NOFOLLOW) == 0,
+                  stamp(current) == stamp(st),
+                  current.st_ctimespec.tv_sec == st.st_ctimespec.tv_sec,
+                  current.st_ctimespec.tv_nsec == st.st_ctimespec.tv_nsec else { throw changed }
+            try cancellation.check()
+            response.payload["media_state"] = "erase_started"
             guard unlinkat(parent,name,folder ? AT_REMOVEDIR : 0) == 0 else { throw changed }
             removed.append(key)
             response.payload["deleted"] = removed.count
