@@ -34,7 +34,7 @@ enum Operation: String, CaseIterable {
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. Choose add, empty and write, or cancel each time. Empty removes files and subfolders inside the selected folder. Recognized Mac metadata is excluded from counts and may be removed by Empty. Recording needs separate approval. Supported formats keep their audio."
+        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. An empty destination needs no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later additions and changes. Pass --plan-id ID from a preview to require the same folder and selection. Recording needs separate approval. Supported formats keep their audio."
         }
     }
     var selection: String {
@@ -47,7 +47,7 @@ enum Operation: String, CaseIterable {
         case .import: return ["--playlist","--title","--album","--artist","--best","--cookies-from-browser","--dry-run"]
         case .tracks: return select
         case .prepare: return select.union(["--dry-run","--approval-events","--rerecord","--resume","--test"])
-        case .write: return select.union(["--approval-events","--profile","--output","--seed","--dry-run"])
+        case .write: return select.union(["--approval-events","--profile","--output","--plan-id","--seed","--dry-run"])
         case .orphans: return ["--trash"]
         }
     }
@@ -117,7 +117,7 @@ final class Response {
             if let message = data["message"] as? String { report("ERROR " + clean(message)) }
             if data["items"] != nil {
                 if let id = data["selection_id"] { print("Selection  \(id)") }
-                for key in ["total_duration_seconds","recording_duration_seconds","new_recording_count","new","existing","verified","imported","failed","sample"] {
+                for key in ["total_duration_seconds","recording_duration_seconds","new_recording_count","new","existing","deleted","written","verified","unconfirmed","imported","failed","sample"] {
                     if let value = data[key] { print("\(key)  \(value)") }
                 }
                 print("Run  \(runID)  \(data["status"] ?? "failed")")

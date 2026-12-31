@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import CryptoKit
 
 private let protectedNames:Set<String> = [".trashes",".spotlight-v100",".fseventsd",".temporaryitems",".documentrevisions-v100",".volumeicon.icns",".ds_store",".metadata_never_index",".metadata_never_index_unless_rootfs"]
 func folded(_ s:String) -> String {
@@ -32,42 +31,13 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
     #endif
 }
 
-struct FolderContents {
-    var entries = [String:String]()
-    var fingerprints = [String:String]()
-    var audio = 0, folders = 0, other = [String:Int]()
-    var reclaimable:Int64 = 0
-    var files:Int { entries.count - folders }
-    // Directory timestamps are volatile, but an unexplained change is not
-    // sufficient evidence that only Finder touched the directory.
-    var directories = [String:String]()
-    var managed = [String:String]()
-    var managedCounts = [String:Int]()
-    #if EVALUATION_FIXTURES
-    func trace(_ phase:String) {
-        guard environment["BB_TEST_INVENTORY"] == "1" else { return }
-        let row:Object = ["phase":phase,"entries":entries,"hashes":fingerprints,
-                          "directories":directories,"managed":managed,"plan_id":response.payload["plan_id"] ?? ""]
-        if let bytes = try? encoded(row) { report(String(decoding:bytes,as:UTF8.self)) }
-    }
-    #endif
-    func matches(_ next:Self, includeBytes:Bool) -> Bool {
-        guard entries == next.entries, (!includeBytes || fingerprints == next.fingerprints),
-              audio == next.audio, other == next.other else { return false }
-        let changedParents = Set(Set(managed.keys).union(next.managed.keys)
-            .filter { managed[$0] != next.managed[$0] }
-            .map { ($0 as NSString).deletingLastPathComponent })
-        return directories.allSatisfy { next.directories[$0.key] == $0.value || changedParents.contains($0.key) }
-    }
-}
-
 // Recognize only bounded, structured metadata. Unrecognized bytes are user data.
 // No path resolution or directory-wide exception based on a hidden name.
 private func metadataKind(_ parent:Int32, _ name:String, _ original:stat) throws -> String? {
     let finder = name == ".DS_Store"
     guard finder || (name.hasPrefix("._") && name.utf8.count > 2),
           original.st_mode & S_IFMT == S_IFREG, original.st_nlink == 1, original.st_size >= 38 else { return nil }
-    let failure = Failure(message:"Cannot verify metadata.",code:"output.changed")
+    let failure = Failure(message:"Cannot verify metadata.",code:"source.unreadable")
     let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
     guard fd >= 0 else { throw failure }
     defer { close(fd) }
@@ -90,7 +60,18 @@ private func metadataKind(_ parent:Int32, _ name:String, _ original:stat) throws
         guard count >= 2, toc+13 <= root+4+length, try word(toc) == 1 else { return nil }
         var key = [UInt8](repeating:0,count:5)
         guard pread(fd,&key,5,off_t(toc+4)) == 5 else { throw failure }
-        guard key == [4,68,83,68,66], try word(toc+9) < count else { return nil }
+        let index = try word(toc+9)
+        guard key == [4,68,83,68,66], index > 0, index < count else { return nil }
+        func block(_ index:Int) throws -> Range<Int>? {
+            let entry = try word(root+12+4*index)
+            let offset = entry & ~31, size = 1 << (entry & 31)
+            guard offset >= 32, size >= 32, offset % size == 0,
+                  offset+4+size <= file.st_size else { return nil }
+            return offset..<(offset+size)
+        }
+        guard let allocator = try block(0), allocator.lowerBound == root,
+              allocator.count >= length, let db = try block(index),
+              !allocator.overlaps(db) else { return nil }
         kind = "DS_Store"
     } else {
         kind = try isAppleDouble(fd,file) ? "AppleDouble" : nil
@@ -133,6 +114,7 @@ private func isAppleDouble(_ fd:Int32, _ file:stat) throws -> Bool {
             // AppleDouble never contains the data fork (ID 1).
             guard id > 1, ids.insert(id).inserted, start >= 26 + tableSize,
                   start + length <= file.st_size, id != 9 || length >= 32 else { return false }
+            if header[5] == 2 && ((id == 8 && length != 16) || (id == 10 && length != 4)) { return false }
             if length > 0 { spans.append(start..<(start+length)) }
         }
         spans.sort { $0.lowerBound < $1.lowerBound }
@@ -141,43 +123,6 @@ private func isAppleDouble(_ fd:Int32, _ file:stat) throws -> Bool {
 }
 
 extension OutputRoot {
-    // Bind a choice to the bytes under this descriptor. Never resolve a link
-    // target or reopen an enumerated path relative to the working directory.
-    private func contentID(_ parent:Int32, _ name:String, _ observed:stat) throws -> String {
-        func stable(_ current:stat) -> Bool {
-            stamp(current) == stamp(observed) &&
-            observed.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec &&
-            observed.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec
-        }
-        var hash = SHA256(), current = stat()
-        if observed.st_mode & S_IFMT == S_IFLNK {
-            var bytes = [CChar](repeating:0,count:Int(PATH_MAX)+1)
-            let n = readlinkat(parent,name,&bytes,Int(PATH_MAX)+1)
-            guard n > 0, n <= Int(PATH_MAX) else { throw changed }
-            bytes.withUnsafeBytes { hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:$0[..<n])) }
-        } else {
-            guard observed.st_mode & S_IFMT == S_IFREG, observed.st_size >= 0 else { throw changed }
-            let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
-            guard fd >= 0 else { throw changed }
-            defer { close(fd) }
-            guard fstat(fd,&current) == 0, stable(current) else { throw changed }
-            var remaining = current.st_size
-            var bytes = [UInt8](repeating:0,count:Int(min(262144,remaining)))
-            while remaining > 0 {
-                try cancellation.check()
-                let count = Int(min(262144,remaining))
-                let n = read(fd,&bytes,count)
-                if n < 0 && errno == EINTR { continue }
-                guard n > 0 else { throw changed }
-                bytes.withUnsafeBytes { hash.update(bufferPointer:UnsafeRawBufferPointer(rebasing:$0[..<n])) }
-                remaining -= Int64(n)
-            }
-            guard fstat(fd,&current) == 0, stable(current) else { throw changed }
-        }
-        guard fstatat(parent,name,&current,AT_SYMLINK_NOFOLLOW) == 0, stable(current) else { throw changed }
-        return Data(hash.finalize()).base64EncodedString()
-    }
-
     func protectStorage(_ settings:Settings) throws {
         guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp", "/tmp",home.path, NSHomeDirectory()].contains(url.path),
               ![stateDir,cacheDir,settings.work,settings.recordings].contains(where:{ overlap(url,$0) }) else {
@@ -185,120 +130,104 @@ extension OutputRoot {
         }
     }
 
-    // Never descend through a link, cross a mount, or erase system directories.
-    // Keep exact relative names and check the original descriptor before unlink.
-    func contents(includeBytes:Bool = true) throws -> FolderContents {
-        try check()
-        var result = FolderContents()
-        func walk(_ parts:[String]) throws {
+    // The preview looks at most as far as the first real entry. Do not share
+    // a directory cursor with the descriptor retained for the whole job.
+    private func visit(_ parent:Int32, _ body:(String)throws->Bool) throws {
+        let scan = openat(parent,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC)
+        guard scan >= 0 else { throw unreadable }
+        guard let stream = fdopendir(scan) else { close(scan); throw unreadable }
+        defer { closedir(stream) }
+        while true {
             try cancellation.check()
-            let parent = try directory(parts,create:false)
-            guard let stream = fdopendir(parent) else { close(parent); throw changed }
-            defer { closedir(stream) }
-            rewinddir(stream)
-            while true {
-                errno = 0
-                guard let entry = readdir(stream) else {
-                    if errno != 0 { throw changed }
-                    break
-                }
-                let name = withUnsafeBytes(of:entry.pointee.d_name) { String(bytes:$0.prefix(while:{$0 != 0}),encoding:.utf8) }
-                guard let name else { throw changed }
-                if name == "." || name == ".." { continue }
-                let child = parts+[name], path = child.joined(separator:"/")
-                var st = stat()
-                guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device,
-                      result.entries[path] == nil, result.managed[path] == nil else { throw changed }
-                result.entries[path] = stamp(st)
-                switch st.st_mode & S_IFMT {
-                case S_IFDIR:
-                    // Never attempt to erase OS service trees at a volume root.
-                    if parts.isEmpty && protectedNames.contains(folded(name)) &&
-                        url.deletingLastPathComponent().path == "/Volumes" { throw changed }
-                    result.directories[path] = stamp(st)
-                    result.entries[path] = "\(st.st_dev):\(st.st_ino):\(st.st_mode):"
-                    result.folders += 1
-                    try walk(child)
-                case S_IFREG,S_IFLNK:
-                    if let kind = try metadataKind(parent,name,st) {
-                        result.entries[path] = nil
-                        result.managed[path] = try stamp(st) + ":" + contentID(parent,name,st)
-                        result.managedCounts[kind,default:0] += 1
-                        continue
-                    }
-                    if includeBytes { result.fingerprints[path] = try contentID(parent,name,st) }
-                    let ext = (name as NSString).pathExtension.lowercased()
-                    if st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 { result.reclaimable += st.st_blocks*512 }
-                    if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
-                        result.audio += 1
-                    } else { result.other[ext.isEmpty ? "—":ext.uppercased(),default:0] += 1 }
-                default: throw changed
-                }
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw unreadable }
+                return
             }
+            let name = withUnsafeBytes(of:entry.pointee.d_name) {
+                String(bytes:$0.prefix(while:{$0 != 0}),encoding:.utf8)
+            }
+            guard let name else { throw unreadable }
+            if name == "." || name == ".." { continue }
+            if try !body(name) { return }
         }
-        try walk([])
-        try check()
-        return result
     }
 
-    func erase(_ before:FolderContents) throws {
-        let current = try contents()
-        #if EVALUATION_FIXTURES
-        current.trace("pre-erase")
-        #endif
-        guard before.matches(current,includeBytes:true) else { throw changed }
-        try cancellation.check()
-        let keys = before.entries.keys.sorted { $0.utf8.count > $1.utf8.count }
-        var removed = [String](), metadata = [String]()
-        defer {
-            response.payload["deleted_paths"] = removed
-            response.payload["managed_deleted_paths"] = metadata
-        }
-        // A sidecar may disappear with its companion. Reclassify the current
-        // entry before removal, never apply metadata privileges to a new user file.
-        for key in current.managed.keys.sorted() + keys {
-            let auxiliary = current.managed[key] != nil
-            try cancellation.check()
-            let parts = key.split(separator:"/").map(String.init)
-            guard let name = parts.last else { throw changed }
-            let parent = try directory(Array(parts.dropLast()),create:false)
-            defer { close(parent) }
-            var st = stat()
-            if fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) != 0 {
-                if auxiliary && errno == ENOENT { continue }
-                throw changed
+    private var unreadable:Failure {
+        Failure(message:"Cannot inspect this output folder.",code:"output.unreadable")
+    }
+
+    func isEmpty() throws -> Bool {
+        try check()
+        var empty = true
+        try visit(fd) { _ in empty = false; return false }
+        try check()
+        return empty
+    }
+
+    // Preflight the mount boundary and available space after staging, then
+    // traverse live names for removal. Neither pass opens file data.
+    func clear(required:Int64, free:Int64) throws {
+        var available = free
+        var removed = [String]()
+        defer { response.payload["deleted_paths"] = removed }
+        let failed = Failure(message:"Could not empty the selected folder. Check access and retry.",code:"output.erase_failed")
+        let boundary = Failure(message:"Select a subfolder away from system directories and other mounts.",code:"storage.protected")
+
+        func walk(_ parent:Int32, _ parts:[String], remove:Bool) throws {
+            try visit(parent) { name in
+                var st = stat()
+                guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0 else {
+                    if errno == ENOENT { return true }
+                    throw failed
+                }
+                guard st.st_dev == device else { throw boundary }
+                let dir = st.st_mode & S_IFMT == S_IFDIR
+                if dir {
+                    if parts.isEmpty && url.deletingLastPathComponent().path == "/Volumes" &&
+                        protectedNames.contains(folded(name)) { throw boundary }
+                    let child = openat(parent,name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)
+                    guard child >= 0 else {
+                        if errno == ENOENT { return true }
+                        throw failed
+                    }
+                    defer { close(child) }
+                    var opened = stat()
+                    guard fstat(child,&opened) == 0, opened.st_dev == device else { throw boundary }
+                    try walk(child,parts+[name],remove:remove)
+                } else if !remove && st.st_nlink == 1 && st.st_mode & S_IFMT == S_IFREG {
+                    available += st.st_blocks * 512
+                }
+                guard remove else { return true }
+                // A moved ancestor must never turn an open descriptor into
+                // authority to remove entries outside the approved root.
+                let live = try directory(parts,create:false)
+                defer { close(live) }
+                var a = stat(), b = stat()
+                guard fstat(parent,&a) == 0, fstat(live,&b) == 0,
+                      a.st_dev == b.st_dev, a.st_ino == b.st_ino else { throw changed }
+                try cancellation.check()
+                guard unlinkat(live,name,dir ? AT_REMOVEDIR : 0) == 0 else {
+                    if errno == ENOENT { return true }
+                    throw failed
+                }
+                response.payload["media_state"] = "erase_started"
+                removed.append((parts+[name]).joined(separator:"/"))
+                response.payload["deleted"] = removed.count
+                #if EVALUATION_FIXTURES
+                if environment["BB_TEST_INTERRUPT_ERASE"] == String(removed.count) { throw changed }
+                #endif
+                return true
             }
-            guard st.st_dev == device else { throw changed }
-            let folder = st.st_mode & S_IFMT == S_IFDIR
-            if auxiliary {
-                guard try metadataKind(parent,name,st) != nil else { throw changed }
-            } else if folder {
-                guard before.entries[key]?.hasPrefix("\(st.st_dev):\(st.st_ino):\(st.st_mode):") == true else { throw changed }
-            } else {
-                guard before.entries[key] == stamp(st),
-                      try contentID(parent,name,st) == before.fingerprints[key] else { throw changed }
-            }
-            // A slow read must not let a moved ancestor redirect deletion.
-            let live = try directory(Array(parts.dropLast()),create:false)
-            defer { close(live) }
-            var prior = stat(), current = stat()
-            guard fstat(parent,&prior) == 0, fstat(live,&current) == 0,
-                  prior.st_dev == current.st_dev, prior.st_ino == current.st_ino,
-                  fstatat(live,name,&current,AT_SYMLINK_NOFOLLOW) == 0,
-                  stamp(current) == stamp(st),
-                  current.st_ctimespec.tv_sec == st.st_ctimespec.tv_sec,
-                  current.st_ctimespec.tv_nsec == st.st_ctimespec.tv_nsec else { throw changed }
-            try cancellation.check()
-            response.payload["media_state"] = "erase_started"
-            guard unlinkat(parent,name,folder ? AT_REMOVEDIR : 0) == 0 else { throw changed }
-            if auxiliary { metadata.append(key); continue }
-            removed.append(key)
-            response.payload["deleted"] = removed.count
-            #if EVALUATION_FIXTURES
-            if environment["BB_TEST_INTERRUPT_ERASE"] == String(removed.count) { throw changed }
-            #endif
         }
-        guard try contents().entries.isEmpty else { throw changed }
+        try check()
+        try walk(fd,[],remove:false)
+        guard available >= required else {
+            throw Failure(message:"Insufficient usable space.",code:"capacity.insufficient")
+        }
+        try check()
+        try walk(fd,[],remove:true)
+        try check()
         response.payload["media_state"] = "erased"
     }
 }

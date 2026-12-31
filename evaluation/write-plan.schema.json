@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Boombox Tools 1.9.1-dev write preview or approval plan",
+  "type": "object",
+  "required": ["destination","requested_destination","destination_device","destination_inode","plan_id","choice_required","add","empty","items"],
+  "properties": {
+    "destination": {"type":"string","pattern":"^/"},
+    "requested_destination": {"type":"string"},
+    "destination_device": {"type":"string"},
+    "destination_inode": {"type":"string"},
+    "plan_id": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "choice_required": {"type":"boolean"},
+    "add": {"$ref":"#/$defs/action"},
+    "empty": {"$ref":"#/$defs/action"},
+    "items": {"type":"array","minItems":1},
+    "managed": false,
+    "paths_to_remove": false
+  },
+  "if":{"properties":{"choice_required":{"const":false}}},
+  "then":{"properties":{"empty":{"properties":{"allowed":{"const":false}}}}},
+  "$defs":{
+    "action":{
+      "type":"object",
+      "required":["allowed","reason","new","conversions"],
+      "properties":{
+        "allowed":{"type":"boolean"},
+        "reason":{"type":"string"},
+        "new":{"type":["integer","null"],"minimum":0},
+        "existing":{"type":"integer","minimum":0},
+        "conversions":{"type":["integer","null"],"minimum":0}
+      },
+      "additionalProperties":false
+    }
+  }
+}

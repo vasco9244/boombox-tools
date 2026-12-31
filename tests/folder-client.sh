@@ -18,6 +18,7 @@ while IFS= read -r line; do
       *'"stage":"stage"'*) if [[ -n ${BB_AT_STAGE:-} ]];then "$BB_AT_STAGE" "$log";unset BB_AT_STAGE;fi;;
       *'"type":"approval"'*)
         answer=${answers%%,*}
+        if [[ $answer == eof ]];then exec 3>&-; continue;fi
         if [[ $answers == *,* ]];then answers=${answers#*,};else answers=cancel;fi
         if [[ -n ${BB_BEFORE_REPLY:-} ]];then "$BB_BEFORE_REPLY" "$log"; unset BB_BEFORE_REPLY; fi
         jq -c --arg a "$answer" '{run_id,request_id,kind,answer:$a}' <<<"$line" >&3

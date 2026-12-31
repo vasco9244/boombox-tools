@@ -52,13 +52,28 @@ for group in songs finder sidecar audio both only; do
         run add retry
         shasum -a 256 -c "$log/keep"
         jq -se '.[0].new==2 and .[1].new==0 and .[1].existing==2 and all(.[];
-            .managed.DS_Store==1 and .managed.AppleDouble>=1 and .empty.other==1 and .verified==2)' "$log/first/result" "$log/retry/result"
+            .choice_required and (has("managed")|not) and .verified==2)' "$log/first/result" "$log/retry/result"
         run empty replace
-        jq -e '.verified==2 and .new==2 and (.managed_deleted_paths|index(".DS_Store"))!=null and
-           (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/replace/result"
+        jq -e '.verified==2 and .new==2 and (.deleted_paths|index(".DS_Store"))!=null and
+           (.deleted_paths|length)==.deleted' "$log/replace/result"
         jq -r '.items[]|.sha256+"  "+.relative_path' "$log/replace/result" >"$log/readback"
     fi
 done
 (cd "$out";shasum -a 256 -c "$log/readback")
 shasum -a 256 -c "$log/original"
+# Malformed references must stay visible even though they are not playable.
+jq '.[0].tracks=[.[0].tracks[0],.[0].tracks[1]]' "$log/finder.json" >"$m/catalog.json"
+dd if=/dev/zero of="$m/.DS_Store" conv=notrunc bs=4 seek=1027 count=3 2>/dev/null
+"$b" tracks Mix --format json >"$log/bad-finder"
+jq -e '.selected==2' "$log/bad-finder"
+for id in 8 9 10;do
+    jq '.[0].tracks=.[0].tracks[:2]' "$log/sidecar.json" >"$m/catalog.json"
+    printf "\\$(printf '%03o' "$id")\0\0\0\105\0\0\0\1" |dd of="$m/._note" conv=notrunc bs=1 seek=29 2>/dev/null
+    "$b" tracks Mix --format json >"$log/bad-$id"
+    jq -e '.selected==2' "$log/bad-$id"
+    case $id in 8) n=16;;9) n=32;;10) n=4;;esac
+    printf "\0\0\0\046\0\0\0\\$(printf '%03o' "$n")" |dd of="$m/._note" conv=notrunc bs=1 seek=30 2>/dev/null
+    "$b" tracks Mix --format json >"$log/good-$id"
+    jq -e '.selected==1' "$log/good-$id"
+done
 echo PASS managed metadata, empty selection, add, retry and replace

@@ -246,6 +246,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             guard OrphanPlan.readTerminalLine(from:0) == "yes" else { throw Failure(message:"Cancelled.",exitCode:130) }
         }
     }
+    try output?.root.check()
     let lock = try activityLock()
     defer { lock.release() }
     try MusicImport.withLock(stateDir) {
@@ -273,7 +274,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 try settings.checkDrive("work_dir")
                 try settings.checkDrive("recording_cache_dir")
                 try selection.recheck()
-                try output?.checkContents()
+                try output?.root.check()
                 let take = try capture(row,settings:settings,sample:sample)
                 response.progress("record",index+1,startCount,row:row.data)
                 if sample != nil { response.payload["sample"] = take.path; return }

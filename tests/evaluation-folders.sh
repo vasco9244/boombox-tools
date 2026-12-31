@@ -67,8 +67,10 @@ config profile Player mp3,aac,flac
 config profile Player mp3,aac
 test ! -e "$cfg/config.json"
 echo '{"user":true}' >"$cfg/config.json"
+echo keep >out/protected
 fail "$b" write Formats --format json >no-consent
-test -z "$(ls -A out)"
+test "$(cat out/protected)" = keep
+mv out/protected staged/
 pcm(){ ffmpeg -nostdin -v error -i "$1" -map 0:a -c:a pcm_s32le -f hash -hash sha256 -; }
 for codec in aac mp3; do
     dir="$PWD/$codec"; mkdir "$dir"
@@ -92,16 +94,22 @@ test "$(cat "$cfg/config.json")" = '{"user":true}'
 test "$(cat "$cfg/notes")" = user
 swiftc -module-cache-path "$here/../build/evaluation-modules" "$here/evaluation_terminal.swift" -o tty
 mkdir terminal
+echo keep >terminal/keep
 for answer in EOF-TEST cancel yes; do
     rc=0
     ./tty "$answer" "$b" write Formats --output terminal >"$answer.log" || rc=$?
     test "$rc" = 130
-    test -z "$(ls -A terminal)"
+    test "$(cat terminal/keep)" = keep
 done
 ./tty add "$b" write Formats --output terminal >add.log
 grep 'new  4' add.log
 ./tty empty "$b" write Formats --output terminal >empty.log
 grep 'verified  4' empty.log
+test "$(grep -c 'Erase everything inside' empty.log)" = 1
+mkdir blank
+./tty EOF-TEST "$b" write Formats --output blank >blank.log
+grep 'verified  4' blank.log
+if grep -q 'Type add\|Erase everything' blank.log;then exit 1;fi
 echo PASS settings and format choices
 dest=$PWD/shared/folder
 mkdir "$dest/sub"
@@ -112,10 +120,11 @@ cat >changed <<'HOOK'
 echo added >shared/folder/new.pdf
 HOOK
 chmod 700 changed
-BB_BEFORE_REPLY="$PWD/changed" fail live changed-run empty Formats --output "$dest"
-check changed-run '.reason=="output.changed"'
-test -e "$dest/new.pdf"
-plan Formats --output "$dest" |jq -e '.empty.other==3'
+BB_BEFORE_REPLY="$PWD/changed" live changed-run empty Formats --output "$dest"
+check changed-run '.verified==4 and (.deleted_paths|index("new.pdf"))!=null'
+test ! -e "$dest/new.pdf"
+plan Formats --output "$dest" >snapshot
+jq -e '.choice_required and (has("paths_to_remove")|not)' snapshot
 cat >swap <<'HOOK'
 #!/bin/bash
 mv shared/folder shared/saved
@@ -126,11 +135,14 @@ chmod 700 swap
 BB_BEFORE_REPLY="$PWD/swap" fail live swap-run empty Formats --output "$dest"
 check swap-run '.reason=="output.changed"'
 test -e "$dest/my.pdf"
+fail live stale empty Formats --output "$dest" --plan-id "$(jq -r .plan_id snapshot)"
+check stale '.reason=="preview.changed" and .deleted==0'
+test -e "$dest/my.pdf"
 mv "$dest" shared/replacement
 mv shared/saved "$dest"
 BB_TEST_INTERRUPT_ERASE=1 fail live interrupted empty Formats --output "$dest"
 check interrupted '.deleted==1 and .written==0 and .verified==0 and .unconfirmed==4 and .status=="partial"'
-[[ $(find "$dest" -mindepth 1 |wc -l) -eq 3 ]]
+[[ $(find "$dest" -mindepth 1 |wc -l) -eq 4 ]]
 live cleaned empty Formats --output "$dest"
 verify cleaned
 first="$dest/$(jq -r '.items[0].relative_path' cleaned/result)"
@@ -167,11 +179,11 @@ config profile Player mp3 - album ascending
 mkdir takes
 plan Record --output "$PWD/takes" > record.plan
 jq -e '.selected==12 and .new_recording_count==2 and .recording_duration_seconds==540 and .add.conversions==12 and .empty.conversions==12 and ([.items[]|select(.action=="record" and .operation=="convert")]|length)==2' record.plan
-fail live denied add,cancel Record --output "$PWD/takes"
+fail live denied cancel Record --output "$PWD/takes"
 test -z "$(ls -A takes)"
-live recording add,yes,add Record --output "$PWD/takes"
+live recording yes Record --output "$PWD/takes"
 check recording '.recorded==2 and .verified==12 and .new_recording_count==0'
-jq -se '([.[]|select(.type=="recorded")]|length)==2 and [.[]|select(.type=="approval")|.kind]==["choice","record","choice"]' recording/events
+jq -se '([.[]|select(.type=="recorded")]|length)==2 and [.[]|select(.type=="approval")|.kind]==["record"]' recording/events
 verify recording
 plan Record --output "$PWD/takes" > reuse
 jq -e '.recording_duration_seconds==0 and .add.conversions==0 and .empty.conversions==12' reuse
@@ -186,11 +198,13 @@ printf PDF >out/notes/file.pdf
 mv out/Large/20[1-3]* staged/
 hash out >large.before
 plan Large >large.plan
-jq -e '.selected==203 and .add.new==3 and .add.existing==200 and .add.conversions==0 and .empty.conversions==1 and .empty.music==200 and .empty.other==1 and .empty.new==203' large.plan
+jq -e '.selected==203 and .add.new==3 and .add.existing==200 and .add.conversions==0 and .empty.conversions==1 and .choice_required and (.empty|has("music")|not) and .empty.new==203' large.plan
 fail live cancelled cancel Large
 check cancelled '.status=="cancelled"'
 hash out |cmp large.before -
-live plus add Large
+printf '%s\n' '#!/bin/bash' 'touch -t 202501021100 out/notes' > touch-parent
+chmod 700 touch-parent
+BB_AT_STAGE="$PWD/touch-parent" live plus add Large
 check plus '.new==3 and .existing==200 and .verified==203'
 verify plus
 shasum -a 256 -c large.before >kept

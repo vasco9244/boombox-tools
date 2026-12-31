@@ -44,6 +44,8 @@ case $kind in
     shasum -a 256 "$p" >"$1/post.sha"
     ! cmp -s "$1/pre.sha" "$1/post.sha" || exit 1
     ;;
+  resource) printf 'resource version 2' >"$p/..namedfork/rsrc";;
+  root-time) touch -t 202501011200 "$out";;
   both) echo New >"$p"; cat "$sample" >"$out/._extra";;
   demote) echo user >"$out/._keep.pdf";;
   create) cat "$sample" >"$out/._extra";;
@@ -63,7 +65,7 @@ chmod 700 "$root/mutate"
 export sample
 bad=0
 for phase in waiting staging;do
- for kind in both demote create vanish nested mtime same user data ordinary magic add remove exchange swap link unreadable control interrupt;do
+ for kind in resource root-time both demote create vanish nested mtime same user data ordinary magic add remove exchange swap link unreadable control interrupt;do
     if [[ $phase == staging && ( $kind == interrupt || $kind == control ) ]];then continue;fi
     id=$phase-$kind
     export kind out="$dest/$id"
@@ -71,18 +73,15 @@ for phase in waiting staging;do
     log="$root/$id"
     if [[ $kind == nested || $kind == mtime ]];then mkdir "$out/sub";touch -t 202601010100 "$out/sub";fi
     printf '%%PDF-work-123' >"$out/keep.pdf"
-    cat "$sample" >"$out/._keep.pdf"
+    if [[ $kind == resource ]];then
+      printf 'resource version 1' >"$out/keep.pdf/..namedfork/rsrc"
+    else
+      cat "$sample" >"$out/._keep.pdf"
+    fi
     printf 'USER notes version 1' >"$out/._notes.pdf"
     touch -t 202601010100 "$out/keep.pdf" "$out/._keep.pdf" "$out/._notes.pdf"
     if [[ $dest == /Volumes/* && $kind == unreadable ]];then
       echo "$id unsupported on exFAT";continue
-    fi
-    # exFAT may create a real ._sub when creating the synthetic subfolder.
-    # Count that exact entry only after verifying its AppleDouble signature.
-    auxiliary=1
-    if [[ $kind == nested && -f "$out/._sub" ]];then
-        [[ $(od -An -tx1 -N4 "$out/._sub" | tr -d ' ') == 00051607 ]]
-        auxiliary=2
     fi
     unset BB_TEST_INTERRUPT_ERASE BB_AT_STAGE BB_BEFORE_REPLY
     if [[ $kind == interrupt ]];then export BB_TEST_INTERRUPT_ERASE=1;fi
@@ -94,25 +93,20 @@ for phase in waiting staging;do
     (cd "$out";find . -type f ! -perm -400 -print;find . -type f -perm -400 -exec shasum -a 256 {} +;find . -type l -exec readlink {} \;) | LC_ALL=C sort >"$log/actual"
     pass=0
     case $kind in
-    control|data|create|vanish|nested)
-       # Independent comparison against the inventory taken by the hook, after
-       # mutation and before the CLI resumes. All other entries are user data.
-       awk '{print substr($2,3)}' "$log/expected" | grep -E '^(\._(keep\.pdf|sub|extra)|sub/\._note)$' | LC_ALL=C sort >"$log/aux" || [[ $kind == vanish ]]
-       jq -r '.managed_deleted_paths[]' "$log/result" | LC_ALL=C sort >"$log/removed"
-       dirs=0
-       if [[ $kind == nested ]];then dirs=1;fi
-       [[ $rc == 0 ]] && cmp -s "$log/aux" "$log/removed" &&
-         jq -e --argjson n "$auxiliary" --argjson d "$dirs" '.verified==3 and .deleted==2+$d and .managed.AppleDouble==$n and (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/result" >/dev/null && pass=1;;
     interrupt) [[ $rc == 1 ]] && jq -e '.reason=="output.changed" and .deleted==1 and .written==0 and .verified==0 and .unconfirmed==3' "$log/result" >/dev/null && pass=1;;
-    *) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
+    swap) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
+    *)
+       if [[ $rc == 0 ]] && jq -se '([.[]|select(.type=="approval")|.kind]==["choice"]) and
+          .[-1].verified==3 and .[-1].written==3 and .[-1].deleted== (.[-1].deleted_paths|length)
+          and (.[-1]|has("managed") or has("paths_to_remove")|not)' "$log/events" >/dev/null &&
+          [[ ! -e "$out/keep.pdf" && ! -L "$out/keep.pdf" && ! -e "$out/sub" && ! -e "$out/extra" && ! -e "$out/._notes.pdf" ]];then
+           (cd "$out";jq -r '.items[]|.sha256+"  "+.relative_path' "$log/result" |shasum -a 256 -c - >"$log/check")
+           pass=1
+       fi;;
     esac
-    if [[ $pass == 1 && ( $kind == same || $kind == user ) ]];then
-        "$b" write Mix --output "$out" --dry-run --format json >"$log/replan"
-        jq -se '.[0].plan_id != .[1].plan_id and .[0].managed.AppleDouble==1 and .[1].managed.AppleDouble==1' "$log/result" "$log/replan" >/dev/null || pass=0
-    fi
     jq -r --arg k "$id" --arg rc "$rc" --arg pass "$pass" '[$k,$rc,.reason//"-",.deleted//0,.written//0,.verified//0,$pass]|@tsv' "$log/result"
     if [[ $pass != 1 ]];then bad=$((bad+1));fi
-    if [[ $kind == unreadable ]];then chmod 600 "$out/keep.pdf";fi
+
  done
 done
 echo "failures=$bad"
