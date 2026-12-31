@@ -37,7 +37,7 @@ while true {
     FileHandle.standardOutput.write(b)
     received.append(b)
     let text = String(decoding:received,as:UTF8.self)
-    if !sent && (text.contains("exact volume name") || text.contains("Type yes to continue")) {
+    if !sent && (text.contains("Type add to keep") || text.contains("exact volume name") || text.contains("Type yes to continue")) {
         if args[0] == "RECORD-ONLY" {
             if !repliedToRecording && text.contains("Type yes to continue") {
                 try masterHandle.write(contentsOf:Data("yes\n".utf8))

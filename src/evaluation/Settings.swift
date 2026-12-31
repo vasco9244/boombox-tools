@@ -54,7 +54,8 @@ func positiveInt(_ value:Any?) -> Int? {
     guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let i = value as? Int, i > 0 else { return nil }
     return i
 }
-struct Profile {
+// Only used to positively identify an obsolete file. Never used by the encoder.
+private struct OldProfile {
     let formats:[String], preferred:String, layout:String, order:String, raw:Object
     static let codecs = ["mp3","aac","alac","flac"]
     static let limits:Set<String> = ["max_sample_rate","max_bit_depth","max_channels","max_bitrate"]
@@ -155,52 +156,17 @@ struct Profile {
     }
 }
 
-struct Settings {
-    let original: Data?
-    let root:Object
-    let profiles:[String:Object]
-    let media:[String:Object]
-    let legacy:Bool
-    var artist:String { root["playlist_album_artist"] as? String ?? "Various Artists" }
-    var work:URL { directory("work_dir","work") }
-    var recordings:URL { directory("recording_cache_dir","recordings") }
-    func directory(_ key:String,_ suffix:String) -> URL {
-        if let path = root[key] as? String { return URL(fileURLWithPath:path) }
-        return cacheDir.appendingPathComponent(suffix)
-    }
-    func checkDrive(_ key:String) throws {
-        if let path = root[key] as? String {
-            let dir = URL(fileURLWithPath:path)
-            try realDirectory(dir)
-            guard let id = try dir.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString,
-                  id == root[key + "_uuid"] as? String else { throw Failure(message:"Reconnect the configured volume.",code:"volume.changed") }
-        }
-    }
-    func profile(_ name:String?) throws -> Profile {
-        guard let key = name ?? root["default_profile"] as? String, let p = profiles[key] else {
-            throw Failure(message:"Choose a device profile.",code:"profile.required")
-        }
-        return try Profile(p)
-    }
-    static let empty:Object = ["schema_version":2,"profiles":[String:Object](),"default_profile":""]
-    init(data:Data? = nil) throws {
-        original = try data ?? readPersonalFile(personalURL)
-        if let bytes = original {
-            guard bytes.count <= 1_048_576 else { throw invalid("Configuration exceeds 1 MiB.") }
-            // JSONSerialization guesses UTF-16/32, including input without a BOM.
-            guard !bytes.contains(0), String(data:bytes,encoding:.utf8) != nil else {
-                throw invalid("Configuration must be UTF-8 JSON.")
-            }
-        }
-        var r = try original.map(jsonObject) ?? Self.empty
+
+private func obsolete(_ bytes:Data) throws -> Object {
+        let r = try jsonObject(bytes)
         guard let schema = positiveInt(r["schema_version"]), [1,2].contains(schema),
               var entries = r["profiles"] as? [String:Object], let name = r["default_profile"] as? String,
               name.isEmpty || entries[name] != nil else { throw invalid("Invalid configuration.") }
-        legacy = schema == 1
+        let legacy = schema == 1
         var fields:Set<String> = ["schema_version","default_profile","profiles","playlist_album_artist","language"]
         if !legacy { fields.insert("media") }
         guard r["media"] == nil || r["media"] is [String:Object] else { throw invalid("Invalid media registrations.") }
-        media = r["media"] as? [String:Object] ?? [:]
+        let media = r["media"] as? [String:Object] ?? [:]
         for (label,info) in media {
             guard label == info["volume"] as? String,Preferences.valid(label),
                   UUID(uuidString:info["uuid"] as? String ?? "") != nil,
@@ -218,7 +184,7 @@ struct Settings {
         for (key,var p) in entries {
             guard Preferences.valid(key), !key.hasPrefix("--") else { throw invalid("Invalid profile name.") }
             if legacy {
-                let target = try Profile.validateLegacy(p)
+                let target = try OldProfile.validateLegacy(p)
                 p["format"] = nil
                 var f = p.removeValue(forKey:"passthrough") as? [String] ?? []
                 if p.removeValue(forKey:"copy_only") as? Bool == true { p["needs_review"] = true }
@@ -240,9 +206,89 @@ struct Settings {
                 if p["layout"] as? String == "preserve" { p["layout"] = "album" }
                 entries[key] = p
             }
-            _ = try Profile(p,allowPending:true)
+            _ = try OldProfile(p,allowPending:true)
         }
-        r["schema_version"] = 2
+
+        return r
+}
+
+struct Profile {
+    let formats:[String], preferred:String, layout:String, order:String, raw:Object
+    static let codecs = ["mp3","aac","alac","flac"]
+    init(_ p:Object) throws {
+        guard Set(p.keys).isSubset(of:["formats","preferred","layout","order"]),
+              let f = p["formats"] as? [String], !f.isEmpty, Set(f).count == f.count,
+              Set(f).isSubset(of:Self.codecs) else { throw invalid("Choose one or more supported formats (mp3, aac, alac, flac). Remove retired limits and quality fields.") }
+        guard let preferred = (p["preferred"] ?? (f.count == 1 ? f[0] : "")) as? String, f.contains(preferred)
+        else { throw invalid("Select one conversion target from the supported formats.") }
+        guard let order = (p["order"] ?? "ascending") as? String, ["ascending","descending","shuffle"].contains(order),
+              let layout = (p["layout"] ?? "album") as? String, ["album","artist","flat"].contains(layout)
+        else { throw invalid("Check layout and order.") }
+        self.layout = order == "shuffle" ? "flat" : layout
+        self.order = order; formats = f; self.preferred = preferred
+        raw = ["formats":f,"preferred":preferred,"layout":self.layout,"order":order]
+    }
+}
+
+private let currentURL = stateDir.appendingPathComponent("settings.json")
+private let storageKeys = ["work_dir","recording_cache_dir"]
+private let globals = ["playlist_album_artist"] + storageKeys + storageKeys.map { $0+"_uuid" }
+struct Settings {
+    let original: Data?
+    let root:Object
+    let profiles:[String:Object]
+    let old:Data?
+    var artist:String { root["playlist_album_artist"] as? String ?? "Various Artists" }
+    var work:URL { directory("work_dir","work") }
+    var recordings:URL { directory("recording_cache_dir","recordings") }
+    func directory(_ key:String,_ suffix:String) -> URL {
+        if let path = root[key] as? String { return URL(fileURLWithPath:path) }
+        return cacheDir.appendingPathComponent(suffix)
+    }
+    func checkDrive(_ key:String) throws {
+        if let path = root[key] as? String {
+            let dir = URL(fileURLWithPath:path)
+            try realDirectory(dir)
+            guard let id = try dir.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString,
+                  id == root[key + "_uuid"] as? String else { throw Failure(message:"Reconnect the configured volume.",code:"volume.changed") }
+        }
+    }
+    func profile(_ name:String?) throws -> Profile {
+        guard let key = name ?? root["default_profile"] as? String, let p = profiles[key] else {
+            throw Failure(message:"Choose a device profile.",code:"profile.required")
+        }
+        return try Profile(p)
+    }
+
+    static let empty:Object = ["schema_version":3,"profiles":[String:Object](),"default_profile":""]
+    init(data:Data? = nil) throws {
+        original = try data ?? readPersonalFile(currentURL)
+        old = data == nil ? try? readPersonalFile(personalURL) : nil
+        if let bytes = original {
+            guard bytes.count <= 1_048_576, !bytes.contains(0), String(data:bytes,encoding:.utf8) != nil
+            else { throw invalid("Configuration must be UTF-8 JSON of at most 1 MiB.") }
+        }
+        var r = try original.map(jsonObject) ?? Self.empty
+        if original == nil, let old, let previous = try? obsolete(old) {
+            for k in globals { r[k] = previous[k] }
+        }
+        let allowed = Set(globals+["profiles","default_profile","schema_version","output"])
+        guard Set(r.keys).isSubset(of:allowed), positiveInt(r["schema_version"]) == 3,
+              var entries = r["profiles"] as? [String:Object], let name = r["default_profile"] as? String,
+              name.isEmpty || entries[name] != nil else { throw invalid("Invalid current settings.") }
+        if let output = r["output"] {
+            guard let path = output as? String, path.hasPrefix("/"), path != "/", !path.utf8.contains(0)
+            else { throw invalid("Choose an absolute output folder.") }
+        }
+        for k in storageKeys where r[k] != nil || r[k+"_uuid"] != nil {
+            guard let path = r[k] as? String,path.hasPrefix("/"),path != "/",
+                  let uuid = r[k+"_uuid"] as? String, UUID(uuidString:uuid) != nil else { throw invalid("Invalid storage settings.") }
+        }
+        _ = try Preferences.parse(r)
+        for (key,p) in entries {
+            guard Preferences.valid(key), !key.hasPrefix("--") else { throw invalid("Invalid profile name.") }
+            entries[key] = try Profile(p).raw
+        }
         r["profiles"] = entries
         profiles = entries
         root = r
@@ -257,10 +303,9 @@ struct Settings {
         return digest(try encoded(paths))
     }
     func unchanged() throws {
-        guard try readPersonalFile(personalURL) == original else { throw Failure(message:"Configuration changed. Plan again.", code:"config.changed") }
+        guard try readPersonalFile(currentURL) == original,
+              original != nil || (try? readPersonalFile(personalURL)) == old else { throw Failure(message:"Configuration changed. Plan again.", code:"config.changed") }
     }
-    // A valid legacy profile can grow when normalized to schema 2. Apply
-    // the personal-file reader's byte limit before publishing either copy.
     private func serialized(_ settings:Object) throws -> Data {
         let bytes = try encoded(settings)
         guard bytes.count <= 1_048_576 else {
@@ -272,7 +317,7 @@ struct Settings {
         var result = root, items = profiles
         switch (args.first ?? "show",args.count) {
         case ("show",0...1):
-            response.payload = ["configuration":root,"migration_pending":legacy,"work":work.path,"recordings":recordings.path,"jobs":jobs.path]
+            response.payload = ["configuration":root,"configuration_path":currentURL.path,"work":work.path,"recordings":recordings.path,"jobs":jobs.path]
             return
         case ("jobs",1):
             var history = [Object]()
@@ -301,18 +346,10 @@ struct Settings {
             }
             response.payload["jobs"] = history.sorted { ($0["date"] as? Int ?? 0) > ($1["date"] as? Int ?? 0) }
             return
-        case ("media",1):
-            response.payload = ["registered":media,"available":try Volume.list()]
-            return
-        case ("register",2),("unregister",2):
-            var registered = media
-            if args[0] == "register" {
-                guard registered[args[1]] == nil else { throw invalid("Unregister the previous medium first.") }
-                registered[args[1]] = try Volume(args[1]).data
-            } else {
-                guard registered.removeValue(forKey:args[1]) != nil else { throw invalid("Unknown medium.") }
-            }
-            result["media"] = registered
+        case ("output",2):
+            let target = try OutputRoot(URL(fileURLWithPath:args[1],isDirectory:true).standardizedFileURL)
+            try target.protectStorage(self)
+            result["output"] = target.url.path
         case ("export",2):
             try privateFile(serialized(root),URL(fileURLWithPath:args[1]))
             return
@@ -320,11 +357,21 @@ struct Settings {
             guard let input = try readPersonalFile(URL(fileURLWithPath:args[1])) else { throw invalid("Missing configuration file.") }
             result = try Settings(data:input).root
         case ("reset",1): result = Self.empty
-        case ("migrate",1): if !legacy { return }
-        case ("profile",3):
-            let p = try jsonObject(Data(args[2].utf8))
-            _ = try Profile(p)
-            items[args[1]] = p
+        case ("profile",3...6):
+            var p:Object
+            if args.count == 3 && args[2].hasPrefix("{") {
+                p = try jsonObject(Data(args[2].utf8))
+            } else {
+                let f = args[2].split(separator:",",omittingEmptySubsequences:false).map { $0.lowercased() }
+                p = ["formats":f]
+                let previous = profiles[args[1]]
+                if args.count > 3 && args[3] != "-" { p["preferred"] = args[3].lowercased() }
+                else if f.count > 1 { p["preferred"] = previous?["preferred"] }
+                p["layout"] = args.count > 4 ? args[4] : previous?["layout"]
+                p["order"] = args.count > 5 ? args[5] : previous?["order"]
+            }
+            if items.isEmpty { result["default_profile"] = args[1] }
+            items[args[1]] = try Profile(p).raw
             result["profiles"] = items
         case ("remove",2):
             guard items.removeValue(forKey:args[1]) != nil else { throw invalid("Unknown profile.") }
@@ -344,15 +391,26 @@ struct Settings {
             }
         default: throw invalid(Operation.config.usage)
         }
+        let normalized = try Settings(data:serialized(result))
+        result = normalized.root
         let bytes = try serialized(result)
         let validated = try Settings(data:bytes)
         for k in ["work_dir","recording_cache_dir"] where result[k] as? String != root[k] as? String { try validated.checkDrive(k) }
+        if let path = result["output"] as? String, path != root["output"] as? String || args.first == "import" {
+            try OutputRoot(URL(fileURLWithPath:path)).protectStorage(validated)
+        }
         try realDirectory(stateDir,create:true)
         try MusicImport.withLock(stateDir) {
             try unchanged()
-            try bytes.write(to:personalURL,options:.atomic)
-            guard try readPersonalFile(personalURL) == bytes else { throw Failure(message:"Cannot verify settings.") }
+            try bytes.write(to:currentURL,options:.atomic)
+            guard try readPersonalFile(currentURL) == bytes else { throw Failure(message:"Cannot verify settings.") }
+            // Never follow, truncate or remove an unknown file, or a link.
+            if let old, let previous = try? obsolete(old), previous["language"] == nil,
+               let st = try? entryInfo(personalURL), st.st_nlink == 1, st.st_uid == getuid(),
+               (try? readPersonalFile(personalURL)) == old {
+                if unlink(personalURL.path) != 0 { report("Previous settings retained.") }
+            }
         }
-        response.payload = ["configuration":result,"migration_pending":false,"work":validated.work.path,"recordings":validated.recordings.path]
+        response.payload = ["configuration":result,"configuration_path":currentURL.path,"work":validated.work.path,"recordings":validated.recordings.path]
     }
 }

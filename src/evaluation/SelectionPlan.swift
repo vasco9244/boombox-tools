@@ -165,7 +165,7 @@ struct Preparation {
             }
             seconds = min(length,seconds)
         }
-        response.payload = ["items":items,"selected":items.count,
+        response.payload = ["items":items,"selected":items.count,"reuse_count":items.filter { $0["action"] as? String == "reuse" }.count,
             "total_duration_seconds":json(unknown ? nil : total),"known_recording_seconds":seconds,
             "known_recording_count":pending.count,"new_recording_count":json(blocked ? nil : pending.count),
             "recording_duration_seconds":json(blocked ? nil : seconds),
@@ -257,9 +257,8 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                            "work":settings.work.path,"recordings":settings.recordings.path]
         if let output {
             job["profile"] = output.name
-            job["volume"] = output.volume?.label
             job["seed"] = response.payload["seed"]
-            if output.volume == nil { job["folder"] = output.root.url.path }
+            job["folder"] = output.root.url.path
         }
         if sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
         if !prep.pending.isEmpty {
@@ -274,6 +273,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 try settings.checkDrive("work_dir")
                 try settings.checkDrive("recording_cache_dir")
                 try selection.recheck()
+                try output?.checkContents()
                 let take = try capture(row,settings:settings,sample:sample)
                 response.progress("record",index+1,startCount,row:row.data)
                 if sample != nil { response.payload["sample"] = take.path; return }

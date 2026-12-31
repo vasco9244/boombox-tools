@@ -3,9 +3,10 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+source "$here/approved-write.sh"
 b=$1
 [[ $b == /* && $2 == /* && ! -e $2 && ! -L $2 ]] || exit 2
-"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.0-dev"' >/dev/null
+"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.1-dev"' >/dev/null
 mkdir "$2"; cd "$2"
 root=$PWD
 "$b" --capabilities >build.json
@@ -32,7 +33,7 @@ start() {
     echo '[{"kind":"playlist","id":"21","name":"Recording","tracks":[{"id":"r","title":"Test tone","protected":true,"seconds":180}]}]' >lib/catalog.json
     "$b" config profile Audio '{"formats":["alac"]}' --format json >profile.json
     "$b" config default Audio --format json >default.json
-    shasum -a 256 config/boombox-tools/config.json lib/{library-id,catalog.json} >protected.sha
+    shasum -a 256 config/boombox-tools/settings.json lib/{library-id,catalog.json} >protected.sha
 }
 snapshot() {
     if [[ -d $rec ]]; then find "$rec" -mindepth 1 -print | sort; fi >"$1.files"
@@ -82,7 +83,7 @@ for scenario in fresh imports control existing; do
     prepare good yes
     if [[ $scenario == imports ]]; then sql "select * from imports" >imports.after; fi
     if [[ $scenario == existing ]]; then
-        "$b" write Recording --output output --format json >saved.json
+        approvedWrite "$b" Recording --output output --format json >saved.json
         shasum -a 256 output/*/* "$rec"/*.m4a >>protected.sha
         cp ../a16.m4a lib/take.m4a
         prepare rejected yes --items 1 --rerecord

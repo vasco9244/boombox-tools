@@ -2,10 +2,11 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+source "$here/approved-write.sh"
 b=$1
 out=$2
 [[ $b == /* && $out == /* && ! -e $out && ! -L $out ]]
-"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.0-dev"' >/dev/null
+"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.1-dev"' >/dev/null
 mkdir "$out"
 cd "$out"
 sandbox() {
@@ -35,7 +36,7 @@ EOF
         -metadata track=4 -metadata disc="$initial" lib/take.m4a
     "$out/tty" yes "$b" prepare Album >approval
     mkdir prior
-    "$b" write Album --output prior --format json >prior.json
+    approvedWrite "$b" Album --output prior --format json >prior.json
     pcm lib/take.m4a >input.pcm
     shasum -a 256 lib/take.m4a prior/*/* cache/boombox-tools/recordings/* >before.sha
     for current in 0 3; do
@@ -43,7 +44,7 @@ EOF
         for codec in alac flac aac mp3; do
             name=$initial-$current-$codec
             mkdir "$name"
-            "$b" write Album --profile "$codec" --output "$name" --events >"$name.events"
+            approvedWrite "$b" Album --profile "$codec" --output "$name" --events >"$name.events"
             jq -se --argjson d "$current" --arg codec "$codec" '.[-1] | .status=="ok" and .new_recording_count==0 and .verified==1 and
               (.items[0]|.disc==$d and .track==4 and .operation==(if $codec=="alac" then "copy" else "convert" end) and .state=="saved_verified")' "$name.events" >/dev/null
             file="$name/$(jq -sr '.[-1].items[0].relative_path' "$name.events")"
@@ -51,7 +52,7 @@ EOF
             shasum -a 256 "$file" >"$name.sha"
             pcm "$file" >"$name.pcm"
             if [[ $codec == alac || $codec == flac ]]; then cmp input.pcm "$name.pcm"; fi
-            "$b" write Album --profile "$codec" --output "$name" --format json >"$name.retry"
+            approvedWrite "$b" Album --profile "$codec" --output "$name" --format json >"$name.retry"
             jq -e '.existing==1 and .new==0 and .new_recording_count==0 and .items[0].state=="existing_verified"' "$name.retry" >/dev/null
             shasum -a 256 -c "$name.sha" >/dev/null
             if jq -e --arg d "$current" '.format.tags|with_entries(.key|=ascii_downcase)|
@@ -65,7 +66,7 @@ EOF
             stale="stale/$(jq -r .items[0].relative_path prior.json)"
             cp lib/take.m4a "$stale"
             rc=0
-            "$b" write Album --output stale --format json >stale.json || rc=$?
+            approvedWrite "$b" Album --output stale --format json >stale.json || rc=$?
             cmp lib/take.m4a "$stale"
             if [[ $rc == 1 ]] && jq -e '.items[0]|.state=="conflict" and .reason=="output.tags"' stale.json >/dev/null; then
                 echo 'PASS invalid existing take'
@@ -80,7 +81,7 @@ EOF
             jq --arg hash "$(shasum -a 256 old.mp3 |cut -d' ' -f1)" '.output=$hash' "$ticket" >receipt
             cp receipt "$ticket"
             rc=0
-            "$b" write Album --profile mp3 --output "$converted" --format json >stale-mp3.json || rc=$?
+            approvedWrite "$b" Album --profile mp3 --output "$converted" --format json >stale-mp3.json || rc=$?
             cmp old.mp3 "$file"
             cmp receipt "$ticket"
             if [[ $rc == 1 ]] && jq -e '.items[0].state=="conflict" and .items[0].reason=="output.tags"' stale-mp3.json >/dev/null; then
@@ -90,7 +91,7 @@ EOF
     done
     jq 'del(.[0].artist)' original.json >lib/catalog.json
     mkdir cleared
-    "$b" write Album --output cleared --format json >cleared.json
+    approvedWrite "$b" Album --output cleared --format json >cleared.json
     ffprobe -v error -show_format -of json cleared/*/* >cleared.tags
     if jq -e '.format.tags|.artist==null and .album_artist==null' cleared.tags >/dev/null; then
         echo "PASS clear artist $initial"

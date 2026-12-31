@@ -1,7 +1,6 @@
 import Foundation
 import Darwin
 
-private let mediaError = Failure(message:"Check the selected exFAT removable volume, identity and contents.",code:"media.changed")
 private let protectedNames:Set<String> = [".trashes",".spotlight-v100",".fseventsd",".temporaryitems",".documentrevisions-v100",".volumeicon.icns",".ds_store",".metadata_never_index",".metadata_never_index_unless_rootfs"]
 func folded(_ s:String) -> String {
     s.precomposedStringWithCanonicalMapping.folding(options:[.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US_POSIX"))
@@ -32,131 +31,95 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
     #endif
 }
 
-struct Volume {
-    let partition:String?
-    let url:URL, label:String, uuid:String, device:dev_t, identity:String, size:Int, allocation:Int
-    var data:Object { ["volume":label,"uuid":uuid,"capacity":size,"allocation_unit":allocation] }
+struct FolderContents: Equatable {
+    var entries = [String:String]()
+    var audio = 0, folders = 0, other = [String:Int]()
+    var reclaimable:Int64 = 0
+    var files:Int { entries.count - folders }
+}
 
-    init(_ name:String) throws {
-        guard Preferences.valid(name), ![".",".."].contains(name), !name.contains("/"), !name.contains(":") else { throw mediaError }
-        let path = "/Volumes/"+name
-        var root = stat(), disk = stat()
-        guard lstat(path,&root) == 0, root.st_mode & S_IFMT == S_IFDIR else { throw mediaError }
-        let bytes = try ImportProcesses.output(URL(fileURLWithPath:"/usr/sbin/diskutil"),["info","-plist",path])
-        guard let d = try PropertyListSerialization.propertyList(from:bytes,format:nil) as? Object,
-              d["MountPoint"] as? String == path, d["VolumeName"] as? String == name,
-              d["Internal"] as? Bool == false, d["FilesystemType"] as? String == "exfat",
-              let bus = d["BusProtocol"] as? String,
-              bus == "Disk Image" || (["USB","Secure Digital","SD"].contains(bus) &&
-                  (d["RemovableMedia"] as? Bool == true || d["Removable"] as? Bool == true)),
-              d["Writable"] as? Bool != false, d["WritableVolume"] as? Bool != false,
-              let id = d["VolumeUUID"] as? String, UUID(uuidString:id) != nil,
-              let node = d["DeviceNode"] as? String,node.hasPrefix("/dev/disk"),
-              lstat(node,&disk) == 0,disk.st_rdev == root.st_dev,
-              let bytes = positiveInt(d["TotalSize"]),let unit = positiveInt(d["VolumeAllocationBlockSize"]),
-              (512...33554432).contains(unit),unit.nonzeroBitCount == 1, access(path,W_OK) == 0 else { throw mediaError }
-        #if EVALUATION_FIXTURES
-        guard bus == "Disk Image", name == environment["BOOMBOX_TEST_VOLUME"] else { throw mediaError }
-        #endif
-        partition = d["DiskUUID"] as? String
-        label = name; uuid = id; device = root.st_dev; size = bytes; allocation = unit
-        url = URL(fileURLWithPath:path,isDirectory:true)
-        identity = "\(id):\(partition ?? ""):\(node):\(disk.st_ino):\(disk.st_ctimespec.tv_sec):\(disk.st_ctimespec.tv_nsec):\(bytes):\(unit)"
-    }
-    static func list() throws -> [Object] {
-        try fm.contentsOfDirectory(atPath:"/Volumes").sorted().compactMap { try? Volume($0).data }
-    }
-    func verify() throws {
-        guard try Volume(label).identity == identity else { throw mediaError }
-    }
-    // Check unselected originals, including references that only survive in
-    // playlists. The subset being written is not an inventory of this drive.
-    func protect(_ settings:Settings) throws {
-        let unsafe = Failure(message:"The replacement volume contains protected originals, saved files or recovery data.",code:"media.source")
-        var seen = Set<String>()
-        func check(_ path:String) throws {
-            guard path.hasPrefix("/"), !path.utf8.contains(0) else { throw mediaError }
-            guard seen.insert(path).inserted else { return }
-            try cancellation.check()
-            let other = URL(fileURLWithPath:path)
-            guard !overlap(url,other) else { throw unsafe }
-            var st = stat()
-            if stat(path,&st) == 0 {
-                guard st.st_dev != device else { throw unsafe }
-            } else {
-                // A link that no longer resolves cannot establish separation.
-                guard errno == ENOENT, try entryInfo(other) == nil else { throw mediaError }
-            }
+extension OutputRoot {
+    func protectStorage(_ settings:Settings) throws {
+        guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp",home.path, NSHomeDirectory()].contains(url.path),
+              ![stateDir,cacheDir,settings.work,settings.recordings].contains(where:{ overlap(url,$0) }) else {
+            throw Failure(message:"The destination overlaps managed storage.",code:"storage.protected")
         }
-        for dir in [stateDir,cacheDir,settings.work,settings.recordings] { try check(dir.path) }
-        if try entryInfo(jobs) != nil {
-            try realDirectory(jobs)
-            for name in try fm.contentsOfDirectory(atPath:jobs.path) where name.hasSuffix(".json") &&
-                UUID(uuidString:String(name.dropLast(5))) != nil {
-                guard let bytes = try readPersonalFile(jobs.appendingPathComponent(name)) else { throw mediaError }
-                let job = try jsonObject(bytes)
-                guard let work = job["work"] as? String, let recordings = job["recordings"] as? String else { throw mediaError }
-                try check(recordings)
-                if let folder = job["folder"] as? String { try check(folder) }
-                if try entryInfo(jobs.appendingPathComponent(String(name.dropLast(5))+".result.json")) == nil {
-                    try check(work)
+    }
+
+    // Never descend through a link, cross a mount, or erase system directories.
+    // Keep exact relative names and check the original descriptor before unlink.
+    func contents() throws -> FolderContents {
+        try check()
+        var result = FolderContents()
+        func walk(_ parts:[String]) throws {
+            try cancellation.check()
+            let parent = try directory(parts,create:false)
+            guard let stream = fdopendir(parent) else { close(parent); throw changed }
+            defer { closedir(stream) }
+            rewinddir(stream)
+            while true {
+                errno = 0
+                guard let entry = readdir(stream) else {
+                    if errno != 0 { throw changed }
+                    break
+                }
+                let name = withUnsafeBytes(of:entry.pointee.d_name) { String(bytes:$0.prefix(while:{$0 != 0}),encoding:.utf8) }
+                guard let name else { throw changed }
+                if name == "." || name == ".." { continue }
+                if parts.isEmpty && protectedNames.contains(folded(name)) { continue }
+                let child = parts+[name], path = child.joined(separator:"/")
+                var st = stat()
+                guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device,
+                      result.entries[path] == nil else { throw changed }
+                result.entries[path] = stamp(st)
+                switch st.st_mode & S_IFMT {
+                case S_IFDIR:
+                    result.folders += 1
+                    try walk(child)
+                case S_IFREG,S_IFLNK:
+                    let ext = (name as NSString).pathExtension.lowercased()
+                    if st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 { result.reclaimable += st.st_blocks*512 }
+                    if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
+                        result.audio += 1
+                    } else { result.other[ext.isEmpty ? "—":ext.uppercased(),default:0] += 1 }
+                default: throw changed
                 }
             }
         }
-        try visitLibraryPaths(mediaError,check:check)
-        try verify()
-    }
-    func snapshot() throws -> [String:String] {
-        var result = [String:String]()
-        func walk(_ path:String) throws {
-            let parent = path.isEmpty ? url : url.appendingPathComponent(path)
-            for name in try fm.contentsOfDirectory(atPath:parent.path) {
-                if path.isEmpty && protectedNames.contains(folded(name)) { continue }
-                let rel = path.isEmpty ? name : path+"/"+name
-                guard let st = try entryInfo(url.appendingPathComponent(rel)),st.st_dev == device,
-                      [S_IFDIR,S_IFREG].contains(st.st_mode & S_IFMT) else { throw mediaError }
-                result[rel] = stamp(st)
-                if st.st_mode & S_IFMT == S_IFDIR { try walk(rel) }
-            }
-        }
-        try walk("")
+        try walk([])
+        try check()
         return result
     }
-    func confirm(_ snapshot:[String:String],profile:String,count:Int) throws {
-        guard isatty(0) == 1, isatty(1) == 1, !response.machine else {
-            throw Failure(message:"Confirm full replacement in a terminal.",code:"media.approval_required")
-        }
-        report("Device profile \(clean(profile)) / volume \(label) / \(size) bytes / erase \(snapshot.count) entries / write \(count) tracks")
-        for key in snapshot.keys.sorted() { report("ERASE \(clean(key))") }
-        report("Type the exact volume name to erase these entries and write. Enter cancels.")
-        guard let reply = OrphanPlan.readTerminalLine(from:0),reply.utf8.elementsEqual(label.utf8) else {
-            throw Failure(message:"Cancelled. No erase.",exitCode:130)
-        }
-    }
-    func erase(_ before:[String:String],root:OutputRoot,checkInputs:() throws -> Void) throws {
-        try verify()
-        guard try snapshot() == before else { throw mediaError }
-        try root.check()
-        try checkInputs()
-        try verify()
-        guard try snapshot() == before else { throw mediaError }
-        try root.check()
+
+    func erase(_ before:FolderContents) throws {
+        guard try contents() == before else { throw changed }
         try cancellation.check()
+        let keys = before.entries.keys.sorted { $0.utf8.count > $1.utf8.count }
+        var removed = [String]()
         response.payload["media_state"] = "erase_started"
-        for key in before.keys.sorted(by:{ $0.utf8.count > $1.utf8.count }) {
+        defer { response.payload["deleted_paths"] = removed }
+        for key in keys {
             try cancellation.check()
-            let rel = key.split(separator:"/").map(String.init)
-            guard let name = rel.last, !protectedNames.contains(folded(rel[0])) else { throw mediaError }
-            let parent = try root.directory(Array(rel.dropLast()),create:false)
+            let parts = key.split(separator:"/").map(String.init)
+            guard let name = parts.last else { throw changed }
+            let parent = try directory(Array(parts.dropLast()),create:false)
             defer { close(parent) }
             var st = stat()
-            guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device else { throw mediaError }
+            guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device else { throw changed }
             let folder = st.st_mode & S_IFMT == S_IFDIR
             if folder {
-                guard before[key]?.hasPrefix("\(st.st_dev):\(st.st_ino):\(st.st_mode):") == true else { throw mediaError }
-            } else if before[key] != stamp(st) || st.st_mode & S_IFMT != S_IFREG { throw mediaError }
-            guard unlinkat(parent,name,folder ? AT_REMOVEDIR : 0) == 0 else { throw mediaError }
+                guard before.entries[key]?.hasPrefix("\(st.st_dev):\(st.st_ino):\(st.st_mode):") == true else { throw changed }
+            } else if before.entries[key] != stamp(st) { throw changed }
+            try check()
+            guard unlinkat(parent,name,folder ? AT_REMOVEDIR : 0) == 0 else { throw changed }
+            removed.append(key)
+            response.payload["deleted"] = removed.count
+            #if EVALUATION_FIXTURES
+            if environment["BB_TEST_INTERRUPT_ERASE"] == String(removed.count) { throw changed }
+            #endif
         }
+        guard try contents().entries.isEmpty else { throw changed }
+        response.payload["media_state"] = "erased"
     }
 }
 
@@ -170,11 +133,11 @@ func stamp(_ st:stat) -> String {
 final class OutputRoot {
     let url:URL, fd:Int32, device:dev_t, inode:ino_t
     private let changed:Failure
-    init(_ url:URL, replacement:Bool = false) throws {
-        changed = replacement ? mediaError :
+    init(_ url:URL) throws {
+        changed =
             Failure(message:"Output folder changed or disconnected. Select the folder again.",code:"output.changed")
         do { try realDirectory(url) }
-        catch { throw replacement ? mediaError : Failure(message:"Choose an existing writable output folder.",code:"output.unavailable") }
+        catch { throw  Failure(message:"Choose an existing writable output folder.",code:"output.unavailable") }
         var st = stat()
         let opened = open(url.path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)
         guard opened >= 0, fstat(opened,&st) == 0, access(url.path,W_OK | X_OK) == 0 else {

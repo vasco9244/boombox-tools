@@ -2,10 +2,11 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+source "$here/approved-write.sh"
 b=$1
 out=$2
 [[ $b == /* && $out == /* && ! -e $out && ! -L $out ]]
-"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.0-dev"' >/dev/null
+"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.1-dev"' >/dev/null
 mkdir "$out"
 cd "$out"
 sandbox() {
@@ -36,8 +37,8 @@ for codec in aac mp3; do
         dest="$name-$codec"
         mkdir "$dest"
         if [[ $name == Album ]]; then "$b" prepare "$name" --format json >"$dest.prepare"; fi
-        "$b" write "$name" --profile "$codec" --output "$dest" --format json >"$dest.saved"
-        "$b" write "$name" --profile "$codec" --output "$dest" --format json >"$dest.retry"
+        approvedWrite "$b" "$name" --profile "$codec" --output "$dest" --format json >"$dest.saved"
+        approvedWrite "$b" "$name" --profile "$codec" --output "$dest" --format json >"$dest.retry"
         jq -e '.new==0 and .existing==(.items|length) and .verified==.existing' "$dest.retry"
         for f in "$dest"/*/*; do
             ffprobe -v error -show_format -of json "$f" >"$dest-${f##*/}.json"
@@ -55,7 +56,7 @@ ffmpeg -v error -nostdin -f lavfi -i sine=f=422:d=1 -c:a aac -metadata title=Loc
 echo '[{"kind":"album","id":"l","name":"Local","tracks":[{"id":"2","title":"Local","track":1,"seconds":1,"file":"local.m4a"}]}]' >lib/catalog.json
 for codec in aac mp3; do
     mkdir "$codec"
-    "$b" write Local --profile "$codec" --output "$codec" --format json >"$codec.saved"
+    approvedWrite "$b" Local --profile "$codec" --output "$codec" --format json >"$codec.saved"
     ffprobe -v error -show_format -of json "$codec"/*/* | jq -e '.format.tags.comment=="boombox-tools:mock:mine"'
 done
 cmp lib/local.m4a aac/*/*

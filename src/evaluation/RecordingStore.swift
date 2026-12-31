@@ -156,7 +156,7 @@ func capture(_ row:Occurrence, settings:Settings, sample:Double?) throws -> URL 
                     protection:.protected,originalDisc:t.originalDisc,originalTrack:t.originalTrack)
     let file = dir.appendingPathComponent("take \(safeTitle(t.title)).m4a")
     #if EVALUATION_FIXTURES
-    let fixture = try fixtureRoot().appendingPathComponent("take.m4a")
+    let fixture = try fixtureRoot().appendingPathComponent(row.bounds.duration == 360 ? "take-360.m4a" : "take.m4a")
     try fm.copyItem(at:fixture,to:file)
     #else
     let music = MusicControl(playlistID:row.collection.kind == .playlist ? row.collection.id : nil)

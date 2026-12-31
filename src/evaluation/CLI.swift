@@ -3,7 +3,7 @@ import Darwin
 typealias Object = [String:Any]
 let fm = FileManager.default
 let runID = UUID().uuidString.lowercased()
-let version = "1.9.0-dev"
+let version = "1.9.1-dev"
 
 struct Failure: LocalizedError {
     let message: String
@@ -29,12 +29,12 @@ enum Operation: String, CaseIterable {
     case config, tracks, prepare, write, orphans, `import`
     var usage: String {
         switch self {
-        case .config: return "[show | jobs | media | register LABEL | unregister LABEL | set KEY VALUE | profile NAME JSON | default NAME | remove NAME | migrate | export FILE | import FILE | reset]\nSettings must be UTF-8 JSON, at most 1 MiB. Review migrated V0 profiles with lower bitrate limits."
+        case .config: return "[show | jobs | output DIRECTORY | profile NAME mp3,aac,alac,flac [TARGET|- [album|artist|flat [ascending|descending|shuffle]]] | default NAME | remove NAME | set KEY VALUE | export FILE | import FILE | reset]\nChoose accepted formats separated by commas. Multiple formats require a conversion target. Use '-' for a single format or to keep an eligible target. Settings are UTF-8 JSON up to 1 MiB."
         case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL\nDuplicates use local SQLite history and Music track IDs. Lost history may cause duplicates. No private tags are added."
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " (--output DIRECTORY | --volume LABEL) [--profile NAME] [--seed UUID] [--dry-run]\nAlbum tags reflect Music. Comments, including legacy identifiers, are preserved.\nNo implicit SCR-B2. Full replacement requires typing the volume name in a terminal or an explicit approval event."
+        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. Choose add, empty and write, or cancel each time. Empty removes files and subfolders inside the selected folder. Recording needs separate approval. Supported formats keep their audio."
         }
     }
     var selection: String {
@@ -47,7 +47,7 @@ enum Operation: String, CaseIterable {
         case .import: return ["--playlist","--title","--album","--artist","--best","--cookies-from-browser","--dry-run"]
         case .tracks: return select
         case .prepare: return select.union(["--dry-run","--approval-events","--rerecord","--resume","--test"])
-        case .write: return select.union(["--approval-events","--profile","--output","--volume","--seed","--dry-run"])
+        case .write: return select.union(["--approval-events","--profile","--output","--seed","--dry-run"])
         case .orphans: return ["--trash"]
         }
     }
@@ -64,7 +64,7 @@ struct Arguments {
         while let a = it.next() {
             if !literal && a == "--" { literal = true; continue }
             guard !a.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw invalid("Empty argument.") }
-            if literal || !a.hasPrefix("-") { words.append(a); continue }
+            if literal || !a.hasPrefix("-") || (operation == .config && a == "-") { words.append(a); continue }
             guard operation.options.union(["--format","--events"]).contains(a),
                   values[a] == nil || (operation != .import && ["--album","--album-id"].contains(a)) else {
                 throw invalid("Unknown or repeated option \(a).")
@@ -106,6 +106,7 @@ final class Response {
         object["commit"] = buildCommit
         if !machine && type == "result" {
             if let rows = data["items"] as? [Object] {
+                if command == "write" { printPlan(data) }
                 for row in rows {
                     print(["ordinal","title","action","operation","reason","relative_path"].compactMap {
                         row[$0].map { clean(String(describing:$0)) }
@@ -163,7 +164,7 @@ enum CLI {
             let fixture = false
             #endif
             response.send("result",["fixtures":fixture,"status":"ok","operations":Operation.allCases.map(\.rawValue),
-                "tools":tools,"tool_paths":paths,"formats":["json","events"],"approval_events":1,"full_replace":true,"recording":true,"internal":true])
+                "tools":tools,"tool_paths":paths,"formats":["json","events"],"approval_events":1,"folder_actions":["add","empty","cancel"],"recording":true,"internal":true])
             return
         }
         if args == ["--help"] || (args.count == 2 && args.last == "--help" && Operation(rawValue:args[0]) != nil) {
@@ -196,7 +197,7 @@ enum CLI {
         } catch {
             let failure = error as? Failure
             let code = cancellation.requested ? 130 : failure?.exitCode ?? 1
-            let partial = (response.payload["verified"] as? Int ?? 0) > 0 || response.payload["media_state"] != nil
+            let partial = (response.payload["written"] as? Int ?? 0) > 0 || (response.payload["verified"] as? Int ?? 0) > 0 || response.payload["media_state"] != nil
             response.payload["status"] = code == 130 ? "cancelled" : (response.payload["status"] ?? (partial ? "partial" : "failed"))
             response.payload["reason"] = code == 130 ? "interrupted" : failure?.code ?? "operation.failed"
             response.payload["message"] = error.localizedDescription

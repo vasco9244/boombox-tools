@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 [[ $1 == /* && $2 == /* && ! -e $2 && ! -L $2 ]] || exit 2
-"$1/bin/boombox" --capabilities | jq -e '.internal and .version=="1.9.0-dev"' >/dev/null
+"$1/bin/boombox" --capabilities | jq -e '.internal and .version=="1.9.1-dev"' >/dev/null
 mkdir "$2"
 {
     echo 'function bridge(Application, Path, ObjC, $) {'

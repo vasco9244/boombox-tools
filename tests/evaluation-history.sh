@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 b=$1
 [[ $b == /* && $2 == /* && ! -e $2 && ! -L $2 ]] || exit 2
-"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.0-dev"' >/dev/null
+"$b" --capabilities | jq -e '.internal and .fixtures and .version=="1.9.1-dev"' >/dev/null
 mkdir "$2"; cd "$2"
 export HOME=$PWD/home BOOMBOX_FIXTURE=$PWD/lib XDG_CONFIG_HOME=$PWD/config XDG_CACHE_HOME=$PWD/cache
 mkdir home lib input
