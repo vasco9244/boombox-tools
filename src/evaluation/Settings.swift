@@ -356,6 +356,7 @@ struct Settings {
             return
         case ("output",2):
             let target = try OutputRoot(URL(fileURLWithPath:args[1],isDirectory:true).standardizedFileURL)
+            _ = try target.confirmedRequest(args[1])
             try target.protectStorage(self)
             result["output"] = target.url.path
         case ("export",2):

@@ -50,3 +50,5 @@ Preview sizes for adding and replacing are estimates. After staging, each new fi
 Only tracks passing the final readback count as verified. Inspect unconfirmed files and job history before retrying. Protect existing outputs first.
 
 With the fixture CLI and new directories, run `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE` in Bash. In isolated Mix and Record environments run `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` and `tests/evaluation-readback.sh CLI ROOT`. Check real 4 KiB and 32 KiB allocations. Limit free space only on a disposable virtual disk and check that existing contents survive.
+
+One-time and saved paths can contain combining marks. The GUI also passes the original UTF-8 spelling. The CLI checks it against the directory opened from the argument, then binds the plan and checks again at execution. Compile `tests/evaluation-target.swift` with `gui/Companion.swift` and run it with the absolute fixture CLI and a fresh directory in a Mix and Player environment.

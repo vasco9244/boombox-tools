@@ -93,7 +93,7 @@ struct TracksView:View {
                                     Text(t("range")+" "+t.duration(row["start"])+" – "+t.duration(row["end"])).font(.caption)
                                 }
                                 if !row.str("state").isEmpty { Text(t(row.str("state"))).font(.caption) }
-                            }.foregroundStyle(["failed","review","unavailable"].contains(row.str("action")) || ["unavailable","conflict"].contains(row.str("state")) ? Color.orange : Color.primary)
+                            }.foregroundStyle(["failed","review","unavailable"].contains(row.str("action")) || ["unavailable","conflict","unconfirmed"].contains(row.str("state")) ? Color.orange : Color.primary)
                             Button { detail = i == detail ? -1 : i } label: { Image(systemName:"chevron.down.circle") }
                                 .accessibilityLabel(t("details")).buttonStyle(.plain).accessibilityIdentifier("row.detail.\(i)")
                         }.padding(.vertical,8).padding(.horizontal,5)
@@ -172,6 +172,10 @@ struct ResultView:View {
                         Text(t(key == "unconfirmed" ? "unverified" : key)+" "+String(row.num(key)))
                     }
                 }
+            }
+            if row["required_bytes"] != nil {
+                Text(t("capacityNeed")+" "+bytesText(row["required_bytes"])+" · "+t("capacityAvailable")+" "+bytesText(row["available_bytes"]))
+                    .font(.caption).textSelection(.enabled)
             }
             if row["sample"] != nil { Text(verbatim:row.str("sample")).textSelection(.enabled) }
             if !row.rows().isEmpty { Metrics(row:row) }

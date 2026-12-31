@@ -230,7 +230,7 @@ final class Output {
         let empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
             "conversions":reencode.count]
         response.payload["choice_required"] = needsChoice
-        response.payload["requested_destination"] = a["output"] ?? root.url.path
+        response.payload["requested_destination"] = try root.confirmedRequest(a["output"] ?? root.url.path)
         response.payload["add"] = add
         response.payload["empty"] = empty
         var seen = Set<Int>(), samples = [String]()
@@ -315,6 +315,7 @@ final class Output {
         try root.check()
         try cancellation.check()
         defer { response.payload["items"] = deliveries.map(\.record) }
+        _ = try root.confirmedRequest(a["output"] ?? root.url.path)
         let live = try OutputSpace(fd:root.fd)
         guard volume.unit == live.unit, volume.filesystem == live.filesystem else { throw OutputSpace.unknown }
         if !replacing { try live.check(fd:root.fd,required:bytes) }

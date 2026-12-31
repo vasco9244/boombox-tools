@@ -90,6 +90,21 @@ private func isAppleDouble(_ fd:Int32, _ file:stat) throws -> Bool {
 }
 
 extension OutputRoot {
+    // An auxiliary spelling is never a destination override. Require the
+    // original UTF-8 name to address the very directory opened via argv.
+    func confirmedRequest(_ argument:String) throws -> String {
+        guard let transport = environment["BOOMBOX_OUTPUT_REQUEST_B64"] else { return argument }
+        var st = stat()
+        guard let bytes = Data(base64Encoded:transport),
+              let requested = String(data:bytes,encoding:.utf8), requested == argument,
+              requested.hasPrefix("/"), !requested.utf8.contains(0),
+              !requested.split(separator:"/").contains(".."),
+              requested.withCString({ lstat($0,&st) }) == 0,
+              st.st_mode & S_IFMT == S_IFDIR, st.st_dev == device, st.st_ino == inode else { throw changed }
+        try check()
+        return requested
+    }
+
     func protectStorage(_ settings:Settings) throws {
         guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp", "/tmp",home.path, NSHomeDirectory()].contains(url.path),
               ![stateDir,cacheDir,settings.work,settings.recordings].contains(where:{ overlap(url,$0) }) else {

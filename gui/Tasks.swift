@@ -149,11 +149,12 @@ struct WritePage:View {
     @EnvironmentObject var t:Words
     var body:some View {
         let saved = s.config.str("output")
+        let usesDefault = s.folder.utf8.elementsEqual(saved.utf8)
         let plan = s.approval.str("kind") == "choice" ? s.approval.obj("plan") : s.last
         VStack(alignment:.leading,spacing:10) {
             HStack {
                 VStack(alignment:.leading,spacing:4) {
-                    Text(t(s.folder == saved ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
+                    Text(t(usesDefault ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
                     // Keep even an unbroken path from setting the minimum height
                     // of the entire split view during zero-width measurement.
                     ScrollView(.vertical) {
@@ -165,7 +166,7 @@ struct WritePage:View {
                     #endif
                 }
                 Spacer()
-                if s.folder != saved { Button(t("restore")) { s.folder = saved } }
+                if !usesDefault { Button(t("restore")) { s.folder = saved } }
                 Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
             }
             HStack {
@@ -222,6 +223,7 @@ struct WritePlan:View {
                             Text(t.safe(erase ? "removeInside":"keepInside")).fontWeight(.medium)
                             if !erase { Text(t("verified")+" "+n(add,"existing")) }
                             Text(t(erase ? "writeTotal":"new")+" "+n(option,"new")+" · "+t("convert")+" "+n(option,"conversions"))
+                            Text(t("capacityEstimate")+" "+bytesText(plan[erase ? "estimated_empty_bytes":"estimated_bytes"])).font(.caption)
                             if !option.str("reason").isEmpty { Text(t.reason(option.str("reason"))).foregroundStyle(.orange) }
                         }
                         Spacer()
@@ -293,6 +295,12 @@ struct HistoryPage:View {
                 HStack {
                     Text(t(job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
                     if let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
+                    if let count = job["unconfirmed"] as? Int {
+                        Text(t("unverified")+" \(count)").foregroundStyle(.orange)
+                        ForEach(job["unconfirmed_paths"] as? [String] ?? [],id:\.self) { path in
+                            Text(verbatim:path).font(.caption).textSelection(.enabled)
+                        }
+                    }
                     Text(Date(timeIntervalSince1970:TimeInterval(job.num("date"))),style:.date)
                     Text(verbatim:job.str("folder")+job.str("volume")).lineLimit(1).truncationMode(.middle)
                     Spacer()

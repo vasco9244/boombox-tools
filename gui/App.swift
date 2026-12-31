@@ -190,7 +190,7 @@ func bytesText(_ value:Any?) -> String {
 extension Words {
     func recovery(_ row:Row) -> String {
         let reason = row.str("reason")
-        if reason == "output.changed" { return self(reason) }
+        if ["capacity.unknown","capacity.insufficient","output.unconfirmed","output.changed"].contains(reason) { return self(reason) }
         if row["gui_declined_recording"] as? Bool == true { return self("recordDeclined") }
         if row["media_state"] != nil && row.str("status") != "ok" { return self("partialMedia") }
         if reason == "preview.changed" { return self(reason) }

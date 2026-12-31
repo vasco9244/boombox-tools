@@ -50,3 +50,5 @@ CLIの設定領域のsettings.jsonを使います。機器未設定でも出力�
 照合済みは書き込み後の最終再読込に合格した曲数です。不一致・消失時は未確認の曲と履歴を調べ、既存ファイルを保護してから再試行してください。
 
 合成専用CLIと新規領域で `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE`、隔離した Mix と Record の環境で `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` と `tests/evaluation-readback.sh CLI ROOT` を Bash で実行します。4 KiB と32 KiBで実割当と照合し、仮想媒体でのみ空きを制限して既存内容の保持を確認します。
+
+一時指定と既定の保存先は、濁点を含む名前でも同じフォルダに対して同じ計画を返します。GUIは選択時のUTF-8表記もCLIに渡します。CLIはその表記が引数と同じフォルダ実体を指すことを確認し、計画IDと実行時の再確認で交換を拒否します。合成版で `tests/evaluation-target.swift` を `gui/Companion.swift` と一緒にコンパイルし、Mix と Player を設定した環境でCLIの絶対パスと新しい試験フォルダ名を渡します。

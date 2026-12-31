@@ -7,6 +7,20 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key:String = "items") -> [Row] { self[key] as? [Row] ?? [] }
     func obj(_ key:String) -> Row { self[key] as? Row ?? [:] }
 }
+// Process can decompose Unicode arguments. Carry a lossless copy for the
+// CLI to compare against its open directory before it echoes the request.
+func outputEnvironment(_ args:[String], _ base:[String:String]) -> [String:String] {
+    var env = base
+    let key = "BOOMBOX_OUTPUT_REQUEST_B64"
+    env[key] = nil
+    if args.first == "write", let i = args.firstIndex(of:"--output"), i+1 < args.count {
+        env[key] = Data(args[i+1].utf8).base64EncodedString()
+    } else if args.starts(with:["config","output"]), args.count > 2 {
+        env[key] = Data(args[2].utf8).base64EncodedString()
+    }
+    return env
+}
+
 // Check the reply against the request. Only the CLI can bind a preview
 // to a live directory and revalidate it through the write.
 func matchesWriteTarget(_ plan:Row, requested:String, profile:String) -> Bool {
@@ -168,7 +182,7 @@ final class Companion {
                 guard bin.resolvingSymlinksInPath().path == bin.standardizedFileURL.path else { throw StreamCheck.Invalid.stream }
                 child.executableURL = bin
                 child.arguments = args
-                child.environment = childEnvironment()
+                child.environment = outputEnvironment(args,childEnvironment())
                 child.standardInput = stdin; child.standardOutput = stdout; child.standardError = stderr
                 try child.run()
                 lock.lock()
