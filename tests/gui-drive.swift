@@ -1,5 +1,15 @@
 #if EVALUATION_FIXTURES
 import SwiftUI
+// Check real window coordinates. An accessible control can still be offscreen.
+@MainActor struct PlanViewportProbe:NSViewRepresentable {
+    static weak var current:NSView?
+    func makeNSView(context:Context) -> NSView {
+        let v = NSView()
+        Self.current = v
+        return v
+    }
+    func updateNSView(_ view:NSView,context:Context) {}
+}
 // In a manually operated synthetic session save only the application's own view.
 @MainActor func captureReview(_ session:Session,_ words:Words) {
     guard let dir = ProcessInfo.processInfo.environment["BOOMBOX_FIXTURE"],
@@ -68,6 +78,12 @@ import SwiftUI
         window.setContentSize(narrow ? NSSize(width:960,height:640) : NSSize(width:1170,height:770))
         window.makeKeyAndOrderFront(nil)
         try? await Task.sleep(nanoseconds:420_000_000)
+        if name == "plan" {
+            guard let probe = PlanViewportProbe.current, probe.window === window else { exit(103) }
+            let frame = probe.convert(probe.bounds,to:view)
+            save(name+"-"+lang+".layout", Data("path=\(frame) view=\(view.bounds)\n".utf8))
+            guard frame.width > 100, frame.height > 0, view.bounds.contains(frame) else { exit(104) }
+        }
         if let data = windowImage(window,view) { save(name+"-"+lang+".png",data) } else { exit(102) }
     }
     @MainActor func run(_ name:String,_ expected:Int32 = 0,_ action:()->Void) async {
@@ -148,7 +164,7 @@ import SwiftUI
     for name in ["plan","write","retry"] {
         if name=="retry" { await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
         await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
-        if name == "plan" { await shot("plan","ja"); await shot("plan","en",true) }
+        if name == "plan" { await shot("plan","ja"); await shot("plan","en",true,true) }
     }
     s.page = "library"
     await run("prepare") { s.launch(["prepare","--selection",s.selection]) }

@@ -148,7 +148,15 @@ struct WritePage:View {
             HStack {
                 VStack(alignment:.leading,spacing:4) {
                     Text(t(s.folder == saved ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
-                    Text(verbatim:s.folder).font(.headline).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                    // Keep even an unbroken path from setting the minimum height
+                    // of the entire split view during zero-width measurement.
+                    ScrollView(.vertical) {
+                        Text(verbatim:s.folder).font(.headline).textSelection(.enabled)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }.frame(height:44).help(s.folder)
+                    #if EVALUATION_FIXTURES
+                    .background(PlanViewportProbe())
+                    #endif
                 }
                 Spacer()
                 if s.folder != saved { Button(t("restore")) { s.folder = saved } }
