@@ -70,8 +70,7 @@ struct LibraryPage:View {
                     HStack {
                         Button(t("check")) { s.launch(["tracks","select","--selection",s.selection]) }
                         Spacer()
-                        Button(t("prepare")) { s.page = "prepare" }
-                        Button(t("folder")) { s.page = "folder" }.buttonStyle(.borderedProminent)
+                        Button(t("write")) { s.page = "write" }.buttonStyle(.borderedProminent)
                     }.disabled(s.running)
                 }
             }.padding(.leading,14).frame(minWidth:365,maxWidth:.infinity)
@@ -127,41 +126,6 @@ struct ImportPage:View {
         else { Text(t("importHint")).foregroundStyle(.secondary); Spacer() }
     }
 }
-struct PreparePage:View {
-    @EnvironmentObject var s:Session
-    @EnvironmentObject var t:Words
-    @LocalState private var mode = "normal"
-    @LocalState private var seconds = 10
-    var args:[String] {
-        if !s.resume.isEmpty { return ["prepare","--resume",s.resume] }
-        let extra = mode == "test" ? ["--test",String(seconds)] : (mode == "rerecord" ? ["--rerecord"] : [])
-        return ["prepare","--selection",s.selection]+s.positions+extra
-    }
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
-            if !s.resume.isEmpty {
-                Text(t("resume")+" "+s.resume)
-                Button(t("clear")) { s.resume = "" }
-            } else {
-                Text(t("prepareHint"))
-                Picker("",selection:$mode) {
-                    ForEach(["normal","test","rerecord"],id:\.self) { Text(t($0)).tag($0) }
-                }.pickerStyle(.segmented)
-                if mode == "test" { Stepper(t("seconds")+" \(seconds)",value:$seconds,in:1...60) }
-                if mode != "normal" { Text(t("markHint")).foregroundStyle(.secondary) }
-                SelectionBar()
-            }
-            HStack {
-                Button(t("preview")) { s.launch(args+["--dry-run"]) }
-                Button(t("begin")) { s.launch(args) }.buttonStyle(.borderedProminent)
-                    .disabled(s.arguments != args+["--dry-run"] || s.last.str("status") != "ok")
-            }.disabled(s.resume.isEmpty && (s.selection.isEmpty || (mode == "rerecord" && s.marked.isEmpty) || (mode == "test" && s.marked.count != 1)))
-        }.disabled(s.running)
-        if s.command == "prepare" { ResultView(row:s.last) }
-        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices) }
-        else { Spacer() }
-    }
-}
 struct SelectionBar:View {
     @EnvironmentObject var t:Words
     @EnvironmentObject var s:Session
@@ -177,64 +141,110 @@ struct SelectionBar:View {
 struct WritePage:View {
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
-    let replace:Bool
-    var path:String { replace ? s.volume : s.folder }
-    func run(_ preview:Bool) {
-        s.output(s.profile,path,replace:replace,preview:preview,seed:preview ? s.replaySeed : s.last.str("seed"))
-    }
-    var planned:Bool {
-        s.canStartWrite(s.writeArguments(s.profile,path,replace:replace,seed:s.last.str("seed")))
-    }
     var body:some View {
-        VStack(alignment:.leading,spacing:12) {
-            SelectionBar()
+        let saved = s.config.str("output")
+        let plan = s.approval.str("kind") == "choice" ? s.approval.obj("plan") : s.last
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(t(s.folder == saved ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:s.folder).font(.headline).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                }
+                Spacer()
+                if s.folder != saved { Button(t("restore")) { s.folder = saved } }
+                Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
+            }
             HStack {
                 Picker(t("device"),selection:$s.profile) {
-                    Text(t("default")+" · "+s.config.str("default_profile")).tag("")
+                    Text(t("choose")).tag("")
                     ForEach(s.config.obj("profiles").keys.sorted(),id:\.self) { Text(verbatim:$0).tag($0) }
-                }
-                Button(t("settings")) { s.page = "settings" }
+                }.frame(maxWidth:300)
+                let p = s.config.obj("profiles").obj(s.profile)
+                if p.isEmpty { Button(t("needDevice")) { s.page = "settings" } }
+                else { Text(t("layout."+p.str("layout"))+" · "+t(p.str("order"))).foregroundStyle(.secondary) }
+                Spacer()
+                Button(t("preview")) { s.output(s.profile,s.folder,replace:false,preview:true,seed:s.replaySeed) }
+                    .buttonStyle(.borderedProminent).disabled(s.folder.isEmpty || s.selection.isEmpty || p.isEmpty)
             }
-            if !s.replaySeed.isEmpty { Button(t("newOrder")) { s.replaySeed = "" } }
-            if replace {
-                Label(t.safe("eraseWarning"),systemImage:"exclamationmark.triangle.fill").foregroundStyle(.red)
-                MediaPicker()
-            } else {
-                Label(t("folderHint"),systemImage:"folder.badge.plus")
-                HStack {
-                    Text(verbatim:s.folder.isEmpty ? t("noFolder"):s.folder).truncationMode(.middle).lineLimit(2).textSelection(.enabled)
-                    Spacer()
-                    Button(t("browse")) { s.invalidatePreview(); if let url = pick() { s.folder = url } }
-                }
-            }
-            HStack {
-                Button(t("preview")) { run(true) }
-                Button(t("begin")) { run(false) }.buttonStyle(.borderedProminent).disabled(!planned).accessibilityIdentifier("write.begin")
-                if replace { Text(t("separateApproval")).font(.caption).foregroundStyle(.secondary) }
-            }.disabled(path.isEmpty || s.selection.isEmpty)
+            SelectionBar()
         }.disabled(s.running)
-        if s.command == "write" && s.arguments.contains(replace ? "--volume":"--output") { ResultView(row:s.last) }
-        else if !s.pinned.isEmpty { Metrics(row:s.pinned); TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices) }
-        else { Spacer() }
+        Divider()
+        if s.previewValid || s.approval.str("kind") == "choice" {
+            WritePlan(plan:plan)
+        } else if s.command == "write" && !s.last.isEmpty {
+            ResultView(row:s.last)
+        } else if !s.tracks.isEmpty {
+            TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices)
+        } else { ContentUnavailableView(t("pickMusic"),systemImage:"music.note.list",description:Text(t("pinHint"))) }
     }
 }
-struct MediaPicker:View {
+
+struct WritePlan:View {
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
+    let plan:Row
+    func n(_ row:Row,_ key:String) -> String { (row[key] as? Int).map(String.init) ?? t("unknown") }
     var body:some View {
-        HStack {
-            Picker(t("volume"),selection:$s.volume) {
-                Text(t("selectVolume")).tag("")
-                ForEach(s.volumes,id:\.diskID) { d in
-                    Text(verbatim:d.str("volume")+" · "+bytesText(d["capacity"])+" · "+d.str("uuid")).tag(d.str("volume"))
+        let add = plan.obj("add"), empty = plan.obj("empty")
+        let pending = s.approval.str("kind") == "choice"
+        let can = pending || s.canStartWrite(s.writeArguments(s.profile,s.folder,replace:false,seed:plan.str("seed")))
+        ScrollView {
+            VStack(alignment:.leading,spacing:13) {
+                if pending { Label(t("updated"),systemImage:"arrow.clockwise").foregroundStyle(.orange) }
+                HStack(spacing:18) {
+                    Label(t.count(plan.num("selected")),systemImage:"music.note.list")
+                    if plan["new_recording_count"] as? Int == 0 { Label(t("noRecord")+" · 0 · "+t.duration(plan["recording_duration_seconds"]),systemImage:"checkmark.circle") }
+                    else { Label(t("record")+" "+n(plan,"new_recording_count")+" · "+t.duration(plan["recording_duration_seconds"]),systemImage:"waveform") }
+                    Spacer()
+                    Text(t("layout."+plan.str("layout"))+" · "+t(plan.str("order")))
+                }.font(.headline)
+                ForEach(["add","empty"],id:\.self) { key in
+                    let option = plan.obj(key), erase = key == "empty"
+                    HStack(spacing:16) {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(t.safe(erase ? "removeInside":"keepInside")).fontWeight(.medium)
+                            if erase {
+                                Text(t.safe("deleteCount")+"  "+t("audioFiles")+" "+n(empty,"music")+" · "+t("otherFiles")+" "+n(empty,"other")+" · "+t("folders")+" "+n(empty,"folders"))
+                            } else { Text(t("verified")+" "+n(add,"existing")) }
+                            if !empty.str("details").isEmpty { Text(verbatim:empty.str("details")).font(.callout) }
+                            Text(t(erase ? "writeTotal":"new")+" "+n(option,"new")+" · "+t("convert")+" "+n(option,"conversions"))
+                            if !option.str("reason").isEmpty { Text(t.reason(option.str("reason"))).foregroundStyle(.orange) }
+                        }
+                        Spacer()
+                        Button(t.safe(key),role:erase ? .destructive:nil) { s.chooseWrite(key) }
+                            .buttonStyle(.borderedProminent).tint(erase ? .red:.accentColor)
+                            .disabled(!can || option["allowed"] as? Bool != true)
+                    }.padding(12).background(.quaternary.opacity(0.45),in:RoundedRectangle(cornerRadius:12))
                 }
-            }
-            Button(t("refresh")) { s.launch(["config","media"]) }
+                HStack {
+                    Button(t.safe("cancel")) { if pending { s.stop() } else { s.invalidatePreview(); s.last = ["status":"cancelled"] } }
+                    Spacer()
+                    Text(t("separateApproval")).font(.caption).foregroundStyle(.secondary)
+                }
+                DisclosureGroup(t("breakdown")) {
+                    LazyVStack(alignment:.leading,spacing:8) {
+                        ForEach(plan["examples"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).font(.body.monospaced()).textSelection(.enabled) }
+                        Divider()
+                        ForEach(plan.rows(),id:\.position) { item in
+                            HStack {
+                                Text(verbatim:String(item.num("write_ordinal"))+"  "+item.str("title"))
+                                Text(t.reason(item.str("reason")))
+                                Spacer()
+                                Text(verbatim:item.obj("input_audio").str("codec").uppercased()+" → "+item.obj("output_audio").str("codec").uppercased())
+                                Text(t(item.str("format_reason")))
+                                if item.str("state") == "existing" { Text(t("existing")) }
+                            }
+                        }
+                    }.padding(.top,8)
+                }
+                DisclosureGroup(t.safe("entries")) {
+                    LazyVStack(alignment:.leading) {
+                        ForEach(plan["paths_to_remove"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).textSelection(.enabled) }
+                    }
+                }
+            }.padding(.trailing,8)
         }
     }
-}
-extension Dictionary where Key == String,Value == Any {
-    var diskID:String { str("uuid") }
 }
 struct DiagnosticPage:View {
     @EnvironmentObject var s:Session
@@ -278,9 +288,7 @@ struct HistoryPage:View {
                     Text(verbatim:job.str("folder")+job.str("volume")).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     if !finished && job["storage_matches"] as? Bool == false { Text(t("reconnect")) }
-                    else if !finished && job.str("command") == "prepare" {
-                        Button(t("resume")) { s.resume = job.str("job_id"); s.page = "prepare" }
-                    } else {
+                    else {
                         Button(t("reselect")) {
                             s.clearPinned(); s.selectedGroups = []; s.returning = job
                             s.launch(["tracks","select","--selection",job.str("selection_id")]); s.page = "library"

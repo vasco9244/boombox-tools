@@ -26,7 +26,7 @@ for kind in normal fixture; do
     grep -Fq 'binary "#{appdir}/Boombox Tools.app/Contents/MacOS/boombox"' "$file"
     grep -Fq 'postflight_steps do' "$file"
     grep -Fq '"local.boombox.evaluation.prefix", "#{HOMEBREW_PREFIX}", installed_app' "$file"
-    blob=$stage/boombox-tools-evaluation-1.9.0-dev.1.zip
+    blob=$stage/boombox-tools-evaluation-1.9.1-dev.1.zip
     grep -Fq "sha256 \"$(shasum -a 256 "$blob" |cut -d' ' -f1)\"" "$file"
     ditto -xk "$blob" "$root/$kind-copy"
     restored="$root/$kind-copy/Boombox Tools.app"

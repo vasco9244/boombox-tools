@@ -4,7 +4,7 @@ import SwiftUI
     @Published var running = false; @Published var ready = false; @Published var interrupted = false
     @Published var last = Row(); @Published var progress = Row(); @Published var approval = Row(); @Published var capabilities = Row()
     @Published var command = ""; @Published var diagnostics = ""; @Published var token = ""; @Published var selection = ""; @Published var page = "library"
-    @Published var config = Row(); @Published var volumes = [Row](); @Published var groups = [Row](); @Published var tracks = [Row]()
+    @Published var config = Row(); @Published var groups = [Row](); @Published var tracks = [Row]()
     @Published var history = [Row]()
     @Published var started = Date()
     @Published var pinned = Row()
@@ -13,7 +13,10 @@ import SwiftUI
     @Published var selectedGroups = [Row]()
     @Published var marked = Set<Int>() { didSet { if oldValue != marked { invalidatePreview() } } }
     @Published var profile = "" { didSet { if profile != oldValue { invalidatePreview() } } }
-    @Published var volume = "" { didSet { if !volume.utf8.elementsEqual(oldValue.utf8) { invalidatePreview() } } }
+    @Published var loaded = false
+    var setup:Bool { loaded && config.str("output").isEmpty }
+    private var requestedAction = ""
+    private var completedAction = ""
     @Published var folder = "" { didSet { if !folder.utf8.elementsEqual(oldValue.utf8) { invalidatePreview() } } }
     private var generation = 0
     @Published private(set) var previewValid = false
@@ -22,19 +25,14 @@ import SwiftUI
         previewValid = false
     }
     func storageRemoved(_ url:URL?) {
-        let removedDisk = url == nil || url?.path == "/Volumes/"+volume
-        let removedFolder = url.map { folder == $0.path || folder.hasPrefix($0.path+"/") } ?? true
-        guard removedDisk || removedFolder else { return }
-        if removedDisk { volume = "" }
-        if removedFolder { invalidatePreview() }
-        if command == "write", running, arguments.count >= 5,
-           arguments[3] == "--volume" ? removedDisk : removedFolder { stop() }
+        guard url.map({folder == $0.path || folder.hasPrefix($0.path+"/")}) ?? true else { return }
+        invalidatePreview()
+        if command == "write", running { stop() }
     }
     @Published var source = ""
     @Published var latestGate = ""
     @Published var work = ""
     @Published var recordings = ""
-    @Published var legacy = false
     @Published var resume = ""
     @Published var trackProgress = Row()
     @Published var elapsed = 0.0
@@ -57,8 +55,10 @@ import SwiftUI
     func confirm(_ input:String) {
         let request = approval
         guard !request.isEmpty,!interrupted else { return }
-        let expected = request.str("kind") == "erase" ? request.obj("plan").obj("volume").str("volume") : "yes"
-        guard !expected.isEmpty, input.utf8.elementsEqual(expected.utf8) else { return }
+        if request.str("kind") == "choice" {
+            guard ["empty","add"].contains(input), request.obj("plan").obj(input)["allowed"] as? Bool == true else { return }
+            completedAction = input
+        } else if request.str("kind") != "record" || input != "yes" { return }
         if let waiting { paused += Date().timeIntervalSince(waiting); self.waiting = nil }
         latestGate = request.str("kind")
         approval = [:]; token = ""
@@ -70,7 +70,9 @@ import SwiftUI
         let writing = name == "write"
         let preview = writing && args.last == "--dry-run"
         if writing && !preview && !canStartWrite(args) { return }
-        let expectedVolume = writing && !preview ? last.obj("volume").str("uuid") : ""
+        let expectedPlan = writing && !preview ? last.str("plan_id") : ""
+        let replyOnce = requestedAction
+        requestedAction = ""; completedAction = ""
         invalidatePreview()
         let requestGeneration = generation
         let client = Companion()
@@ -79,7 +81,6 @@ import SwiftUI
         last = [:]; progress = [:]; approval = [:]; token = ""; diagnostics = ""
         arguments = args
         trackProgress = [:]; warnings = []; paused = 0; waiting = nil; latestGate = ""
-        if args.starts(with:["config","media"]) { volumes = []; volume = "" }
         var launchArgs = args
         if name != "--capabilities" {
             let index = launchArgs.firstIndex(of:"--") ?? launchArgs.endIndex
@@ -92,11 +93,14 @@ import SwiftUI
             switch event.str("type") {
             case "approval" where !self.interrupted:
                 let plan = event.obj("plan")
-                if writing && (!self.matchesTarget(plan, args) ||
-                    (!expectedVolume.isEmpty && plan.obj("volume").str("uuid") != expectedVolume)) {
+                if writing && (!self.matchesTarget(plan,args) || self.generation != requestGeneration) {
                     self.stop(); return
                 }
                 self.waiting = Date(); self.token = ""; self.approval = event
+                if event.str("kind") == "choice", self.latestGate.isEmpty,
+                   expectedPlan == plan.str("plan_id"), !replyOnce.isEmpty {
+                    self.confirm(replyOnce)
+                }
             case "progress":
                 self.progress = event
                 if event.str("unit") == "tracks" { self.trackProgress = event }
@@ -117,9 +121,9 @@ import SwiftUI
                 }
             }
             if writing && !preview, let row = reply,row.str("status") == "ok" {
-                let replace = args[3] == "--volume"
-                if !self.matchesTarget(row,args) || (!expectedVolume.isEmpty && row.obj("volume").str("uuid") != expectedVolume) ||
-                    self.latestGate != (replace ? "erase" : "folder") || row.num("verified") == 0 ||
+                let replace = self.completedAction == "empty"
+                if !self.matchesTarget(row,args) || self.completedAction != row.str("operation") ||
+                    self.latestGate != "choice" || row.num("verified") == 0 ||
                     row.num("verified") != row.num("selected") || row.rows().count != row.num("selected") ||
                     !row.rows().allSatisfy({ ["saved_verified","existing_verified"].contains($0.str("state")) }) ||
                     (replace && row.str("media_state") != "verified") { checked = nil }
@@ -142,12 +146,13 @@ import SwiftUI
                 case "config":
                     if self.last["configuration"] != nil {
                         self.config = self.last.obj("configuration")
-                        if self.config.obj("profiles")[self.profile] == nil { self.profile = "" }
+                        self.loaded = true
+                        self.profile = self.config.str("default_profile")
+                        self.folder = self.config.str("output")
+                        self.replaySeed = ""
                     }
                     if let path = self.last["work"] as? String { self.work = path; self.recordings = self.last.str("recordings") }
-                    if let legacy = self.last["migration_pending"] as? Bool { self.legacy = legacy }
                     if args.starts(with:["config","jobs"]) { self.jobList = self.last.rows("jobs") }
-                    if self.last["available"] != nil { self.volumes = self.last.rows("available") }
                 case "tracks":
                     if args.starts(with:["tracks","list"]) { self.groups = self.last.rows("collections") }
                     if args.starts(with:["tracks","select"]) {
@@ -158,7 +163,7 @@ import SwiftUI
                             self.replaySeed = job.str("seed")
                             self.profile = job.str("profile")
                             self.folder = job.str("folder")
-                            self.volume = ""
+                            if self.folder.isEmpty { self.folder = self.config.str("output") }
                         }
                     }
                 default: break
@@ -194,33 +199,33 @@ import SwiftUI
         launch(["tracks","select"] + selectedGroups.flatMap { ["--"+$0.str("kind")+"-id",$0.str("id")] })
     }
     func writeArguments(_ profile:String,_ path:String,replace:Bool,seed:String) -> [String] {
-        var args = ["write","--selection",selection,replace ? "--volume" : "--output",path] + positions
+        var args = ["write","--selection",selection,"--output",replace ? "" : path] + positions
         if !profile.isEmpty { args += ["--profile",profile] }
         if !seed.isEmpty { args += ["--seed",seed] }
         return args
     }
     private func matchesTarget(_ plan:Row,_ args:[String]) -> Bool {
         guard args.count >= 5, args[1] == "--selection", !args[4].isEmpty else { return false }
-        let target = args[4], dest = plan.str("destination"), disk = plan.obj("volume")
-        switch args[3] {
-        case "--output":
-            return plan.str("mode") == "folder" && dest.utf8.elementsEqual(target.utf8)
-                && (plan["volume"] == nil || plan["volume"] is NSNull) && plan["erase"] == nil
-        case "--volume":
-            guard plan.str("mode") == "replace", disk.str("volume").utf8.elementsEqual(target.utf8),
-                  dest.utf8.elementsEqual(("/Volumes/"+target).utf8) else { return false }
-            if let listed = volumes.first(where: { $0.str("volume").utf8.elementsEqual(target.utf8) }) {
-                return !listed.str("uuid").isEmpty && listed.str("uuid") == disk.str("uuid")
-            }
-            return volumes.isEmpty && !disk.str("uuid").isEmpty
-        default: return false
-        }
+        return args[3] == "--output" && plan.str("mode") == "folder" &&
+            plan.str("destination").utf8.elementsEqual(args[4].utf8) &&
+            plan["volume"] == nil && plan["erase"] == nil &&
+            plan.str("profile") == profile && plan.str("plan_id").count == 64 &&
+            plan.rows().count == plan.num("selected") && plan.num("selected") > 0 &&
+            plan.obj("add")["allowed"] is Bool && plan.obj("empty")["allowed"] is Bool
+    }
+    func chooseWrite(_ action:String) {
+        guard ["add","empty"].contains(action) else { return }
+        if approval.str("kind") == "choice" { confirm(action); return }
+        let args = writeArguments(profile,folder,replace:false,seed:last.str("seed"))
+        guard canStartWrite(args), last.obj(action)["allowed"] as? Bool == true else { return }
+        requestedAction = action
+        launch(args)
     }
     // Single predicate shared by SwiftUI and the last boundary before Process.run.
     func canStartWrite(_ args:[String]) -> Bool {
         guard previewValid, !running, !selection.isEmpty, last.str("status") == "ok",
               matchesTarget(last,args) else { return false }
-        let replace = args[3] == "--volume", target = replace ? volume : folder
+        let replace = false, target = folder
         let preview = writeArguments(profile,target,replace:replace,seed:replaySeed)+["--dry-run"]
         let live = writeArguments(profile,target,replace:replace,seed:last.str("seed"))
         func same(_ a:[String],_ b:[String]) -> Bool {
@@ -230,7 +235,7 @@ import SwiftUI
             (replaySeed.isEmpty || replaySeed == last.str("seed"))
     }
     func output(_ profile:String,_ path:String,replace:Bool,preview:Bool,seed:String = "") {
-        guard !path.isEmpty,!selection.isEmpty else { return }
+        guard !replace,!path.isEmpty,!selection.isEmpty else { return }
         let args = writeArguments(profile,path,replace:replace,seed:seed)
         launch(args + (preview ? ["--dry-run"] : []))
     }

@@ -10,7 +10,7 @@ root=$(cd "$2" && pwd -P)
 p="$root/test prefix"
 app="$root/Boombox Tools.app"
 bin="$app/Contents/MacOS"
-room="$p/Caskroom/boombox-tools-evaluation/1.9.0-dev.1"
+room="$p/Caskroom/boombox-tools-evaluation/1.9.1-dev.1"
 mkdir -p "$room" "$bin" "$p/bin" "$root"/{home,music,config,cache,other}
 cp "$src/Info.plist" "$app/Contents/"
 cp -R "$src/Resources" "$app/Contents/"

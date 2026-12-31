@@ -26,13 +26,17 @@ import AppKit
         }.defaultSize(width:1170,height:770)
         .commands {
             CommandGroup(replacing:.appSettings) {
-                Button(words("settings")) { session.page = "settings" }.keyboardShortcut(",")
+                Button(words("settings")) { session.page = "settings" }.disabled(session.running || session.setup).keyboardShortcut(",")
             }
             CommandMenu(words("workspace")) {
                 ForEach(pages.indices,id:\.self) { index in
-                    Button(words(pages[index].0)) { session.page = pages[index].0 }
+                    Button(words(pages[index].0)) { session.page = pages[index].0 }.disabled(session.running || session.setup)
                         .keyboardShortcut(KeyEquivalent(Character(String(index+1))))
                 }
+                #if EVALUATION_FIXTURES
+                Button("Save test snapshot") { captureReview(session,words) }
+                    .keyboardShortcut("s",modifiers:[.command,.shift])
+                #endif
                 Divider()
                 Button(words("cancel")) { session.stop() }.keyboardShortcut(".").disabled(!session.running)
             }
@@ -41,6 +45,14 @@ import AppKit
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate {
     weak var session:Session?
+    func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows:Bool) -> Bool {
+        guard let window = sender.windows.first(where: { $0.canBecomeMain && !($0 is NSPanel) }) else { return true }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        sender.activate(ignoringOtherApps:true)
+        window.makeKeyAndOrderFront(nil)
+        window.attachedSheet?.makeKeyAndOrderFront(nil)
+        return false
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard let session,session.running else { return .terminateNow }
@@ -52,8 +64,7 @@ import AppKit
         return .terminateLater
     }
 }
-let pages = [("library","music.note.list"),("import","square.and.arrow.down"),("prepare","waveform"),
-             ("folder","folder"),("replace","externaldrive.trianglebadge.exclamationmark"),
+let pages = [("import","square.and.arrow.down"),("library","music.note.list"),("write","externaldrive"),
              ("orphans","magnifyingglass"),("history","clock.arrow.circlepath"),("settings","gearshape")]
 struct Workspace:View {
     @EnvironmentObject var s:Session
@@ -64,7 +75,7 @@ struct Workspace:View {
             VStack(alignment:.leading,spacing:0) {
                 HStack(spacing:10) {
                     if let image = NSImage(contentsOf:Bundle.main.resourceURL!.appendingPathComponent("Mark.png")) {
-                        Image(nsImage:image).resizable().scaledToFit().frame(width:49,height:49).clipShape(RoundedRectangle(cornerRadius:11)).accessibilityHidden(true)
+                        Image(nsImage:image).resizable().scaledToFit().frame(width:49,height:49).accessibilityHidden(true)
                     }
                     VStack(alignment:.leading,spacing:4) {
                         Text(verbatim:"Boombox Tools").font(.headline)
@@ -74,7 +85,7 @@ struct Workspace:View {
                 ScrollView {
                     VStack(spacing:4) {
                         ForEach(pages.indices,id:\.self) { i in
-                            if [3,5].contains(i) { Divider().padding(.vertical,6) }
+                            if i == 3 { Divider().padding(.vertical,6) }
                             let active = s.page == pages[i].0
                             Button { s.page = pages[i].0 } label:{
                                 HStack(spacing:9) {
@@ -82,10 +93,10 @@ struct Workspace:View {
                                     Text(t(pages[i].0)).lineLimit(2).multilineTextAlignment(.leading)
                                     Spacer(minLength:0)
                                 }.padding(.vertical,9).padding(.horizontal,10)
-                                    .foregroundStyle(active ? Color.white : i == 4 ? Color.red : Color.primary)
-                                    .background(active ? (i == 4 ? Color.red : Color.accentColor) : Color.clear,in:RoundedRectangle(cornerRadius:9))
+                                    .foregroundStyle(active ? Color.white : Color.primary)
+                                    .background(active ? Color.accentColor : Color.clear,in:RoundedRectangle(cornerRadius:9))
                                     .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                            }.buttonStyle(.plain).disabled(s.running).accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }.padding(.horizontal,10)
                 }
@@ -95,12 +106,6 @@ struct Workspace:View {
                     if !s.tracks.isEmpty {
                         Text(s.tracks[0].obj("collection").str("name")).lineLimit(2).foregroundStyle(.secondary)
                     }
-                    Picker(t("language"),selection:Binding(get:{t.chosen},set:{t.choose($0)})) {
-                        Text(t("automatic")).tag("")
-                        ForEach(t.languages,id:\.self) { lang in
-                            Text(verbatim:Locale(identifier:lang).localizedString(forIdentifier:lang) ?? lang).tag(lang)
-                        }
-                    }.labelsHidden().accessibilityLabel(t("language"))
                 }.padding(16)
             }.navigationSplitViewColumnWidth(min:194,ideal:220,max:285)
         } detail: {
@@ -109,7 +114,7 @@ struct Workspace:View {
                     Text(t(s.page)).font(.largeTitle.bold())
                     Spacer()
                     if s.page != "settings" {
-                        Button { s.page = "settings" } label:{ Image(systemName:"gearshape") }.help(t("settings")).accessibilityLabel(t("settings"))
+                        Button { s.page = "settings" } label:{ Image(systemName:"gearshape") }.disabled(s.running).help(t("settings")).accessibilityLabel(t("settings"))
                     }
                 }
                 if !s.ready {
@@ -120,8 +125,7 @@ struct Workspace:View {
                     switch s.page {
                     case "library": LibraryPage()
                     case "import": ImportPage()
-                    case "prepare": PreparePage()
-                    case "folder","replace": WritePage(replace:s.page == "replace").id(s.page)
+                    case "write": WritePage()
                     case "orphans": DiagnosticPage()
                     case "history": HistoryPage()
                     default: SettingsPage()
@@ -145,7 +149,11 @@ struct Workspace:View {
             }.padding(21)
             .navigationTitle(t(s.page))
         }
-        .sheet(isPresented:Binding(get:{!s.approval.isEmpty},set:{_ in})) {
+        .disabled(s.approval.str("kind") == "choice" && s.page != "write")
+        .sheet(isPresented:Binding(get:{s.setup},set:{_ in})) {
+            DestinationSetup().interactiveDismissDisabled()
+        }
+        .sheet(isPresented:Binding(get:{s.approval.str("kind") == "record"},set:{_ in})) {
             ApprovalPage().interactiveDismissDisabled()
         }
         .sheet(isPresented:$details) {

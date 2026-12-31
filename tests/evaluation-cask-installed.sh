@@ -48,13 +48,13 @@ launch(){
     fi
 }
 launch version "$link" --version
-test "$(cat version.out)" = "boombox 1.9.0-dev $commit"
+test "$(cat version.out)" = "boombox 1.9.1-dev $commit"
 for method in link bundled;do
     exe=$link
     if [[ $method == bundled ]];then exe=$bin/boombox;fi
     launch "$method" "$exe" --capabilities
     jq -eS --arg h "$commit" '
-        if (.status=="ok" and .commit==$h and .version=="1.9.0-dev" and
+        if (.status=="ok" and .commit==$h and .version=="1.9.1-dev" and
             .internal and .tools.ffmpeg and .tools.ffprobe and .tools["yt-dlp"] and
             (.operations|sort)==["config","import","orphans","prepare","tracks","write"])
         then del(.run_id) else error("invalid capabilities") end' "$method.out" >"$method.json"

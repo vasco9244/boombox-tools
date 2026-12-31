@@ -49,7 +49,9 @@ node=$(image_entity "$card_image" "$card")
 printf '%s\t%s\t%s\t%s\n' "$card_image" "$node" "$card" "$volume" >identity.tsv
 cp images.plist mounted.plist
 cp card.plist attached.plist
-printf previous >"$card/previous.mp3"
+mkdir "$card/subfolder"
+printf keep >"$card/neighbor.pdf"
+printf previous >"$card/subfolder/previous.mp3"
 "$bin/BoomboxGUI" >gui.stdout 2>gui.stderr &
 pid=$!
 waitfor() {
@@ -70,12 +72,12 @@ jq '[{kind:"playlist",id:"10",name:"Mix",tracks:map({id,title,seconds:0.4})},
 touch listed
 waitfor waiting
 verify_card
-[[ $(cat "$card/previous.mp3") == previous ]] || exit 1
+[[ $(cat "$card/subfolder/previous.mp3") == previous ]] || exit 1
 touch authorize-image
 wait "$pid"
 pid=
 verify_card
-[[ ! -e "$card/previous.mp3" ]] || exit 1
+[[ ! -e "$card/subfolder/previous.mp3" && $(cat "$card/neighbor.pdf") == keep ]] || exit 1
 jq -se '.[-1]|.new==2 and .verified==2 and [.items[].operation]==["convert","copy"]' write.ndjson
 jq -se '.[-1]|.new==0 and .existing==2 and .verified==2' retry.ndjson
 jq -se '.[-1]|.new==2 and .verified==2 and .media_state=="verified"' replace.ndjson
@@ -84,18 +86,19 @@ for dir in out "$card"; do
 done
 for n in 0 1; do
     rel=$(jq -sr ".[-1].items[$n].relative_path" write.ndjson)
-    cmp "out/$rel" "$card/$rel"
-    shasum -a 256 "out/$rel" "$card/$rel" >>output.sha256
+    cmp "out/$rel" "$card/subfolder/$rel"
+    shasum -a 256 "out/$rel" "$card/subfolder/$rel" >>output.sha256
     ffprobe -v error -show_streams -show_format -of json "out/$rel" >"readback$n.json"
 done
 jq -se '.[-1].recording_duration_seconds==180' recPlan.ndjson
 jq -se '.[-1].recording_duration_seconds==0' reuse.ndjson
 jq -se '.[-1].recorded==1' again.ndjson
-jq -se '([.[]|select(.type=="approval")|.kind]==["record","erase"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null' record-only.ndjson
+jq -se '([.[]|select(.type=="approval")|.kind]==["choice","record","choice"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null' record-only.ndjson
 jq -se '.[-1].audio.codec=="alac"' info.ndjson
 mkdir standalone
 "$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --dry-run --format json > solo-plan.json
-"$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --format json > solo-result.json
+bash "$here/folder-client.sh" "$bin/boombox" add "$work/solo" --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone
+cp solo/result solo-result.json
 jq -S '.items' solo-plan.json > solo-items.json
 jq -sS '.[-1].items' plan.ndjson > gui-items.json
 cmp solo-items.json gui-items.json

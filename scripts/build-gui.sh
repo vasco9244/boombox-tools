@@ -19,7 +19,7 @@ bash scripts/evaluation-icon.sh "$source_png" "$out/art"
 bash scripts/build-evaluation.sh "$out/tools" "${@:3}"
 commit=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then commit=$commit-dirty; fi
-[[ $("$out/tools/bin/boombox" --version) == "boombox 1.9.0-dev $commit" ]]
+[[ $("$out/tools/bin/boombox" --version) == "boombox 1.9.1-dev $commit" ]]
 app="$out/Boombox Tools.app"
 res="$app/Contents/Resources"
 bin="$app/Contents/MacOS"
@@ -32,7 +32,7 @@ cat >> "$app/Contents/Info.plist" <<INFO
 <key>CFBundleExecutable</key><string>BoomboxGUI</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.9.0</string>
+<key>CFBundleShortVersionString</key><string>1.9.1</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>ja</string></array>
 <key>LSMinimumSystemVersion</key><string>27.3.1</string>

@@ -7,7 +7,7 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key:String = "items") -> [Row] { self[key] as? [Row] ?? [] }
     func obj(_ key:String) -> Row { self[key] as? Row ?? [:] }
 }
-let edition = "1.9.0-dev"
+let edition = "1.9.1-dev"
 #if EVALUATION_FIXTURES
 let synthetic = true
 #else
@@ -79,20 +79,22 @@ struct StreamCheck {
         let kind = event.str("type")
         if command == "--capabilities" {
             guard kind == "result",event["fixtures"] as? Bool == synthetic,
-                  event.num("approval_events") == 1, event["full_replace"] as? Bool == true,
+                  event.num("approval_events") == 1, event["folder_actions"] as? [String] == ["add","empty","cancel"],
                   event["recording"] as? Bool == true, (event["formats"] as? [String])?.contains("events") == true,
                   Set(event["operations"] as? [String] ?? []) == ["config","import","prepare","write","tracks","orphans"] else { throw Invalid.stream }
         } else if (kind == "start") != (count == 0) { throw Invalid.stream }
         switch kind {
         case "approval":
             let gate = event.str("kind"), plan = event.obj("plan")
-            guard UUID(uuidString:event.str("request_id")) != nil,
-                  !plan.rows().isEmpty, gates.insert(gate).inserted,
-                  gates.isDisjoint(with:["folder","erase"]) && gate == "record" && ["prepare","write"].contains(command) ||
-                  command == "write" && ((gate == "folder" && plan.str("mode") == "folder" && !gates.contains("erase")) ||
-                  (gate == "erase" && plan.str("mode") == "replace" && !gates.contains("folder") &&
-                   !plan.obj("volume").str("volume").isEmpty && plan.num("required_bytes") > 0 &&
-                   plan["erase"] is [String] && plan.rows().count == plan.num("selected"))) else { throw Invalid.stream }
+            guard UUID(uuidString:event.str("request_id")) != nil, !plan.rows().isEmpty,
+                  gates.insert(event.str("request_id")).inserted else { throw Invalid.stream }
+            if gate == "record" {
+                guard ["prepare","write"].contains(command),gates.insert("record").inserted else { throw Invalid.stream }
+            } else {
+                guard command == "write",gate == "choice",plan.str("mode") == "folder",
+                      plan.rows().count == plan.num("selected"),!plan.str("plan_id").isEmpty,
+                      gates.insert("choice."+plan.str("plan_id")).inserted else { throw Invalid.stream }
+            }
         case "result": result = event
         case "progress":
             guard let n = event["completed"] as? Double, n >= 0, event["total"] is NSNull || (event["total"] as? Double ?? -1) >= n else { throw Invalid.stream }

@@ -14,10 +14,7 @@ struct Metrics:View {
                     metric(t("existing"),"\(row.num("existing"))")
                     metric(t("verified"),"\(row.num("verified"))")
                 } else {
-                    ForEach(["reuse","review","unavailable"],id:\.self) { key in
-                        let count = row.rows().filter { $0.str("action") == key }.count
-                        if count != 0 { metric(t(key),"\(count)") }
-                    }
+                    if let n = row["reuse_count"] as? Int { metric(t("reuse"),String(n)) }
                 }
             } else if row.str("command") == "import" {
                 Text(t(row.str("input_kind"))).bold()
@@ -170,6 +167,13 @@ struct ResultView:View {
                 Text(verbatim:row.str("reason")+"  "+row.str("message")).lineLimit(3).textSelection(.enabled)
             }
             if row["media_state"] != nil { Text(t(row.str("media_state"))).fontWeight(.medium) }
+            if row["deleted"] != nil {
+                HStack {
+                    ForEach(["deleted","written","verified","unconfirmed"],id:\.self) { key in
+                        Text(t(key == "unconfirmed" ? "unverified" : key)+" "+String(row.num(key)))
+                    }
+                }
+            }
             if row["sample"] != nil { Text(verbatim:row.str("sample")).textSelection(.enabled) }
             if !row.rows().isEmpty { Metrics(row:row) }
             if row["estimated_bytes"] != nil && row["required_bytes"] == nil {
@@ -198,40 +202,15 @@ struct ApprovalPage:View {
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
     var body:some View {
-        let request = s.approval, plan = request.obj("plan"), kind = request.str("kind")
-        let disk = plan.obj("volume"), label = disk.str("volume")
-        let entries = plan["erase"] as? [String] ?? []
+        let plan = s.approval.obj("plan")
         VStack(alignment:.leading,spacing:12) {
-            Label(t.safe("confirm."+kind),systemImage:kind=="erase" ? "exclamationmark.triangle.fill":"checkmark.circle")
-                .foregroundStyle(kind=="erase" ? Color.red : Color.primary).font(.title.bold())
-            if kind == "record" {
-                Text(t.safe("recordHint"))
-            }
-            if kind == "erase" {
-                Text(t.safe("eraseWarning")).fontWeight(.semibold)
-                Text(verbatim:plan.str("profile")+"   /   "+label+"   ·   "+bytesText(disk["capacity"])+"   ·   "+disk.str("uuid"))
-                Text(t.safe("eraseCount")+" \(entries.count)   ·   "+t.safe("capacityNeed")+" "+bytesText(plan["required_bytes"]))
-                DisclosureGroup(t.safe("entries")) {
-                    ScrollView { LazyVStack(alignment:.leading) {
-                        ForEach(entries,id:\.self) { Text(verbatim:$0).textSelection(.enabled) }
-                    }}.frame(maxHeight:85)
-                }
-            }
+            Label(t.safe("confirm.record"),systemImage:"waveform").font(.title.bold())
+            Text(t.safe("recordHint"))
             ResultView(row:plan)
-            if kind == "erase" {
-                Text(t.safe("typeVolume")).fontWeight(.semibold)
-                HStack { Text(verbatim:label).font(.title3.monospaced().bold()); TextField("",text:$s.token).accessibilityLabel(t.safe("typeVolume")).autocorrectionDisabled() }
-            }
             HStack {
                 Button(t.safe("cancel")) { s.stop() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if kind == "erase" {
-                    Button(t.safe("execute.erase"),role:.destructive) { s.confirm(s.token) }
-                        .buttonStyle(.borderedProminent).tint(.red)
-                        .disabled(label.isEmpty || !s.token.utf8.elementsEqual(label.utf8))
-                } else {
-                    Button(t.safe("execute."+kind)) { s.confirm("yes") }.buttonStyle(.borderedProminent)
-                }
+                Button(t.safe("execute.record")) { s.confirm("yes") }.buttonStyle(.borderedProminent)
             }
         }.frame(width:790,height:565).padding(24)
     }

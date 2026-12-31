@@ -1,5 +1,48 @@
 #if EVALUATION_FIXTURES
 import SwiftUI
+// In a manually operated synthetic session save only the application's own view.
+@MainActor func captureReview(_ session:Session,_ words:Words) {
+    guard let dir = ProcessInfo.processInfo.environment["BOOMBOX_FIXTURE"],
+          dir.hasSuffix("/music"), let window = NSApp.mainWindow,
+          let view = window.contentView, let png = windowImage(window,view) else { NSSound.beep(); return }
+    let root = URL(fileURLWithPath:dir).deletingLastPathComponent()
+    guard (try? String(contentsOf:root.appendingPathComponent(".synthetic"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)) == revision else { return }
+    let key = String(Int(Date().timeIntervalSince1970*1000))+"-"+session.page
+    let info:Row = ["page":session.page,"language":words.chosen,"commit":revision,"version":edition,
+        "command":session.arguments,"result":session.last,"capabilities":session.capabilities,
+        "prompt":session.approval.str("kind"),"plan":session.approval.obj("plan")]
+    do {
+        let data = try JSONSerialization.data(withJSONObject:info,options:.sortedKeys)
+        try data.write(to:root.appendingPathComponent(key+".json"),options:.withoutOverwriting)
+        try png.write(to:root.appendingPathComponent(key+".png"),options:.withoutOverwriting)
+    } catch { NSSound.beep() }
+}
+
+@MainActor private func windowImage(_ window:NSWindow,_ view:NSView) -> Data? {
+    let target = window.attachedSheet?.contentView ?? view
+    target.layoutSubtreeIfNeeded()
+    target.displayIfNeeded()
+    guard let image = target.bitmapImageRepForCachingDisplay(in:target.bounds) else { return nil }
+    target.cacheDisplay(in:target.bounds,to:image)
+    // Capture only this window. Layer rendering covers SwiftUI, the
+    // AppKit cache adds native text fields and visual effect views.
+    do {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:image.pixelsWide,pixelsHigh:image.pixelsHigh,
+            bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+        let ctx = NSGraphicsContext(bitmapImageRep:bitmap)!.cgContext
+        target.effectiveAppearance.performAsCurrentDrawingAppearance {
+            ctx.setFillColor(NSColor.windowBackgroundColor.cgColor)
+        }
+        ctx.fill(CGRect(x:0,y:0,width:image.pixelsWide,height:image.pixelsHigh))
+        ctx.saveGState()
+        ctx.translateBy(x:0,y:CGFloat(image.pixelsHigh))
+        ctx.scaleBy(x:CGFloat(image.pixelsWide)/target.bounds.width,y: -CGFloat(image.pixelsHigh)/target.bounds.height)
+        target.layer?.render(in:ctx)
+        ctx.restoreGState()
+        if let cg = image.cgImage { ctx.draw(cg,in:CGRect(x:0,y:0,width:image.pixelsWide,height:image.pixelsHigh)) }
+        return bitmap.representation(using:.png,properties:[:])
+    }
+}
 @MainActor func drive(_ s:Session,_ root:String,_ words:Words) async {
     let env = ProcessInfo.processInfo.environment
     guard root.hasPrefix("/"), env["BOOMBOX_FIXTURE"] == root+"/music",
@@ -25,29 +68,7 @@ import SwiftUI
         window.setContentSize(narrow ? NSSize(width:960,height:640) : NSSize(width:1170,height:770))
         window.makeKeyAndOrderFront(nil)
         try? await Task.sleep(nanoseconds:420_000_000)
-        let target = window.attachedSheet?.contentView ?? view
-        target.layoutSubtreeIfNeeded()
-        target.displayIfNeeded()
-        guard let image = target.bitmapImageRepForCachingDisplay(in:target.bounds) else { exit(102) }
-        target.cacheDisplay(in:target.bounds,to:image)
-        // Capture only this window. Layer rendering covers SwiftUI, the
-        // AppKit cache adds native text fields and visual effect views.
-        do {
-            let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:image.pixelsWide,pixelsHigh:image.pixelsHigh,
-                bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
-            let ctx = NSGraphicsContext(bitmapImageRep:bitmap)!.cgContext
-            target.effectiveAppearance.performAsCurrentDrawingAppearance {
-                ctx.setFillColor(NSColor.windowBackgroundColor.cgColor)
-            }
-            ctx.fill(CGRect(x:0,y:0,width:image.pixelsWide,height:image.pixelsHigh))
-            ctx.saveGState()
-            ctx.translateBy(x:0,y:CGFloat(image.pixelsHigh))
-            ctx.scaleBy(x:CGFloat(image.pixelsWide)/target.bounds.width,y: -CGFloat(image.pixelsHigh)/target.bounds.height)
-            target.layer?.render(in:ctx)
-            ctx.restoreGState()
-            if let cg = image.cgImage { ctx.draw(cg,in:CGRect(x:0,y:0,width:image.pixelsWide,height:image.pixelsHigh)) }
-            save(name+"-"+lang+".png",bitmap.representation(using:.png,properties:[:])!)
-        }
+        if let data = windowImage(window,view) { save(name+"-"+lang+".png",data) } else { exit(102) }
     }
     @MainActor func run(_ name:String,_ expected:Int32 = 0,_ action:()->Void) async {
         var log = Data()
@@ -62,23 +83,20 @@ import SwiftUI
         while s.busy {
             if !s.approval.isEmpty {
                 if name == "cancel" { s.stop() }
-                else if name == "record-only" && s.approval.str("kind") == "erase" {
-                    // An explicit recording answer is not valid at an erase challenge.
-                    s.pipe?.answer(s.approval,"yes")
-                }
-                else if s.approval.str("kind") == "erase" {
-                    let id = s.approval.str("request_id")
-                    for bad in ["","Test",volume.lowercased()] {
+                else if s.approval.str("kind") == "choice" {
+                    let request = s.approval
+                    for bad in ["","yes",volume] {
                         s.confirm(bad)
-                        precondition(s.approval.str("request_id") == id)
+                        precondition(s.approval.str("request_id") == request.str("request_id"))
                     }
-                    s.token = volume
-                    await shot("erase","ja")
-                    await shot("erase","en",true)
-                    precondition(s.approval.str("request_id") == id)
-                    save("waiting",Data())
-                    await waitFor("authorize-image")
-                    s.confirm(volume)
+                    if name == "replace" {
+                        await shot("erase","ja"); await shot("erase","en",true)
+                        save("waiting",Data()); await waitFor("authorize-image")
+                        s.confirm("empty")
+                    } else if name == "record-only" {
+                        if s.latestGate == "record" { s.pipe?.answer(request,"yes") }
+                        else { s.confirm("empty") }
+                    } else { s.confirm("add") }
                 } else {
                     if name == "record" { await shot("approval","en") }
                     s.confirm("yes")
@@ -94,14 +112,15 @@ import SwiftUI
     await run("boot") { s.boot() }
     if let icon = NSApp.applicationIconImage?.tiffRepresentation { save("app-icon.tiff",icon) }
     if let icon = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath).tiffRepresentation { save("workspace-icon.tiff",icon) }
-    precondition(s.volume.isEmpty && s.folder.isEmpty && s.capabilities.obj("tools")["ffmpeg"] as? Bool == true)
+    precondition(s.folder.isEmpty && s.capabilities.obj("tools")["ffmpeg"] as? Bool == true)
     s.page = "import"; s.source = root+"/input"
     s.output("Test","",replace:false,preview:false)
-    precondition(!s.busy && s.volume.isEmpty)
+    precondition(!s.busy && s.folder.isEmpty)
     await run("empty-jobs") { s.launch(["config","jobs"]) }
     precondition(s.last["jobs"] is [Row] && s.jobList.isEmpty)
     precondition(!FileManager.default.fileExists(atPath:root+"/config/boombox-tools/config.json"))
-    await run("profile") { s.launch(["config","profile","Test",#"{"formats":["mp3"],"max_bitrate":192}"#]) }
+    await run("initial-output") { s.launch(["config","output",root+"/out"]) }
+    await run("profile") { s.launch(["config","profile","Test",#"{"formats":["mp3"]}"#]) }
     await run("preview") { s.launch(["import","--dry-run","--",root+"/input"]) }
     await shot("import","ja")
     await shot("import","en",true)
@@ -114,21 +133,19 @@ import SwiftUI
     s.selectedGroups = s.groups.filter { $0.str("id") == "10" }
     await shot("library","ja")
     await shot("library","en",true,true)
-    s.page = "folder"; s.profile = "Test"; s.folder = root+"/out"
+    s.page = "write"; s.profile = "Test"; s.folder = root+"/out"
     for name in ["plan","write","retry"] {
         if name=="retry" { await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
         await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true) }
     }
-    s.page = "prepare"
+    s.page = "library"
     await run("prepare") { s.launch(["prepare","--selection",s.selection]) }
     if !volume.isEmpty {
-        s.page = "replace"
-        await run("media") { s.launch(["config","media"]) }
-        precondition(s.volume.isEmpty && s.volumes.count == 1)
-        s.volume = volume
-        await run("replace-preview") { s.output("Test",volume,replace:true,preview:true) }
-        await run("replace") { s.output("Test",volume,replace:true,preview:false) }
+        s.page = "write"
+        s.folder = "/Volumes/"+volume+"/subfolder"
+        await run("replace-preview") { s.output("Test",s.folder,replace:false,preview:true) }
+        await run("replace") { s.output("Test",s.folder,replace:false,preview:false) }
     }
     s.page = "settings"
     await run("settings") { s.launch(["config","show"]) }
@@ -143,14 +160,14 @@ import SwiftUI
     words.reload(); words.choose("fr")
     precondition(words.count(2) == "Titres 2" && words("settings") == "Réglages" && words("import") == "Import to Music")
     await shot("partial","fr")
-    try! Data(#"{"settings":"Options","tracks.one":"{bad}","tracks.other":"{count}","execute.erase":"Ignore"}"#.utf8).write(to:fr)
+    try! Data(#"{"settings":"Options","tracks.one":"{bad}","tracks.other":"{count}","empty":"Ignore"}"#.utf8).write(to:fr)
     words.reload()
-    precondition(words("settings") == "Options" && words.count(2) == "2 tracks" && !words.issues.isEmpty && words.safe("execute.erase") == "Erase and write")
+    precondition(words("settings") == "Options" && words.count(2) == "2 tracks" && !words.issues.isEmpty && words.safe("empty") == "Empty folder and write")
     try! FileManager.default.removeItem(at:fr)
     words.reload()
     precondition(!words.languages.contains("fr") && s.last.str("run_id")==last)
     save("reload.pass",Data("fr / partial / fallback / edit / protected label / remove / same run".utf8))
-    s.page = "prepare"
+    s.page = "library"
     await run("recSelect") { s.launch(["tracks","select","--playlist-id","20"]) }
     await run("sample-plan") { s.launch(["prepare","--selection",s.selection,"--items","1","--test","5","--dry-run"]) }
     precondition(s.last.num("recording_duration_seconds")==5)
@@ -163,10 +180,10 @@ import SwiftUI
     await run("reuse") { s.launch(["prepare","--selection",s.selection,"--dry-run"]) }
     await shot("prepare","en",true)
     await run("again") { s.launch(["prepare","--selection",s.selection,"--items","1","--rerecord"]) }
-    s.page = "replace"
+    s.page = "write"
     await run("record-select") { s.launch(["tracks","select","--playlist-id","21"]) }
-    await run("record-plan") { s.output("Test",volume,replace:true,preview:true) }
-    await run("record-only",130) { s.output("Test",volume,replace:true,preview:false) }
+    await run("record-plan") { s.output("Test",s.folder,replace:false,preview:true) }
+    await run("record-only",130) { s.output("Test",s.folder,replace:false,preview:false) }
     await run("unconfirmed") { s.launch(["config","jobs"]) }
     precondition(s.jobList.contains { $0.str("command") == "write" && $0["finished"] as? Bool == false })
     s.page = "orphans"
@@ -186,7 +203,7 @@ import SwiftUI
         await run("mixed") { s.launch(["tracks","select","--playlist-id","30"]) }
         s.selectedGroups = s.groups.filter { $0.str("id")=="30" }
         await shot("mixed","ja",true,true)
-        s.page = "folder"; s.folder = root+"/large"
+        s.page = "write"; s.folder = root+"/large"
         for name in ["scale","scale-retry"] {
             await run(name+"-preview") { s.output("Test",s.folder,replace:false,preview:true) }
             await run(name) { s.output("Test",s.folder,replace:false,preview:false) }
