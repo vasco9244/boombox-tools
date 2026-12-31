@@ -7,21 +7,17 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key:String = "items") -> [Row] { self[key] as? [Row] ?? [] }
     func obj(_ key:String) -> Row { self[key] as? Row ?? [:] }
 }
-// Compare the CLI's spelling with Foundation's normalization of the request.
-// Never accept an arbitrary alias just because its referent happens to match.
+// Check the reply against the request. Only the CLI can bind a preview
+// to a live directory and revalidate it through the write.
 func matchesWriteTarget(_ plan:Row, requested:String, profile:String) -> Bool {
     guard requested.hasPrefix("/"), !requested.utf8.contains(0),
           !requested.split(separator:"/").contains(".."),
           plan.str("mode") == "folder", plan["volume"] == nil, plan["erase"] == nil,
           plan.str("profile").utf8.elementsEqual(profile.utf8) else { return false }
-    let url = URL(fileURLWithPath:requested,isDirectory:true)
-    let path = url.standardizedFileURL.path
-    var st = stat()
-    return path.utf8.elementsEqual(plan.str("destination").utf8) &&
-        path.utf8.elementsEqual(url.resolvingSymlinksInPath().standardizedFileURL.path.utf8) &&
-        lstat(requested,&st) == 0 && st.st_mode & S_IFMT == S_IFDIR &&
-        plan.str("destination_device") == String(st.st_dev) &&
-        plan.str("destination_inode") == String(st.st_ino)
+    return plan.str("requested_destination").utf8.elementsEqual(requested.utf8) &&
+        plan.str("destination").utf8.elementsEqual(URL(fileURLWithPath:requested,isDirectory:true).standardizedFileURL.path.utf8) &&
+        Int32(plan.str("destination_device")) != nil &&
+        (UInt64(plan.str("destination_inode")) ?? 0) > 0
 }
 
 // One immutable request per presentation. A separate sheet flag can capture
@@ -123,7 +119,8 @@ struct StreamCheck {
             } else {
                 guard command == "write",gate == "choice",plan.str("mode") == "folder",
                       plan.rows().count == plan.num("selected"),!plan.str("plan_id").isEmpty,
-                      gates.insert("choice."+plan.str("plan_id")).inserted else { throw Invalid.stream }
+                      plan["choice_required"] as? Bool == true, !gates.contains("record"),
+                      gates.insert("choice").inserted else { throw Invalid.stream }
             }
         case "result": result = event
         case "progress":

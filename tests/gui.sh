@@ -94,7 +94,7 @@ done
 jq -se '.[-1].recording_duration_seconds==180' recPlan.ndjson
 jq -se '.[-1].recording_duration_seconds==0' reuse.ndjson
 jq -se '.[-1].recorded==1' again.ndjson
-jq -se '([.[]|select(.type=="approval")|.kind]==["choice","record","choice"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null' record-only.ndjson
+jq -se '([.[]|select(.type=="approval")|.kind]==["choice","record"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null and .[-1].deleted==0 and .[-1].written==0' record-only.ndjson
 jq -se '.[-1].audio.codec=="alac"' info.ndjson
 mkdir standalone
 "$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --dry-run --format json > solo-plan.json

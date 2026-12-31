@@ -12,24 +12,23 @@ let revision = "0123456789abcdef0123456789abcdef01234567"
             try fm.createDirectory(at:folder,withIntermediateDirectories:false)
             var st = stat()
             precondition(lstat(folder.path,&st) == 0)
-            let plan:Row = ["destination":folder.standardizedFileURL.path,"mode":"folder","profile":"QA",
+            let plan:Row = ["requested_destination":folder.path,"destination":folder.standardizedFileURL.path,"mode":"folder","profile":"QA",
                             "destination_device":String(st.st_dev),"destination_inode":String(st.st_ino)]
             func check(_ row:Row,_ path:String) -> Bool { matchesWriteTarget(row,requested:path,profile:"QA") }
-            precondition(check(plan,folder.path) && check(plan,folder.standardizedFileURL.path))
+            var standardized = plan
+            standardized["requested_destination"] = folder.standardizedFileURL.path
+            precondition(check(plan,folder.path) && check(standardized,folder.standardizedFileURL.path))
             for (key,value) in ["mode":"volume","destination":target.path,"profile":"other","destination_inode":"0","volume":"x","erase":"yes"] {
                 var wrong = plan; wrong[key] = value
                 precondition(!check(wrong,folder.path))
             }
-            let moved = folder.appendingPathExtension("saved")
-            try fm.moveItem(at:folder,to:moved)
-            precondition(!check(plan,folder.path))
-            try fm.createSymbolicLink(at:folder,withDestinationURL:moved)
-            precondition(!check(plan,folder.path))
-            try fm.removeItem(at:folder)
-            try fm.createDirectory(at:folder,withIntermediateDirectories:false)
-            precondition(!check(plan,folder.path))
+            var unrelated = plan
+            unrelated["requested_destination"] = target.path
+            precondition(!check(unrelated,folder.path))
+            // Physical replacement, disconnect and symlink checks are run
+            // against the live CLI by evaluation-scope and evaluation-folders.
         }
-        print("PASS #75 #100 normalized spelling, mismatch, disconnect, link and replacement")
+        print("PASS #75 #100 echoed request, normalized spelling, mode, profile, malformed identity")
         let profiles:Row = ["First":["formats":["mp3"],"preferred":"mp3","layout":"flat","order":"descending"] as Row,
                             "Other":["formats":["aac","flac"],"preferred":"aac"] as Row]
         let edit = ProfileRequest(name:"First",profiles:profiles)!

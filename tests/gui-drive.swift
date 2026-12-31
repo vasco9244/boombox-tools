@@ -100,7 +100,7 @@ import SwiftUI
         guard s.busy else { exit(93) }
         while s.busy {
             if !s.approval.isEmpty {
-                if name == "cancel" { s.stop() }
+                if name == "cancel" || (name == "record-only" && s.approval.str("kind") == "record") { s.stop() }
                 else if s.approval.str("kind") == "choice" {
                     let request = s.approval
                     for bad in ["","yes",volume] {
@@ -112,8 +112,7 @@ import SwiftUI
                         save("waiting",Data()); await waitFor("authorize-image")
                         s.confirm("empty")
                     } else if name == "record-only" {
-                        if s.latestGate == "record" { s.pipe?.answer(request,"yes") }
-                        else { s.confirm("empty") }
+                        s.confirm("empty")
                     } else { s.confirm("add") }
                 } else {
                     if name == "record" { await shot("approval","en") }
@@ -248,8 +247,10 @@ import SwiftUI
     await run("record-select") { s.launch(["tracks","select","--playlist-id","21"]) }
     await run("record-plan") { s.output("Test",s.folder,replace:false,preview:true) }
     await run("record-only",130) { s.output("Test",s.folder,replace:false,preview:false) }
+    let cancelled = s.last.str("run_id")
+    precondition(!cancelled.isEmpty && s.last.num("deleted") == 0 && s.last.num("written") == 0)
     await run("unconfirmed") { s.launch(["config","jobs"]) }
-    precondition(s.jobList.contains { $0.str("command") == "write" && $0["finished"] as? Bool == false })
+    precondition(!s.jobList.contains { $0.str("job_id") == cancelled && $0.num("confirmed") > 0 })
     s.page = "orphans"
     await run("orphans") { s.launch(["orphans","--",root+"/music"]) }
     await shot("diagnosis","ja")

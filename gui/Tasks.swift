@@ -199,7 +199,7 @@ struct WritePlan:View {
     let plan:Row
     func n(_ row:Row,_ key:String) -> String { (row[key] as? Int).map(String.init) ?? t("unknown") }
     var body:some View {
-        let add = plan.obj("add"), empty = plan.obj("empty")
+        let add = plan.obj("add"), choice = plan["choice_required"] as? Bool == true
         let pending = s.approval.str("kind") == "choice"
         let can = pending || s.canStartWrite(s.writeArguments(s.profile,s.folder,replace:false,seed:plan.str("seed")))
         ScrollView {
@@ -212,23 +212,20 @@ struct WritePlan:View {
                     Spacer()
                     Text(t("layout."+plan.str("layout"))+" · "+t(plan.str("order")))
                 }.font(.headline)
-                if !plan.obj("managed").isEmpty {
-                    Text(t.safe("appleDouble")).font(.callout).fixedSize(horizontal:false,vertical:true)
+                if choice {
+                    Text(t.safe("eraseQuestion")).font(.headline).fixedSize(horizontal:false,vertical:true)
                 }
-                ForEach(["add","empty"],id:\.self) { key in
+                ForEach(choice ? ["add","empty"] : ["add"],id:\.self) { key in
                     let option = plan.obj(key), erase = key == "empty"
                     HStack(spacing:16) {
                         VStack(alignment:.leading,spacing:5) {
                             Text(t.safe(erase ? "removeInside":"keepInside")).fontWeight(.medium)
-                            if erase {
-                                Text(t.safe("deleteCount")+"  "+t("audioFiles")+" "+n(empty,"music")+" · "+t("otherFiles")+" "+n(empty,"other")+" · "+t("folders")+" "+n(empty,"folders"))
-                            } else { Text(t("verified")+" "+n(add,"existing")) }
-                            if !empty.str("details").isEmpty { Text(verbatim:empty.str("details")).font(.callout) }
+                            if !erase { Text(t("verified")+" "+n(add,"existing")) }
                             Text(t(erase ? "writeTotal":"new")+" "+n(option,"new")+" · "+t("convert")+" "+n(option,"conversions"))
                             if !option.str("reason").isEmpty { Text(t.reason(option.str("reason"))).foregroundStyle(.orange) }
                         }
                         Spacer()
-                        Button(t.safe(key),role:erase ? .destructive:nil) { s.chooseWrite(key) }
+                        Button(t.safe(choice ? key : "startWrite"),role:erase ? .destructive:nil) { s.chooseWrite(key) }
                             .buttonStyle(.borderedProminent).tint(erase ? .red:.accentColor)
                             .disabled(!can || option["allowed"] as? Bool != true)
                     }.padding(12).background(.quaternary.opacity(0.45),in:RoundedRectangle(cornerRadius:12))
@@ -253,11 +250,6 @@ struct WritePlan:View {
                             }
                         }
                     }.padding(.top,8)
-                }
-                DisclosureGroup(t.safe("entries")) {
-                    LazyVStack(alignment:.leading) {
-                        ForEach(plan["paths_to_remove"] as? [String] ?? [],id:\.self) { Text(verbatim:$0).textSelection(.enabled) }
-                    }
                 }
             }.padding(.trailing,8)
         }

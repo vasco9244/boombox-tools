@@ -143,13 +143,15 @@ import SwiftUI
             let live = ["write","prepare"].contains(name) && !args.contains("--dry-run")
             launchArgs.insert(contentsOf:live ? ["--events","--approval-events"] : ["--events"],at:index)
         }
+        if writing && !preview { launchArgs += ["--plan-id",expectedPlan] }
         client.run(launchArgs,onEvent:{ [weak self] event in
             guard let self,self.pipe === client else { return }
             self.eventObserver?(event)
             switch event.str("type") {
             case "approval" where !self.interrupted:
                 let plan = event.obj("plan")
-                if writing && (!self.matchesTarget(plan,args) || self.generation != requestGeneration) {
+                if writing && (!self.matchesTarget(plan,args) || self.generation != requestGeneration ||
+                    expectedPlan != plan.str("plan_id")) {
                     self.stop(userInitiated:false); return
                 }
                 self.waiting = Date(); self.token = ""; self.approval = event
@@ -177,12 +179,13 @@ import SwiftUI
                 }
             }
             if writing && !preview, let row = reply,row.str("status") == "ok" {
-                let replace = self.completedAction == "empty"
-                if !self.matchesTarget(row,args) || self.completedAction != row.str("operation") ||
-                    self.latestGate != "choice" || row.num("verified") == 0 ||
+                let action = row["choice_required"] as? Bool == false ? "add" : self.completedAction
+                if !self.matchesTarget(row,args) || expectedPlan != row.str("plan_id") ||
+                    action.isEmpty || action != row.str("operation") || row.num("verified") == 0 ||
                     row.num("verified") != row.num("selected") || row.rows().count != row.num("selected") ||
                     !row.rows().allSatisfy({ ["saved_verified","existing_verified"].contains($0.str("state")) }) ||
-                    (replace && row.str("media_state") != "verified") { checked = nil }
+                    (action == "empty" && row.str("media_state") != "verified") ||
+                    (action == "add" && row.num("deleted") != 0) { checked = nil }
             }
             if name == "tracks", args.starts(with:["tracks","select"]), let row=reply, row.str("status")=="ok" {
                 let indices = row.rows().map { $0.num("ordinal") }
@@ -271,7 +274,9 @@ import SwiftUI
     private func matchesTarget(_ plan:Row,_ args:[String]) -> Bool {
         guard args.count >= 5, args[1] == "--selection", !args[4].isEmpty else { return false }
         return args[3] == "--output" && matchesWriteTarget(plan,requested:args[4],profile:profile) &&
-            plan.str("plan_id").count == 64 &&
+            plan.str("plan_id").utf8.count == 64 && plan.str("plan_id").allSatisfy(\.isHexDigit) &&
+            plan["choice_required"] is Bool && (plan["choice_required"] as? Bool == true ||
+                plan.obj("empty")["allowed"] as? Bool == false) &&
             plan.rows().count == plan.num("selected") && plan.num("selected") > 0 &&
             plan.obj("add")["allowed"] is Bool && plan.obj("empty")["allowed"] is Bool
     }
