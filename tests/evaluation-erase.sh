@@ -77,6 +77,13 @@ for phase in waiting staging;do
     if [[ $dest == /Volumes/* && $kind == unreadable ]];then
       echo "$id unsupported on exFAT";continue
     fi
+    # exFAT may create a real ._sub when creating the synthetic subfolder.
+    # Count that exact entry only after verifying its AppleDouble signature.
+    auxiliary=1
+    if [[ $kind == nested && -f "$out/._sub" ]];then
+        [[ $(od -An -tx1 -N4 "$out/._sub" | tr -d ' ') == 00051607 ]]
+        auxiliary=2
+    fi
     unset BB_TEST_INTERRUPT_ERASE BB_AT_STAGE BB_BEFORE_REPLY
     if [[ $kind == interrupt ]];then export BB_TEST_INTERRUPT_ERASE=1;fi
     if [[ $phase == waiting ]];then export BB_BEFORE_REPLY="$root/mutate";else export BB_AT_STAGE="$root/mutate";fi
@@ -88,11 +95,29 @@ for phase in waiting staging;do
     pass=0
     case $kind in
     control|data|create|vanish|nested)
-       count=1; dirs=0
-       if [[ $kind == create || $kind == nested ]];then count=2;fi
-       if [[ $kind == vanish ]];then count=0;fi
+       # Independent comparison against the inventory taken by the hook, after
+       # mutation and before the CLI resumes. All other entries are user data.
+       awk '{print substr($2,3)}' "$log/expected" | grep -E '^(\._(keep\.pdf|sub|extra)|sub/\._note)
+    interrupt) [[ $rc == 1 ]] && jq -e '.reason=="output.changed" and .deleted==1 and .written==0 and .verified==0 and .unconfirmed==3' "$log/result" >/dev/null && pass=1;;
+    *) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
+    esac
+    if [[ $pass == 1 && ( $kind == same || $kind == user ) ]];then
+        "$b" write Mix --output "$out" --dry-run --format json >"$log/replan"
+        jq -se '.[0].plan_id != .[1].plan_id and .[0].managed.AppleDouble==1 and .[1].managed.AppleDouble==1' "$log/result" "$log/replan" >/dev/null || pass=0
+    fi
+    jq -r --arg k "$id" --arg rc "$rc" --arg pass "$pass" '[$k,$rc,.reason//"-",.deleted//0,.written//0,.verified//0,$pass]|@tsv' "$log/result"
+    if [[ $pass != 1 ]];then bad=$((bad+1));fi
+    if [[ $kind == unreadable ]];then chmod 600 "$out/keep.pdf";fi
+ done
+done
+echo "failures=$bad"
+test "$bad" = 0
+ | LC_ALL=C sort >"$log/aux" || [[ $kind == vanish ]]
+       jq -r '.managed_deleted_paths[]' "$log/result" | LC_ALL=C sort >"$log/removed"
+       dirs=0
        if [[ $kind == nested ]];then dirs=1;fi
-       [[ $rc == 0 ]] && jq -e --argjson n "$count" --argjson d "$dirs" '.verified==3 and .deleted==2+$d and (.managed_deleted_paths|length)==$n and .managed.AppleDouble==1 and (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/result" >/dev/null && pass=1;;
+       [[ $rc == 0 ]] && cmp -s "$log/aux" "$log/removed" &&
+         jq -e --argjson n "$auxiliary" --argjson d "$dirs" '.verified==3 and .deleted==2+$d and .managed.AppleDouble==$n and (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/result" >/dev/null && pass=1;;
     interrupt) [[ $rc == 1 ]] && jq -e '.reason=="output.changed" and .deleted==1 and .written==0 and .verified==0 and .unconfirmed==3' "$log/result" >/dev/null && pass=1;;
     *) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
     esac
