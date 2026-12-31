@@ -34,7 +34,7 @@ enum Operation: String, CaseIterable {
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. Choose add, empty and write, or cancel each time. Empty removes files and subfolders inside the selected folder. Recording needs separate approval. Supported formats keep their audio."
+        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. Choose add, empty and write, or cancel each time. Empty removes files and subfolders inside the selected folder. Recognized Mac metadata is excluded from counts and may be removed by Empty. Recording needs separate approval. Supported formats keep their audio."
         }
     }
     var selection: String {

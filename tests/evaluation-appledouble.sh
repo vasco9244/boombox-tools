@@ -37,20 +37,20 @@ ln -s "$PWD/outside" out/._link.txt
 metadata >out/regular.dat
 shasum -a 256 out/{keep.pdf,._*,regular.dat} out/old/{tone.mp3,._tone.mp3} outside music/a.mp3 >initial.sha
 plan >before
-jq -e '.empty.music==1 and .empty.folders==1 and .empty.other==9 and
-       .empty.apple_double==3 and .empty.details=="AppleDouble × 3, BIN × 2, DAT × 1, PDF × 2, TXT × 1" and
-       (.paths_to_remove|length)==11' before
+jq -e '.empty.music==1 and .empty.folders==1 and .empty.other==6 and
+       .managed.AppleDouble==3 and .empty.details=="BIN × 2, DAT × 1, PDF × 2, TXT × 1" and
+       (.paths_to_remove|length)==8 and (.paths_to_remove|index("._keep.pdf"))==null' before
 rc=0
 write cancel cancelled || rc=$?
 test "$rc" = 130
 shasum -a 256 -c initial.sha
 write add added
-jq -e '.verified==1 and .new==1 and .empty.apple_double==3' added/result
+jq -e '.verified==1 and .new==1 and .managed.AppleDouble==3' added/result
 shasum -a 256 -c initial.sha
 plan >after
-jq -e '.empty.music==2 and .empty.other==9 and .empty.apple_double==3 and .add.existing==1' after
+jq -e '.empty.music==2 and .empty.other==6 and .managed.AppleDouble==3 and .add.existing==1' after
 write empty replaced
-jq -se '.[1].deleted==13 and .[1].verified==1 and (.[0].paths_to_remove|sort)==(.[1].deleted_paths|sort)' after replaced/result
+jq -se '.[1].deleted==10 and (.[1].managed_deleted_paths|sort)==["._keep.pdf","._old","old/._tone.mp3"] and .[1].verified==1 and (.[0].paths_to_remove|sort)==(.[1].deleted_paths|sort)' after replaced/result
 test ! -e out/._notes.pdf
 test ! -L out/._link.txt
 cmp outside <(metadata)

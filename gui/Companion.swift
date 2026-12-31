@@ -7,6 +7,23 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key:String = "items") -> [Row] { self[key] as? [Row] ?? [] }
     func obj(_ key:String) -> Row { self[key] as? Row ?? [:] }
 }
+// Compare the CLI's spelling with Foundation's normalization of the request.
+// Never accept an arbitrary alias just because its referent happens to match.
+func matchesWriteTarget(_ plan:Row, requested:String, profile:String) -> Bool {
+    guard requested.hasPrefix("/"), !requested.utf8.contains(0),
+          !requested.split(separator:"/").contains(".."),
+          plan.str("mode") == "folder", plan["volume"] == nil, plan["erase"] == nil,
+          plan.str("profile").utf8.elementsEqual(profile.utf8) else { return false }
+    let url = URL(fileURLWithPath:requested,isDirectory:true)
+    let path = url.standardizedFileURL.path
+    var st = stat()
+    return path.utf8.elementsEqual(plan.str("destination").utf8) &&
+        path.utf8.elementsEqual(url.resolvingSymlinksInPath().standardizedFileURL.path.utf8) &&
+        lstat(requested,&st) == 0 && st.st_mode & S_IFMT == S_IFDIR &&
+        plan.str("destination_device") == String(st.st_dev) &&
+        plan.str("destination_inode") == String(st.st_ino)
+}
+
 // One immutable request per presentation. A separate sheet flag can capture
 // the previous name before SwiftUI updates its content closure.
 struct ProfileRequest: Identifiable {

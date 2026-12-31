@@ -270,10 +270,8 @@ import SwiftUI
     }
     private func matchesTarget(_ plan:Row,_ args:[String]) -> Bool {
         guard args.count >= 5, args[1] == "--selection", !args[4].isEmpty else { return false }
-        return args[3] == "--output" && plan.str("mode") == "folder" &&
-            plan.str("destination").utf8.elementsEqual(args[4].utf8) &&
-            plan["volume"] == nil && plan["erase"] == nil &&
-            plan.str("profile") == profile && plan.str("plan_id").count == 64 &&
+        return args[3] == "--output" && matchesWriteTarget(plan,requested:args[4],profile:profile) &&
+            plan.str("plan_id").count == 64 &&
             plan.rows().count == plan.num("selected") && plan.num("selected") > 0 &&
             plan.obj("add")["allowed"] is Bool && plan.obj("empty")["allowed"] is Bool
     }

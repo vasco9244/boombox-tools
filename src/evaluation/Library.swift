@@ -12,11 +12,11 @@ func resource(_ name:String) throws -> URL {
 struct Library {
     let id:String
     let collections:[MusicCollection]
-    init() throws {
+    init(filterMetadata:Bool = true) throws {
         #if EVALUATION_FIXTURES
         let root = try fixtureRoot()
         id = try String(contentsOf:root.appendingPathComponent("library-id"),encoding:.utf8)
-        collections = try loadCollections(fixture:root).map { group in
+        let raw = try loadCollections(fixture:root).map { group in
             let db = root.appendingPathComponent("registered.json")
             guard try entryInfo(db) != nil else { return group }
             let rows = try JSONSerialization.jsonObject(with:Data(contentsOf:db)) as? [Object] ?? []
@@ -37,8 +37,22 @@ struct Library {
             throw Failure(message:"Cannot identify the Music library.",code:"library.unknown")
         }
         id = String(format:"%016llX",primary[0].persistentID.uint64Value)
-        collections = musicCollections(library)
+        let raw = musicCollections(library)
         #endif
+        // Apply the same filter before counts, album ordering, pinned positions
+        // and planning. The protection scan still sees all original references.
+        guard filterMetadata else { collections = raw; return }
+        collections = try raw.map { group in
+            if let tracks = group.syntheticTracks {
+                var result = group
+                result.syntheticTracks = try tracks.filter { try !managedSource($0.location) }
+                return result
+            }
+            let items = try group.items.filter { try !managedSource($0.location) }
+            guard items.count != group.items.count else { return group }
+            return MusicCollection(kind:group.kind,id:group.id,name:group.name,artist:group.artist,
+                items:items,complete:group.complete,albumArtist:group.albumArtist)
+        }
     }
 }
 #if EVALUATION_FIXTURES
@@ -175,7 +189,8 @@ func importMedia(_ a:Arguments,_ settings:Settings) throws {
         let files = directory ? try fm.contentsOfDirectory(at:file,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) : [file]
         inputs = try files.filter {
             guard FileImporter.extensions.contains($0.pathExtension.lowercased()), let info = try entryInfo($0) else { return false }
-            return info.st_mode & S_IFMT == S_IFREG
+            guard info.st_mode & S_IFMT == S_IFREG else { return false }
+            return try !managedSource($0)
         }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard !inputs.isEmpty else { throw invalid("No supported regular files.") }
         response.payload["input_kind"] = directory ? "directory" : "file"

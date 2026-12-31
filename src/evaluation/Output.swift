@@ -50,6 +50,9 @@ final class Output {
     }
 
     private func choose(_ token:String) throws {
+        #if EVALUATION_FIXTURES
+        old?.trace("approval")
+        #endif
         let answer:String
         if response.approvals { answer = try response.confirmEvent("choice") }
         else {
@@ -74,9 +77,12 @@ final class Output {
     // verifies all bytes again after staging, before the first unlink.
     func checkContents(includeBytes:Bool = false) throws {
         try root.check()
-        guard var expected = old else { return }
-        if !includeBytes { expected.fingerprints.removeAll() }
-        if try root.contents(includeBytes:includeBytes) != expected {
+        guard let expected = old else { return }
+        let latest = try root.contents(includeBytes:includeBytes)
+        #if EVALUATION_FIXTURES
+        latest.trace(includeBytes ? "confirmed" : "intermediate")
+        #endif
+        if !expected.matches(latest,includeBytes:includeBytes) {
             throw Failure(message:"Folder contents changed. Review a new plan.",code:"output.changed")
         }
     }
@@ -205,6 +211,8 @@ final class Output {
         response.payload["items"] = planned
         response.payload["mode"] = "folder"
         response.payload["destination"] = root.url.path
+        response.payload["destination_device"] = String(root.device)
+        response.payload["destination_inode"] = String(root.inode)
         response.payload["profile"] = name
         response.payload["layout"] = profile.layout
         response.payload["order"] = profile.order
@@ -221,10 +229,10 @@ final class Output {
         let add:Object = ["allowed":addReason.isEmpty,"reason":addReason,
             "new":json(pendingExisting || conflict ? nil : rows.count-retained),"existing":retained,
             "conversions":json(pendingExisting || conflict ? nil : reencode.filter{$0["state"] as? String != "existing"}.count)]
-        var empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
+        let empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
             "music":json(old?.audio),"folders":json(old?.folders),"other":json(old.map{$0.files-$0.audio}),
             "details":details,"conversions":reencode.count]
-        if let count = old?.appleDoubleCount, count > 0 { empty["apple_double"] = count }
+        response.payload["managed"] = old?.managedCounts
         response.payload["add"] = add
         response.payload["empty"] = empty
         response.payload["paths_to_remove"] = old?.entries.keys.sorted()
@@ -277,7 +285,12 @@ final class Output {
             var d = deliveries[i]
             if d.existing == nil {
                 let input = work.appendingPathComponent("input-\(i)."+d.source.pathExtension)
-                try fm.copyItem(at:d.source,to:input)
+                // Stage only the data fork. Copying xattrs may implicitly open
+                // an unrelated sidecar on exFAT and even fail before rendering.
+                guard copyfile(d.source.path,input.path,nil,
+                    copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW)) == 0 else {
+                    throw Failure(message:"Cannot stage the source audio.")
+                }
                 guard try fingerprint(input) == d.hash else { throw Failure(message:"Input changed.") }
                 let file = work.appendingPathComponent("output-\(i)."+d.action.target.ext)
                 let actual = try d.action.render(input:input,to:file,row:d.row,profile:profile,artist:settings.artist,
@@ -309,6 +322,9 @@ final class Output {
         try root.protectOriginals()
         try settings.unchanged()
         try settings.checkDrive("work_dir")
+        #if EVALUATION_FIXTURES
+        if environment["BB_TEST_INVENTORY"] == "1" { try root.contents().trace("staged") }
+        #endif
         try checkContents()
         try cancellation.check()
         defer { response.payload["items"] = deliveries.map(\.record) }

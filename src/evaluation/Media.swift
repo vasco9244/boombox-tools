@@ -19,7 +19,7 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
             try check(path)
         }
     }
-    for group in try Library().collections {
+    for group in try Library(filterMetadata:false).collections {
         for track in group.syntheticTracks ?? [] { if let location = track.location { try check(location.path) } }
     }
     #else
@@ -32,35 +32,97 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
     #endif
 }
 
-struct FolderContents: Equatable {
+struct FolderContents {
     var entries = [String:String]()
     var fingerprints = [String:String]()
     var audio = 0, folders = 0, other = [String:Int]()
     var reclaimable:Int64 = 0
     var files:Int { entries.count - folders }
-    var appleDoubleCount:Int { other["AppleDouble"] ?? 0 }
+    // Directory timestamps are volatile, but an unexplained change is not
+    // sufficient evidence that only Finder touched the directory.
+    var directories = [String:String]()
+    var managed = [String:String]()
+    var managedCounts = [String:Int]()
+    #if EVALUATION_FIXTURES
+    func trace(_ phase:String) {
+        guard environment["BB_TEST_INVENTORY"] == "1" else { return }
+        let row:Object = ["phase":phase,"entries":entries,"hashes":fingerprints,
+                          "directories":directories,"managed":managed,"plan_id":response.payload["plan_id"] ?? ""]
+        if let bytes = try? encoded(row) { report(String(decoding:bytes,as:UTF8.self)) }
+    }
+    #endif
+    func matches(_ next:Self, includeBytes:Bool) -> Bool {
+        guard entries == next.entries, (!includeBytes || fingerprints == next.fingerprints),
+              audio == next.audio, other == next.other else { return false }
+        let changedParents = Set(Set(managed.keys).union(next.managed.keys)
+            .filter { managed[$0] != next.managed[$0] }
+            .map { ($0 as NSString).deletingLastPathComponent })
+        return directories.allSatisfy { next.directories[$0.key] == $0.value || changedParents.contains($0.key) }
+    }
 }
 
-// Presentation only. Never drop an entry from the approved inventory.
-// Read just the big-endian AppleDouble header and entry descriptors, not
-// the resource fork. An unreadable or malformed file keeps its usual label.
-private func isAppleDouble(_ parent:Int32, _ name:String, _ original:stat) -> Bool {
-    guard name.hasPrefix("._"), name.utf8.count > 2,
-          original.st_mode & S_IFMT == S_IFREG, original.st_size >= 38 else { return false }
+// Recognize only bounded, structured metadata. Unrecognized bytes are user data.
+// No path resolution or directory-wide exception based on a hidden name.
+private func metadataKind(_ parent:Int32, _ name:String, _ original:stat) throws -> String? {
+    let finder = name == ".DS_Store"
+    guard finder || (name.hasPrefix("._") && name.utf8.count > 2),
+          original.st_mode & S_IFMT == S_IFREG, original.st_nlink == 1, original.st_size >= 38 else { return nil }
+    let failure = Failure(message:"Cannot verify metadata.",code:"output.changed")
     let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
-    guard fd >= 0 else { return false }
+    guard fd >= 0 else { throw failure }
     defer { close(fd) }
     var file = stat()
-    guard fstat(fd,&file) == 0, stamp(file) == stamp(original) else { return false }
+    guard fstat(fd,&file) == 0, stamp(file) == stamp(original) else { throw failure }
+    let kind:String?
+    if finder {
+        // Finder's Bud1 allocator: mirrored offset, bounded root, block
+        // address table padded to 256 entries, and DSDB directory entry.
+        func word(_ offset:Int) throws -> Int {
+            var n:UInt32 = 0
+            guard pread(fd,&n,4,off_t(offset)) == 4 else { throw failure }
+            return Int(UInt32(bigEndian:n))
+        }
+        guard try word(0) == 1, try word(4) == 0x42756431 else { return nil }
+        let root = try word(8), length = try word(12)
+        guard root >= 32, try word(16) == root, root+4+length <= file.st_size, length >= 1045 else { return nil }
+        let count = try word(root+4)
+        let toc = root+12+((count+255)/256)*1024
+        guard count >= 2, toc+13 <= root+4+length, try word(toc) == 1 else { return nil }
+        var key = [UInt8](repeating:0,count:5)
+        guard pread(fd,&key,5,off_t(toc+4)) == 5 else { throw failure }
+        guard key == [4,68,83,68,66], try word(toc+9) < count else { return nil }
+        kind = "DS_Store"
+    } else {
+        kind = try isAppleDouble(fd,file) ? "AppleDouble" : nil
+    }
+    guard fstatat(parent,name,&file,AT_SYMLINK_NOFOLLOW) == 0, stamp(file) == stamp(original),
+          file.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec,
+          file.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec else { throw failure }
+    return kind
+}
+
+func managedSource(_ url:URL?) throws -> Bool {
+    guard let url, url.isFileURL, url.lastPathComponent == ".DS_Store" || url.lastPathComponent.hasPrefix("._"),
+          let st = try entryInfo(url), st.st_mode & S_IFMT == S_IFREG else { return false }
+    let dir = url.deletingLastPathComponent()
+    try realDirectory(dir)
+    let parent = open(dir.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
+    guard parent >= 0 else { throw Failure(message:"Cannot check source folder.") }
+    defer { close(parent) }
+    return try metadataKind(parent,url.lastPathComponent,st) != nil
+}
+
+private func isAppleDouble(_ fd:Int32, _ file:stat) throws -> Bool {
     var header = [UInt8](repeating:0,count:26)
-    guard pread(fd,&header,26,0) == 26,
+    guard pread(fd,&header,26,0) == 26 else { throw Failure(message:"Cannot read metadata header.") }
+    guard
           header.starts(with:[0,5,0x16,7,0]), header[5] == 1 || header[5] == 2,
           header[6] == 0, header[7] == 0 else { return false }
     let count = Int(header[24]) * 256 + Int(header[25])
     let tableSize = count * 12
     guard count > 0, 26 + tableSize <= file.st_size else { return false }
     var table = [UInt8](repeating:0,count:tableSize)
-    guard pread(fd,&table,tableSize,26) == tableSize else { return false }
+    guard pread(fd,&table,tableSize,26) == tableSize else { throw Failure(message:"Cannot read metadata descriptors.") }
     return table.withUnsafeBytes { bytes in
         func word(_ at:Int) -> Int {
             Int(UInt32(bigEndian:bytes.loadUnaligned(fromByteOffset:at,as:UInt32.self)))
@@ -117,7 +179,7 @@ extension OutputRoot {
     }
 
     func protectStorage(_ settings:Settings) throws {
-        guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp",home.path, NSHomeDirectory()].contains(url.path),
+        guard !["/", "/Volumes", "/Users", "/Applications", "/Library", "/System", "/private", "/private/tmp", "/tmp",home.path, NSHomeDirectory()].contains(url.path),
               ![stateDir,cacheDir,settings.work,settings.recordings].contains(where:{ overlap(url,$0) }) else {
             throw Failure(message:"The destination overlaps managed storage.",code:"storage.protected")
         }
@@ -143,23 +205,31 @@ extension OutputRoot {
                 let name = withUnsafeBytes(of:entry.pointee.d_name) { String(bytes:$0.prefix(while:{$0 != 0}),encoding:.utf8) }
                 guard let name else { throw changed }
                 if name == "." || name == ".." { continue }
-                if parts.isEmpty && protectedNames.contains(folded(name)) { continue }
                 let child = parts+[name], path = child.joined(separator:"/")
                 var st = stat()
                 guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device,
-                      result.entries[path] == nil else { throw changed }
+                      result.entries[path] == nil, result.managed[path] == nil else { throw changed }
                 result.entries[path] = stamp(st)
                 switch st.st_mode & S_IFMT {
                 case S_IFDIR:
+                    // Never attempt to erase OS service trees at a volume root.
+                    if parts.isEmpty && protectedNames.contains(folded(name)) &&
+                        url.deletingLastPathComponent().path == "/Volumes" { throw changed }
+                    result.directories[path] = stamp(st)
+                    result.entries[path] = "\(st.st_dev):\(st.st_ino):\(st.st_mode):"
                     result.folders += 1
                     try walk(child)
                 case S_IFREG,S_IFLNK:
+                    if let kind = try metadataKind(parent,name,st) {
+                        result.entries[path] = nil
+                        result.managed[path] = try stamp(st) + ":" + contentID(parent,name,st)
+                        result.managedCounts[kind,default:0] += 1
+                        continue
+                    }
                     if includeBytes { result.fingerprints[path] = try contentID(parent,name,st) }
                     let ext = (name as NSString).pathExtension.lowercased()
                     if st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 { result.reclaimable += st.st_blocks*512 }
-                    if isAppleDouble(parent,name,st) {
-                        result.other["AppleDouble",default:0] += 1
-                    } else if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
+                    if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
                         result.audio += 1
                     } else { result.other[ext.isEmpty ? "—":ext.uppercased(),default:0] += 1 }
                 default: throw changed
@@ -172,21 +242,37 @@ extension OutputRoot {
     }
 
     func erase(_ before:FolderContents) throws {
-        guard try contents() == before else { throw changed }
+        let current = try contents()
+        #if EVALUATION_FIXTURES
+        current.trace("pre-erase")
+        #endif
+        guard before.matches(current,includeBytes:true) else { throw changed }
         try cancellation.check()
         let keys = before.entries.keys.sorted { $0.utf8.count > $1.utf8.count }
-        var removed = [String]()
-        defer { response.payload["deleted_paths"] = removed }
-        for key in keys {
+        var removed = [String](), metadata = [String]()
+        defer {
+            response.payload["deleted_paths"] = removed
+            response.payload["managed_deleted_paths"] = metadata
+        }
+        // A sidecar may disappear with its companion. Reclassify the current
+        // entry before removal, never apply metadata privileges to a new user file.
+        for key in current.managed.keys.sorted() + keys {
+            let auxiliary = current.managed[key] != nil
             try cancellation.check()
             let parts = key.split(separator:"/").map(String.init)
             guard let name = parts.last else { throw changed }
             let parent = try directory(Array(parts.dropLast()),create:false)
             defer { close(parent) }
             var st = stat()
-            guard fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0, st.st_dev == device else { throw changed }
+            if fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) != 0 {
+                if auxiliary && errno == ENOENT { continue }
+                throw changed
+            }
+            guard st.st_dev == device else { throw changed }
             let folder = st.st_mode & S_IFMT == S_IFDIR
-            if folder {
+            if auxiliary {
+                guard try metadataKind(parent,name,st) != nil else { throw changed }
+            } else if folder {
                 guard before.entries[key]?.hasPrefix("\(st.st_dev):\(st.st_ino):\(st.st_mode):") == true else { throw changed }
             } else {
                 guard before.entries[key] == stamp(st),
@@ -205,6 +291,7 @@ extension OutputRoot {
             try cancellation.check()
             response.payload["media_state"] = "erase_started"
             guard unlinkat(parent,name,folder ? AT_REMOVEDIR : 0) == 0 else { throw changed }
+            if auxiliary { metadata.append(key); continue }
             removed.append(key)
             response.payload["deleted"] = removed.count
             #if EVALUATION_FIXTURES

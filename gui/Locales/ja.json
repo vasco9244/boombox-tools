@@ -180,7 +180,7 @@
   "deleteCount": "削除対象",
   "audioFiles": "音楽",
   "otherFiles": "その他",
-  "appleDouble": "AppleDouble は macOS の補助ファイルです。「その他」に含まれ、フォルダを空にすると削除されます。",
+  "appleDouble": "macOSの管理ファイルは件数に含めません。追加時は保持し、空にするときは一緒に削除します。",
   "folders": "フォルダ",
   "writeTotal": "書き出し",
   "breakdown": "内訳と出力パスの見本を見る",

@@ -44,6 +44,12 @@ case $kind in
     shasum -a 256 "$p" >"$1/post.sha"
     ! cmp -s "$1/pre.sha" "$1/post.sha" || exit 1
     ;;
+  both) echo New >"$p"; cat "$sample" >"$out/._extra";;
+  demote) echo user >"$out/._keep.pdf";;
+  create) cat "$sample" >"$out/._extra";;
+  vanish) unlink "$out/._keep.pdf";;
+  nested) cat "$sample" >"$out/sub/._note";touch -t 202606071100 "$out/sub";;
+  mtime) touch -t 202606071100 "$out/sub";;
   add) echo extra >"$out/extra";;
   remove) unlink "$p";;
   exchange) mv "$p" "$out.saved"; echo new >"$p";;
@@ -54,14 +60,16 @@ esac
 (cd "$out";find . -type f ! -perm -400 -print;find . -type f -perm -400 -exec shasum -a 256 {} +;find . -type l -exec readlink {} \;) | LC_ALL=C sort >"$1/expected"
 HOOK
 chmod 700 "$root/mutate"
+export sample
 bad=0
 for phase in waiting staging;do
- for kind in same user data ordinary magic add remove exchange swap link unreadable control interrupt;do
+ for kind in both demote create vanish nested mtime same user data ordinary magic add remove exchange swap link unreadable control interrupt;do
     if [[ $phase == staging && ( $kind == interrupt || $kind == control ) ]];then continue;fi
     id=$phase-$kind
     export kind out="$dest/$id"
     mkdir "$out"
     log="$root/$id"
+    if [[ $kind == nested || $kind == mtime ]];then mkdir "$out/sub";touch -t 202601010100 "$out/sub";fi
     printf '%%PDF-work-123' >"$out/keep.pdf"
     cat "$sample" >"$out/._keep.pdf"
     printf 'USER notes version 1' >"$out/._notes.pdf"
@@ -79,13 +87,18 @@ for phase in waiting staging;do
     (cd "$out";find . -type f ! -perm -400 -print;find . -type f -perm -400 -exec shasum -a 256 {} +;find . -type l -exec readlink {} \;) | LC_ALL=C sort >"$log/actual"
     pass=0
     case $kind in
-    control) [[ $rc == 0 ]] && jq -e '.verified==3 and .deleted>=3 and (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/result" >/dev/null && pass=1;;
+    control|data|create|vanish|nested)
+       count=1; dirs=0
+       if [[ $kind == create || $kind == nested ]];then count=2;fi
+       if [[ $kind == vanish ]];then count=0;fi
+       if [[ $kind == nested ]];then dirs=1;fi
+       [[ $rc == 0 ]] && jq -e --argjson n "$count" --argjson d "$dirs" '.verified==3 and .deleted==2+$d and (.managed_deleted_paths|length)==$n and .managed.AppleDouble==1 and (.deleted_paths|sort)==(.paths_to_remove|sort)' "$log/result" >/dev/null && pass=1;;
     interrupt) [[ $rc == 1 ]] && jq -e '.reason=="output.changed" and .deleted==1 and .written==0 and .verified==0 and .unconfirmed==3' "$log/result" >/dev/null && pass=1;;
     *) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
     esac
-    if [[ $pass == 1 && ( $kind == same || $kind == data || $kind == user ) ]];then
+    if [[ $pass == 1 && ( $kind == same || $kind == user ) ]];then
         "$b" write Mix --output "$out" --dry-run --format json >"$log/replan"
-        jq -se '.[0].plan_id != .[1].plan_id and .[0].empty.apple_double==1 and .[1].empty.apple_double==1' "$log/result" "$log/replan" >/dev/null || pass=0
+        jq -se '.[0].plan_id != .[1].plan_id and .[0].managed.AppleDouble==1 and .[1].managed.AppleDouble==1' "$log/result" "$log/replan" >/dev/null || pass=0
     fi
     jq -r --arg k "$id" --arg rc "$rc" --arg pass "$pass" '[$k,$rc,.reason//"-",.deleted//0,.written//0,.verified//0,$pass]|@tsv' "$log/result"
     if [[ $pass != 1 ]];then bad=$((bad+1));fi
