@@ -66,6 +66,7 @@ waitfor import.status
 jq -se '.[-1].imported==3' import.ndjson
 jq '[{kind:"playlist",id:"10",name:"Mix",tracks:map({id,title,seconds:0.4})},
  {kind:"playlist",id:"20",name:"Repeated",tracks:[{id:"r",title:"Example",protected:true,seconds:180},{id:"r",title:"Example",protected:true,seconds:180}]},
+ {kind:"playlist",id:"22",name:"Optional recording",tracks:[{id:"r",title:"Example",protected:true,seconds:180},(.[0]|{id,title,seconds:0.4})]},
  {kind:"playlist",id:"21",name:"New recording",tracks:[{id:"new",title:"New",protected:true,seconds:180}]},
  {kind:"playlist",id:"30",name:"Large",tracks:[range(200) as $n | .[$n%2] | {id,title:("同じ曲の長いタイトルと出現位置を確認するテスト曲 — A very long track name "+($n|tostring)),seconds:0.4}]},
  {kind:"album",id:"40",name:"Mix",artist:"A",tracks:[{id:"3",title:"Third",seconds:0.4,track:1}]}]' music/registered.json > music/catalog.json

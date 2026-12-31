@@ -62,7 +62,13 @@ struct LibraryPage:View {
                 if s.selection.isEmpty {
                     ContentUnavailableView(t("pickMusic"),systemImage:"music.note.list",description:Text(t("pinHint")))
                 } else {
-                    Metrics(row:s.pinned)
+                    if s.metrics.isEmpty {
+                        ProgressView(t("checkingSelection")).controlSize(.small)
+                    } else if s.metrics["selected"] == nil {
+                        Text(t("reselect")).foregroundStyle(.orange)
+                    } else {
+                        Metrics(row:s.metrics)
+                    }
                     if s.arguments.starts(with:["tracks","info"]) && !s.last.isEmpty {
                         ScrollView { Raw(row:s.last.obj("audio").isEmpty ? (s.last.rows().first ?? s.last) : s.last.obj("audio")) }.frame(maxHeight:90)
                     }
@@ -131,7 +137,7 @@ struct SelectionBar:View {
     @EnvironmentObject var s:Session
     var body:some View {
         HStack {
-            Label(t("selected")+" · "+t.count(s.selectedCount),systemImage:"music.note.list")
+            Label(t("selected")+" · "+(s.selectedCount.map(t.count) ?? "—"),systemImage:"music.note.list")
             Text(verbatim:s.tracks.first?.obj("collection").str("name") ?? "").lineLimit(1)
             Spacer()
             Button(t("library")) { s.page = "library" }

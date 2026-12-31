@@ -102,7 +102,7 @@ struct Workspace:View {
                 }
                 VStack(alignment:.leading,spacing:8) {
                     if synthetic { Label(t("synthetic"),systemImage:"testtube.2").foregroundStyle(.orange) }
-                    Text(t("selected")+" · "+t.count(s.selectedCount)).font(.callout)
+                    Text(t("selected")+" · "+(s.selectedCount.map(t.count) ?? "—")).font(.callout)
                     if !s.tracks.isEmpty {
                         Text(s.tracks[0].obj("collection").str("name")).lineLimit(2).foregroundStyle(.secondary)
                     }
@@ -190,6 +190,8 @@ func bytesText(_ value:Any?) -> String {
 extension Words {
     func recovery(_ row:Row) -> String {
         let reason = row.str("reason")
+        if reason == "output.changed" { return self(reason) }
+        if row["gui_declined_recording"] as? Bool == true { return self("recordDeclined") }
         if row["media_state"] != nil && row.str("status") != "ok" { return self("partialMedia") }
         if reason == "preview.changed" { return self(reason) }
         if reason == "dependency.missing" { return row.str("tool") + " · " + self(reason) }

@@ -46,7 +46,7 @@ struct TracksView:View {
             HStack {
                 if editable {
                     Button(t("all")) { s.marked = [] }.disabled(s.running)
-                    Text(s.marked.isEmpty ? t("allTracks"):t.count(s.marked.count))
+                    Text(s.marked.isEmpty ? t("allTracks"):(s.selectedCount.map(t.count) ?? "—"))
                 }
                 Spacer()
                 Button { sortTitle.toggle() } label:{
@@ -164,7 +164,6 @@ struct ResultView:View {
         VStack(alignment:.leading,spacing:9) {
             if !row.str("status").isEmpty && row.str("status") != "ok" {
                 Text(t(row.str("status"))+" · "+t.recovery(row)).foregroundStyle(.orange)
-                Text(verbatim:row.str("reason")+"  "+row.str("message")).lineLimit(3).textSelection(.enabled)
             }
             if row["media_state"] != nil { Text(t(row.str("media_state"))).fontWeight(.medium) }
             if row["deleted"] != nil {

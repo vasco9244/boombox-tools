@@ -11,7 +11,7 @@ import SwiftUI
     @Published var jobList = [Row]()
     @Published var albums = true
     @Published var selectedGroups = [Row]()
-    @Published var marked = Set<Int>() { didSet { if oldValue != marked { invalidatePreview() } } }
+    @Published var marked = Set<Int>() { didSet { if oldValue != marked { invalidatePreview(); refreshMetrics() } } }
     @Published var profile = "" { didSet { if profile != oldValue { invalidatePreview() } } }
     @Published var loaded = false
     @Published private(set) var abandoningSetup = false
@@ -20,10 +20,45 @@ import SwiftUI
         guard setup && !running else { return }
         abandoningSetup = true
     }
-    var selectedCount:Int {
+    var selectedCount:Int? {
         if previewValid { return last.num("selected") }
         if command == "write", let n = approval.obj("plan")["selected"] as? Int { return n }
-        return marked.isEmpty ? pinned.num("selected") : marked.count
+        return selection.isEmpty ? 0 : metrics["selected"] as? Int
+    }
+    // Keep the pinned rows and the foreground job intact. Only the latest
+    // read-only query may supply totals for the current set of occurrences.
+    @Published private(set) var metrics = Row()
+    private var query:Companion?
+    private var debounce:Task<Void,Never>?
+    private func resetMetrics(_ initial:Row) {
+        debounce?.cancel()
+        query?.cancel()
+        query = nil
+        metrics = initial
+    }
+    private func refreshMetrics() {
+        resetMetrics([:])
+        guard !selection.isEmpty else { return }
+        debounce = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds:120_000_000) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            let client = Companion()
+            self.query = client
+            let args = ["tracks","--selection",self.selection] + self.positions + ["--events"]
+            let expected = self.tracks.filter { self.marked.isEmpty || self.marked.contains($0.position) }
+            client.run(args,onEvent:{ _ in },done:{ [weak self] reply,_,_ in
+                guard let self, self.query === client else { return }
+                self.query = nil
+                guard let row = reply, row.str("status") == "ok",
+                      row.num("selected") == expected.count,
+                      row.rows().elementsEqual(expected,by:{ $0.position == $1.position && $0.str("id") == $1.str("id") })
+                else {
+                    self.metrics = ["status":"unconfirmed"]
+                    return
+                }
+                self.metrics = row
+            })
+        }
     }
     private var requestedAction = ""
     private var completedAction = ""
@@ -37,7 +72,7 @@ import SwiftUI
     func storageRemoved(_ url:URL?) {
         guard url.map({folder == $0.path || folder.hasPrefix($0.path+"/")}) ?? true else { return }
         invalidatePreview()
-        if command == "write", running { stop() }
+        if command == "write", running { stop(userInitiated:false) }
     }
     @Published var source = ""
     @Published var latestGate = ""
@@ -54,10 +89,16 @@ import SwiftUI
     var pipe:Companion?
     var busy:Bool { pipe != nil }
     var arguments = [String]()
+    #if EVALUATION_FIXTURES
+    private(set) var lastExit:Int32?
+    #endif
     var eventObserver:((Row)->Void)?
     var onFinish:((Row,Int32)->Void)?
     func boot() { launch(["--capabilities"]) }
-    func stop() {
+    private var declinedRecording = false
+    private var approvedRecording = false
+    func stop(userInitiated:Bool = true) {
+        if !interrupted { declinedRecording = userInitiated && approval.str("kind") == "record" }
         interrupted = true
         approval = [:]; token = ""
         pipe?.cancel()
@@ -71,6 +112,7 @@ import SwiftUI
         } else if request.str("kind") != "record" || input != "yes" { return }
         if let waiting { paused += Date().timeIntervalSince(waiting); self.waiting = nil }
         latestGate = request.str("kind")
+        if latestGate == "record" { approvedRecording = true }
         approval = [:]; token = ""
         pipe?.answer(request,input)
     }
@@ -88,7 +130,11 @@ import SwiftUI
         let client = Companion()
         pipe = client
         running = true; started = Date(); command = name; interrupted = false
+        declinedRecording = false; approvedRecording = false
         last = [:]; progress = [:]; approval = [:]; token = ""; diagnostics = ""
+        #if EVALUATION_FIXTURES
+        lastExit = nil
+        #endif
         arguments = args
         trackProgress = [:]; warnings = []; paused = 0; waiting = nil; latestGate = ""
         var launchArgs = args
@@ -104,7 +150,7 @@ import SwiftUI
             case "approval" where !self.interrupted:
                 let plan = event.obj("plan")
                 if writing && (!self.matchesTarget(plan,args) || self.generation != requestGeneration) {
-                    self.stop(); return
+                    self.stop(userInitiated:false); return
                 }
                 self.waiting = Date(); self.token = ""; self.approval = event
                 if event.str("kind") == "choice", self.latestGate.isEmpty,
@@ -148,6 +194,12 @@ import SwiftUI
                 snapshot["gui_warnings"] = self.warnings
                 if snapshot["run_id"] == nil { snapshot["run_id"] = self.warnings.first?.str("run_id") }
             }
+            if self.declinedRecording, snapshot.str("status") == "cancelled", ["interrupted","approval.cancelled"].contains(snapshot.str("reason")) {
+                snapshot["gui_declined_recording"] = true
+            }
+            #if EVALUATION_FIXTURES
+            self.lastExit = status
+            #endif
             self.last = snapshot
             defer { self.returning = nil }
             if self.last.str("status") == "ok" {
@@ -169,6 +221,7 @@ import SwiftUI
                         self.pinned = self.last; self.marked = []; self.resume = ""
                         self.selection = self.last.str("selection_id")
                         self.tracks = self.last.rows()
+                        self.resetMetrics(self.pinned)
                         if let job = self.returning {
                             self.replaySeed = job.str("seed")
                             self.profile = job.str("profile")
@@ -179,6 +232,7 @@ import SwiftUI
                 default: break
                 }
             }
+            if self.approvedRecording { self.refreshMetrics() }
             if name != "--capabilities" {
                 self.history.insert(self.last,at:0)
                 if self.history.count > 30 { self.history.removeLast() }
@@ -187,7 +241,7 @@ import SwiftUI
         })
     }
     func duration(at date:Date) -> Double { max(0,(waiting ?? date).timeIntervalSince(started)-paused) }
-    func clearPinned() { replaySeed = ""; selection = ""; pinned = [:]; tracks = []; marked = []; resume = "" }
+    func clearPinned() { replaySeed = ""; selection = ""; pinned = [:]; tracks = []; marked = []; resetMetrics([:]); resume = "" }
     // Checkboxes identify original occurrences. Only the pinned array (never
     // its sorted presentation) defines the one-based --items namespace.
     func itemArguments(for originals:Set<Int>) -> [String] {

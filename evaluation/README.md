@@ -8,6 +8,8 @@ Use an Apple Silicon test Mac running macOS 27.3.1 or later. Keep the public 1.4
 
 On first launch select an existing writable folder. Cancelling leaves setup unfinished. You can add a player then or in Settings, where you can also change language, recording storage and the default folder. Import to Music or go straight to selection, pin a selection and open Write to Media. Reopening brings the same window back. Recording is part of writing. CLI prepare remains optional.
 
+Changing the checkboxes asks the bundled CLI to refresh the count, playing time and recording plan for those positions. Clear all checks to include every track. After an interruption, check the guidance and counts in the result. Changing languages does not repeat the operation. Technical details retain the original code and English message.
+
 Use the installed evaluation CLI or the absolute path inside the app. Replace the examples with your own **test** folders and playlist.
 
 ```sh

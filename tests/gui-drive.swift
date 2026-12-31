@@ -19,6 +19,8 @@ import SwiftUI
     guard (try? String(contentsOf:root.appendingPathComponent(".synthetic"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)) == revision else { return }
     let key = String(Int(Date().timeIntervalSince1970*1000))+"-"+session.page
     let info:Row = ["page":session.page,"language":words.chosen,"commit":revision,"version":edition,
+        "metrics":session.metrics,"positions":session.positions,"selected":session.selectedCount as Any,
+        "exit":session.lastExit as Any,"selection":session.selection,
         "command":session.arguments,"result":session.last,"capabilities":session.capabilities,
         "prompt":session.approval.str("kind"),"plan":session.approval.obj("plan")]
     do {
@@ -152,9 +154,26 @@ import SwiftUI
     precondition(s.groups.count >= 3)
     await run("whole") { s.launch(["tracks","select","--playlist-id","10"]) }
     precondition(s.selectedCount == 3)
+    func checkMetrics(_ key:String,_ count:Int,_ seconds:Double,_ recordings:Int = 0) async {
+        for _ in 0..<400 where s.metrics.isEmpty { try? await Task.sleep(nanoseconds:25_000_000) }
+        let row = s.metrics
+        precondition(s.selectedCount == count && row.num("selected") == count)
+        precondition(abs((row["total_duration_seconds"] as? Double ?? -1) - seconds) < 0.001)
+        precondition(row.num("new_recording_count") == recordings && row.num("recording_duration_seconds") == 180*recordings)
+        save("metrics-"+key+".json",try! JSONSerialization.data(withJSONObject:row,options:.sortedKeys))
+    }
+    let wholeID = s.last.str("run_id")
+    await checkMetrics("whole",3,1.2)
+    s.marked = [1]
+    await checkMetrics("one",1,0.4)
     s.marked = [1,2]
+    await checkMetrics("two",2,0.8)
     precondition(s.selectedCount == 2)
+    s.marked = [2]; s.marked = [1,2]; s.marked = [3]
+    await checkMetrics("rapid",1,0.4)
+    precondition(s.metrics.rows().first?.position == 3 && s.last.str("run_id") == wholeID)
     s.marked = []
+    await checkMetrics("clear",3,1.2)
     precondition(s.selectedCount == 3)
     await run("select") { s.launch(["tracks","select","--playlist-id","10","--items","1,2"]) }
     s.selectedGroups = s.groups.filter { $0.str("id") == "10" }
@@ -195,12 +214,30 @@ import SwiftUI
     precondition(!words.languages.contains("fr") && s.last.str("run_id")==last)
     save("reload.pass",Data("fr / partial / fallback / edit / protected label / remove / same run".utf8))
     s.page = "library"
+    await run("optional") { s.launch(["tracks","select","--playlist-id","22"]) }
+    await checkMetrics("with-recording",2,180.4,1)
+    s.marked = [2]
+    await checkMetrics("without-recording",1,0.4)
     await run("recSelect") { s.launch(["tracks","select","--playlist-id","20"]) }
+    s.marked = [2]
+    await checkMetrics("duplicate",1,180,1)
+    precondition(s.metrics.rows().first?.position == 2)
+    s.marked = []
+    await checkMetrics("duplicate-all",2,360,1)
     await run("sample-plan") { s.launch(["prepare","--selection",s.selection,"--items","1","--test","5","--dry-run"]) }
     precondition(s.last.num("recording_duration_seconds")==5)
     await run("recPlan") { s.launch(["prepare","--selection",s.selection,"--dry-run"]) }
     await shot("prepare","ja")
     await run("cancel",130) { s.launch(["prepare","--selection",s.selection]) }
+    let stopped = s.last
+    let disconnected:Row = ["status":"partial","media_state":"started","reason":"output.changed"]
+    for code in ["en","ja"] {
+        words.choose(code)
+        precondition(words.recovery(stopped).contains(code == "ja" ? "利用者が録音を中止" : "You cancelled recording"))
+        precondition(words.recovery(disconnected).contains(code == "ja" ? "フォルダを選び直し" : "Select the folder again"))
+        precondition(words.recovery(["status":"cancelled","reason":"interrupted"]) != words.recovery(stopped))
+        precondition(s.last.str("run_id") == stopped.str("run_id") && !s.busy)
+    }
     await run("record") { s.launch(["prepare","--selection",s.selection]) }
     let previous = s.last.str("run_id")
     await run("resumed") { s.launch(["prepare","--resume",previous]) }
