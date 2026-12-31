@@ -3,6 +3,17 @@ import Foundation
 let revision = "0123456789abcdef0123456789abcdef01234567"
 @main struct Checks {
     static func main() throws {
+        let profiles:Row = ["First":["formats":["mp3"],"preferred":"mp3","layout":"flat","order":"descending"] as Row,
+                            "Other":["formats":["aac","flac"],"preferred":"aac"] as Row]
+        let edit = ProfileRequest(name:"First",profiles:profiles)!
+        let add = ProfileRequest()
+        let second = ProfileRequest(name:"Other",profiles:profiles)!
+        precondition(edit.name == "First" && edit.values["formats"] as? [String] == ["mp3"])
+        precondition(edit.values.str("layout") == "flat" && edit.values.str("order") == "descending")
+        precondition(add.name.isEmpty && add.values.isEmpty && add.id != edit.id)
+        precondition(second.name == "Other" && second.values.str("preferred") == "aac")
+        precondition(ProfileRequest(name:"Missing",profiles:profiles) == nil)
+        print("PASS independent edit, add and second edit requests")
         let root = URL(fileURLWithPath:CommandLine.arguments[1])
         let files = try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil).filter{$0.pathExtension=="json"}
         let en = Catalog(root.appendingPathComponent("en.json"))

@@ -7,6 +7,19 @@ extension Dictionary where Key == String, Value == Any {
     func rows(_ key:String = "items") -> [Row] { self[key] as? [Row] ?? [] }
     func obj(_ key:String) -> Row { self[key] as? Row ?? [:] }
 }
+// One immutable request per presentation. A separate sheet flag can capture
+// the previous name before SwiftUI updates its content closure.
+struct ProfileRequest: Identifiable {
+    let id = UUID()
+    let name:String
+    let values:Row
+    init() { name = ""; values = [:] }
+    init?(name:String, profiles:Row) {
+        guard !name.isEmpty, let existing = profiles[name] as? Row, !existing.isEmpty else { return nil }
+        self.name = name
+        values = existing
+    }
+}
 let edition = "1.9.1-dev"
 #if EVALUATION_FIXTURES
 let synthetic = true

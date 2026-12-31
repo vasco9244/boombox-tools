@@ -3,8 +3,7 @@ import SwiftUI
 struct SettingsPage:View {
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
-    @LocalState private var name = ""
-    @LocalState private var editor = false
+    @LocalState private var editor:ProfileRequest?
     @LocalState private var artist = ""
     @LocalState private var removal = ""
     var body:some View {
@@ -17,7 +16,7 @@ struct SettingsPage:View {
                 HStack {
                     Button(t("refresh")) { s.launch(["config","show"]) }
                     Spacer()
-                    Button(t("addDevice")) { name = ""; editor = true }
+                    Button(t("addDevice")) { editor = ProfileRequest() }
                 }
                 ForEach(s.config.obj("profiles").keys.sorted(),id:\.self) { key in
                     let p = s.config.obj("profiles").obj(key)
@@ -30,7 +29,7 @@ struct SettingsPage:View {
                         Spacer()
                         if s.config.str("default_profile") == key { Text(t("default")).foregroundStyle(.secondary) }
                         else { Button(t("makeDefault")) { s.launch(["config","default",key]) } }
-                        Button(t("edit")) { name = key; editor = true }
+                        Button(t("edit")) { editor = ProfileRequest(name:key,profiles:s.config.obj("profiles")) }
                         Button(t("remove"),role:.destructive) { removal = key }
                     }
                 }
@@ -63,7 +62,7 @@ struct SettingsPage:View {
             }
             Section(t("technical")) { Raw(row:s.capabilities) }
         }.formStyle(.grouped)
-        .sheet(isPresented:$editor) { ProfilePage(original:name,initial:s.config.obj("profiles").obj(name)) }
+        .sheet(item:$editor) { request in ProfilePage(original:request.name,initial:request.values) }
         .confirmationDialog(t("remove")+" "+removal,isPresented:Binding(get:{ !removal.isEmpty },set:{if !$0 { removal = "" }})) {
             Button(t("remove"),role:.destructive) { s.launch(["config","remove",removal]) }
         }
