@@ -3,9 +3,10 @@ import Foundation
 import CryptoKit
 
 func digest(_ data:Data) -> String { SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() }
-func fingerprint(_ url:URL) throws -> String {
+func fingerprint(_ url:URL, parent:Int32 = AT_FDCWD) throws -> String {
+    let path = parent == AT_FDCWD ? url.path : url.lastPathComponent
     var hash = SHA256()
-    let fd = open(url.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+    let fd = openat(parent,path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { throw Failure(message:"Cannot open \(url.path)") }
     let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
     defer { try? handle.close() }
@@ -15,7 +16,7 @@ func fingerprint(_ url:URL) throws -> String {
         try cancellation.check()
         hash.update(data:bytes)
     }
-    guard lstat(url.path,&after) == 0, before.st_dev == after.st_dev, before.st_ino == after.st_ino,
+    guard fstatat(parent,path,&after,AT_SYMLINK_NOFOLLOW) == 0, before.st_dev == after.st_dev, before.st_ino == after.st_ino,
           before.st_size == after.st_size, before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
           before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec else { throw Failure(message:"File changed.") }
     return hash.finalize().map { String(format:"%02x",$0) }.joined()
@@ -338,7 +339,14 @@ struct Settings {
                     var item = job.filter { ["command","selection_id","folder","profile","volume","seed"].contains($0.key) }
                     item["job_id"] = id
                     item["storage_matches"] = try job["settings"] as? String == storageID()
-                    if item["command"] as? String == "write" { item["confirmed"] = counts[id,default:0] }
+                    if item["command"] as? String == "write" {
+                        item["confirmed"] = counts[id,default:0]
+                        if let data = try readPersonalFile(jobs.appendingPathComponent(id+".partial.json")),
+                           let missed = try jsonObject(data)["unconfirmed"] as? [Object] {
+                            item["unconfirmed"] = missed.count
+                            item["unconfirmed_paths"] = missed.compactMap { $0["relative_path"] as? String }
+                        }
+                    }
                     item["date"] = Int(st.st_mtimespec.tv_sec)
                     item["finished"] = try entryInfo(jobs.appendingPathComponent(id+".result.json")) != nil
                     history.append(item)

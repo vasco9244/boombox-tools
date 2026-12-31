@@ -61,11 +61,11 @@ for group in songs finder sidecar audio both only; do
 done
 (cd "$out";shasum -a 256 -c "$log/readback")
 shasum -a 256 -c "$log/original"
-# Malformed references must stay visible even though they are not playable.
+# The exact Finder name is reserved. Malformed AppleDouble references stay visible.
 jq '.[0].tracks=[.[0].tracks[0],.[0].tracks[1]]' "$log/finder.json" >"$m/catalog.json"
 dd if=/dev/zero of="$m/.DS_Store" conv=notrunc bs=4 seek=1027 count=3 2>/dev/null
 "$b" tracks Mix --format json >"$log/bad-finder"
-jq -e '.selected==2' "$log/bad-finder"
+jq -e '.selected==1' "$log/bad-finder"
 for id in 8 9 10;do
     jq '.[0].tracks=.[0].tracks[:2]' "$log/sidecar.json" >"$m/catalog.json"
     printf "\\$(printf '%03o' "$id")\0\0\0\105\0\0\0\1" |dd of="$m/._note" conv=notrunc bs=1 seek=29 2>/dev/null

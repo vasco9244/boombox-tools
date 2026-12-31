@@ -87,6 +87,8 @@ final class Output {
         var planned = [Object](), deliveries = [Delivery]()
         var audio = [URL:(AudioSpec,String,String)]()
         var failed = false, conflict = false
+        let volume = try OutputSpace(fd:root.fd)
+        var addEstimate = OutputBudget(volume), emptyEstimate = OutputBudget(volume)
         var required:Int64 = 0
         let width = max(3,String(rows.count).count)
         for (i,row) in rows.enumerated() {
@@ -180,12 +182,17 @@ final class Output {
                     record["reason"] = (error as? Failure)?.code ?? "output.conflict"
                     record["conflict"] = error.localizedDescription
                 }
-                if existing == nil {
+                do {
                     guard let size = try entryInfo(input)?.st_size else { throw invalid("Source unavailable.") }
                     let seconds = row.bounds.valid ? row.bounds.duration : 0
                     guard seconds < 1e8 else { throw invalid("Invalid duration.") }
                     let estimate = action.copy ? size : Int64(seconds * Double(action.target.kbps > 0 ? action.target.kbps * 125 : action.target.rate * action.target.channels * 4))
-                    required += estimate + 65536
+                    let reserve = try OutputSpace.sum(estimate,65536)
+                    try emptyEstimate.include(size:reserve,parts:parts)
+                    if existing == nil {
+                        try addEstimate.include(size:reserve,parts:parts)
+                        required = try OutputSpace.sum(required,reserve)
+                    }
                 }
                 record["state"] = record["state"] ?? (existing == nil ? "planned" : "existing")
                 deliveries.append(Delivery(row:row,source:input,parts:parts,hash:hash,sourceStamp:stamp,action:action,
@@ -211,10 +218,12 @@ final class Output {
         let pendingExisting = planned.contains { $0["pending_existing"] as? Bool == true }
         let reencode = planned.filter { $0["operation"] as? String == "convert" }
         let estimate = deliveries.count == rows.count
-        response.payload["estimated_bytes"] = json(estimate ? required : nil)
-        let space = try capacity(root.url)
-        let addReason = failed ? "output.blocked" : conflict ? "output.conflict" : required > space ? "capacity.insufficient" : ""
+        let addBytes = try addEstimate.total()
+        response.payload["estimated_bytes"] = json(estimate ? addBytes : nil)
+        response.payload["allocation_unit"] = volume.unit
+        let addReason = failed ? "output.blocked" : conflict ? "output.conflict" : addBytes > volume.free ? "capacity.insufficient" : ""
         let emptyReason = failed ? "output.blocked" : needsChoice ? "" : "output.empty"
+        response.payload["estimated_empty_bytes"] = json(estimate ? try emptyEstimate.total() : nil)
         let add:Object = ["allowed":addReason.isEmpty,"reason":addReason,
             "new":json(pendingExisting || conflict ? nil : rows.count-retained),"existing":retained,
             "conversions":json(pendingExisting || conflict ? nil : reencode.filter{$0["state"] as? String != "existing"}.count)]
@@ -260,9 +269,10 @@ final class Output {
         let work = settings.work.appendingPathComponent(runID)
         try MusicImport.privateDirectory(work)
         let same = try entryInfo(work)?.st_dev == root.device
-        guard try capacity(work) >= required * (same && !replacing ? 2 : 1) else { throw Failure(message:"Insufficient staging space.",code:"capacity.insufficient") }
+        let staging = try OutputSpace.sum(required,same && !replacing ? addBytes : 0)
+        guard try capacity(work) >= staging else { throw Failure(message:"Insufficient staging space.",code:"capacity.insufficient") }
         response.progress("stage",0,rows.count)
-        var bytes:Int64 = 0
+        var budget = OutputBudget(volume)
         for i in deliveries.indices {
             var d = deliveries[i]
             if d.existing == nil {
@@ -281,18 +291,16 @@ final class Output {
                 d.staged = file
                 d.record["output_audio"] = actual.data
                 d.record["sha256"] = try fingerprint(file)
-                let unit = Int64(4096)
                 guard let size = try entryInfo(file)?.st_size,size > 0 else { throw invalid("Invalid staged output.") }
-                bytes += ((size+unit-1)/unit+1)*unit
+                try budget.include(size:size,parts:d.parts)
             } else { d.record["sha256"] = d.existing }
             deliveries[i] = d
             response.progress("stage",i+1,rows.count,row:d.record)
         }
         response.payload["items"] = deliveries.map(\.record)
+        let bytes = try budget.total()
+        response.payload["allocated_audio_bytes"] = budget.audio
         response.payload["required_bytes"] = bytes
-        guard try replacing || capacity(root.url) >= bytes else {
-            throw Failure(message:"Insufficient usable space.",code:"capacity.insufficient")
-        }
         try prep.verify(settings)
         try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".plan.json"))
         for d in deliveries {
@@ -307,8 +315,11 @@ final class Output {
         try root.check()
         try cancellation.check()
         defer { response.payload["items"] = deliveries.map(\.record) }
-        if replacing {
-            try root.clear(required:bytes,free:capacity(root.url))
+        let live = try OutputSpace(fd:root.fd)
+        guard volume.unit == live.unit, volume.filesystem == live.filesystem else { throw OutputSpace.unknown }
+        if !replacing { try live.check(fd:root.fd,required:bytes) }
+        else {
+            try root.clear(required:bytes,space:live)
             #if EVALUATION_FIXTURES
             if environment["BB_TEST_POST_ERASE"] == "1" {
                 try privateFile(Data("regenerated".utf8),root.url.appendingPathComponent(".DS_Store"))
@@ -334,20 +345,43 @@ final class Output {
                 let bytes = try encoded(["key":key,"output":hash,"run_id":runID])
                 try bytes.write(to:d.evidence,options:.atomic)
             }
-            d.record["state"] = d.existing == nil ? "saved_verified" : "existing_verified"
+            d.record["state"] = "unconfirmed"
             deliveries[i] = d
-            try privateFile(encoded(d.record),jobs.appendingPathComponent("\(runID).\(i+1).json"))
             response.progress("verified",i+1,rows.count,row:d.record)
-            response.payload["verified"] = i+1
-            response.payload["unconfirmed"] = rows.count-i-1
             response.payload["new"] = added
             response.payload["existing"] = i+1-added
         }
         try root.check()
-        for d in deliveries {
-            guard try fingerprint(d.destination) == d.record["sha256"] as? String else {
-                throw Failure(message:"Output changed during transfer.",code:"output.unconfirmed")
+        // Only the last readback creates a confirmed job row. Continue past
+        // individual failures, without following replaced parent directories.
+        var confirmed = 0
+        for i in deliveries.indices {
+            try cancellation.check()
+            try root.check()
+            var d = deliveries[i]
+            do {
+                let parent = try root.directory(Array(d.parts.dropLast()),create:false)
+                defer { close(parent) }
+                guard try fingerprint(d.destination,parent:parent) == d.record["sha256"] as? String else {
+                    throw Failure(message:"Output mismatch.")
+                }
+            } catch {
+                try cancellation.check()
+                deliveries[i].record["reason"] = "output.unconfirmed"
+                continue
             }
+            d.record["state"] = d.existing == nil ? "saved_verified" : "existing_verified"
+            try privateFile(encoded(d.record),jobs.appendingPathComponent("\(runID).\(i+1).json"))
+            deliveries[i] = d
+            confirmed += 1
+            response.payload["verified"] = confirmed
+            response.payload["unconfirmed"] = rows.count-confirmed
+        }
+        try root.check()
+        if confirmed != rows.count {
+            let missed = deliveries.filter { $0.record["state"] as? String == "unconfirmed" }.map(\.record)
+            try privateFile(encoded(["unconfirmed":missed]),jobs.appendingPathComponent(runID+".partial.json"))
+            throw Failure(message:"Output changed during transfer. Check unconfirmed tracks before retrying.",code:"output.unconfirmed")
         }
         response.payload["items"] = deliveries.map(\.record)
         if replacing { response.payload["media_state"] = "verified" }
@@ -376,11 +410,11 @@ func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) 
         let dev = stat.st_dev
         paths[dev,default:[]].append(dir.path)
         free[dev] = try capacity(base)
-        needs[dev,default:0] += bytes
+        needs[dev] = try OutputSpace.sum(needs[dev,default:0],bytes)
     }
     guard recording >= 0,recording < 1e8 else { throw invalid("Invalid recording duration.") }
     let takes = Int64(recording.rounded(.up))*48000*2*4
-    try add(settings.work,stage + takes*2)
+    try add(settings.work,OutputSpace.sum(stage,takes*2))
     try add(settings.recordings,takes)
     if let output { try add(output,stage) }
     for (dev,bytes) in needs where free[dev,default:0] < bytes {

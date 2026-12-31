@@ -34,7 +34,7 @@ enum Operation: String, CaseIterable {
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. An empty destination needs no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later additions and changes. Pass --plan-id ID from a preview to require the same folder and selection. Recording needs separate approval. Supported formats keep their audio."
+        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. An empty destination needs no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later additions and changes. Pass --plan-id ID from a preview to require the same folder and selection. Recording needs separate approval. Supported formats keep their audio. Source selection skips the exact name .DS_Store. Space is rechecked after staging, before removal. Only final readback counts as verified."
         }
     }
     var selection: String {

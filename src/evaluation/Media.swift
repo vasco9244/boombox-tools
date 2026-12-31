@@ -31,66 +31,33 @@ private func visitLibraryPaths(_ failure:Failure, check:(String)throws->Void) th
     #endif
 }
 
-// Recognize only bounded, structured metadata. Unrecognized bytes are user data.
-// No path resolution or directory-wide exception based on a hidden name.
-private func metadataKind(_ parent:Int32, _ name:String, _ original:stat) throws -> String? {
-    let finder = name == ".DS_Store"
-    guard finder || (name.hasPrefix("._") && name.utf8.count > 2),
-          original.st_mode & S_IFMT == S_IFREG, original.st_nlink == 1, original.st_size >= 38 else { return nil }
+// Validate AppleDouble before excluding a user-controlled "._" name.
+private func recognizedSidecar(_ parent:Int32, _ name:String, _ original:stat) throws -> Bool {
+    guard original.st_nlink == 1, original.st_size >= 38 else { return false }
     let failure = Failure(message:"Cannot verify metadata.",code:"source.unreadable")
     let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
     guard fd >= 0 else { throw failure }
     defer { close(fd) }
     var file = stat()
     guard fstat(fd,&file) == 0, stamp(file) == stamp(original) else { throw failure }
-    let kind:String?
-    if finder {
-        // Finder's Bud1 allocator: mirrored offset, bounded root, block
-        // address table padded to 256 entries, and DSDB directory entry.
-        func word(_ offset:Int) throws -> Int {
-            var n:UInt32 = 0
-            guard pread(fd,&n,4,off_t(offset)) == 4 else { throw failure }
-            return Int(UInt32(bigEndian:n))
-        }
-        guard try word(0) == 1, try word(4) == 0x42756431 else { return nil }
-        let root = try word(8), length = try word(12)
-        guard root >= 32, try word(16) == root, root+4+length <= file.st_size, length >= 1045 else { return nil }
-        let count = try word(root+4)
-        let toc = root+12+((count+255)/256)*1024
-        guard count >= 2, toc+13 <= root+4+length, try word(toc) == 1 else { return nil }
-        var key = [UInt8](repeating:0,count:5)
-        guard pread(fd,&key,5,off_t(toc+4)) == 5 else { throw failure }
-        let index = try word(toc+9)
-        guard key == [4,68,83,68,66], index > 0, index < count else { return nil }
-        func block(_ index:Int) throws -> Range<Int>? {
-            let entry = try word(root+12+4*index)
-            let offset = entry & ~31, size = 1 << (entry & 31)
-            guard offset >= 32, size >= 32, offset % size == 0,
-                  offset+4+size <= file.st_size else { return nil }
-            return offset..<(offset+size)
-        }
-        guard let allocator = try block(0), allocator.lowerBound == root,
-              allocator.count >= length, let db = try block(index),
-              !allocator.overlaps(db) else { return nil }
-        kind = "DS_Store"
-    } else {
-        kind = try isAppleDouble(fd,file) ? "AppleDouble" : nil
-    }
+    let recognized = try isAppleDouble(fd,file)
     guard fstatat(parent,name,&file,AT_SYMLINK_NOFOLLOW) == 0, stamp(file) == stamp(original),
           file.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec,
           file.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec else { throw failure }
-    return kind
+    return recognized
 }
 
 func managedSource(_ url:URL?) throws -> Bool {
-    guard let url, url.isFileURL, url.lastPathComponent == ".DS_Store" || url.lastPathComponent.hasPrefix("._"),
+    guard let url, url.isFileURL else { return false }
+    if url.lastPathComponent == ".DS_Store" { return true }
+    guard url.lastPathComponent.hasPrefix("._"), url.lastPathComponent.utf8.count > 2,
           let st = try entryInfo(url), st.st_mode & S_IFMT == S_IFREG else { return false }
     let dir = url.deletingLastPathComponent()
     try realDirectory(dir)
     let parent = open(dir.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
     guard parent >= 0 else { throw Failure(message:"Cannot check source folder.") }
     defer { close(parent) }
-    return try metadataKind(parent,url.lastPathComponent,st) != nil
+    return try recognizedSidecar(parent,url.lastPathComponent,st)
 }
 
 private func isAppleDouble(_ fd:Int32, _ file:stat) throws -> Bool {
@@ -167,8 +134,9 @@ extension OutputRoot {
 
     // Preflight the mount boundary and available space after staging, then
     // traverse live names for removal. Neither pass opens file data.
-    func clear(required:Int64, free:Int64) throws {
-        var available = free
+    func clear(required:Int64, space:OutputSpace) throws {
+        var recovered:Int64 = 0
+        var counted = Set<ino_t>()
         var removed = [String]()
         defer { response.payload["deleted_paths"] = removed }
         let failed = Failure(message:"Could not empty the selected folder. Check access and retry.",code:"output.erase_failed")
@@ -195,8 +163,8 @@ extension OutputRoot {
                     var opened = stat()
                     guard fstat(child,&opened) == 0, opened.st_dev == device else { throw boundary }
                     try walk(child,parts+[name],remove:remove)
-                } else if !remove && st.st_nlink == 1 && st.st_mode & S_IFMT == S_IFREG {
-                    available += st.st_blocks * 512
+                } else if !remove && counted.insert(st.st_ino).inserted {
+                    recovered = try OutputSpace.sum(recovered,space.credit(st))
                 }
                 guard remove else { return true }
                 // A moved ancestor must never turn an open descriptor into
@@ -222,9 +190,7 @@ extension OutputRoot {
         }
         try check()
         try walk(fd,[],remove:false)
-        guard available >= required else {
-            throw Failure(message:"Insufficient usable space.",code:"capacity.insufficient")
-        }
+        try space.check(fd:fd,required:required,recovered:recovered)
         try check()
         try walk(fd,[],remove:true)
         try check()
