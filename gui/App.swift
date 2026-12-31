@@ -102,7 +102,7 @@ struct Workspace:View {
                 }
                 VStack(alignment:.leading,spacing:8) {
                     if synthetic { Label(t("synthetic"),systemImage:"testtube.2").foregroundStyle(.orange) }
-                    Text(t("selected")+" · "+t.count(s.tracks.count)).font(.callout)
+                    Text(t("selected")+" · "+t.count(s.selectedCount)).font(.callout)
                     if !s.tracks.isEmpty {
                         Text(s.tracks[0].obj("collection").str("name")).lineLimit(2).foregroundStyle(.secondary)
                     }
@@ -150,7 +150,10 @@ struct Workspace:View {
             .navigationTitle(t(s.page))
         }
         .disabled(s.approval.str("kind") == "choice" && s.page != "write")
-        .sheet(isPresented:Binding(get:{s.setup},set:{_ in})) {
+        .sheet(isPresented:Binding(get:{s.setup},set:{_ in}),onDismiss:{
+            // AppKit can deny termination while a modal sheet is still attached.
+            if s.abandoningSetup { DispatchQueue.main.async { NSApp.terminate(nil) } }
+        }) {
             DestinationSetup().interactiveDismissDisabled()
         }
         .sheet(isPresented:Binding(get:{s.approval.str("kind") == "record"},set:{_ in})) {

@@ -14,7 +14,17 @@ import SwiftUI
     @Published var marked = Set<Int>() { didSet { if oldValue != marked { invalidatePreview() } } }
     @Published var profile = "" { didSet { if profile != oldValue { invalidatePreview() } } }
     @Published var loaded = false
-    var setup:Bool { loaded && config.str("output").isEmpty }
+    @Published private(set) var abandoningSetup = false
+    var setup:Bool { loaded && !abandoningSetup && config.str("output").isEmpty }
+    func abandonSetup() {
+        guard setup && !running else { return }
+        abandoningSetup = true
+    }
+    var selectedCount:Int {
+        if previewValid { return last.num("selected") }
+        if command == "write", let n = approval.obj("plan")["selected"] as? Int { return n }
+        return marked.isEmpty ? pinned.num("selected") : marked.count
+    }
     private var requestedAction = ""
     private var completedAction = ""
     @Published var folder = "" { didSet { if !folder.utf8.elementsEqual(oldValue.utf8) { invalidatePreview() } } }

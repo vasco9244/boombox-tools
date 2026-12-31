@@ -109,6 +109,11 @@ import SwiftUI
         save(name+".status",Data("\(rc)\n\(s.diagnostics)".utf8))
         guard rc == expected,s.last.str("status") == (expected == 0 ? "ok" : expected == 130 ? "cancelled":"partial") else { exit(94) }
     }
+    let setup = Session()
+    setup.loaded = true
+    precondition(setup.setup)
+    setup.abandonSetup()
+    precondition(!setup.setup && setup.abandoningSetup && setup.config.isEmpty)
     await run("boot") { s.boot() }
     if let icon = NSApp.applicationIconImage?.tiffRepresentation { save("app-icon.tiff",icon) }
     if let icon = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath).tiffRepresentation { save("workspace-icon.tiff",icon) }
@@ -129,6 +134,12 @@ import SwiftUI
     s.page = "library"; s.albums = false
     await run("list") { s.launch(["tracks","list"]) }
     precondition(s.groups.count >= 3)
+    await run("whole") { s.launch(["tracks","select","--playlist-id","10"]) }
+    precondition(s.selectedCount == 3)
+    s.marked = [1,2]
+    precondition(s.selectedCount == 2)
+    s.marked = []
+    precondition(s.selectedCount == 3)
     await run("select") { s.launch(["tracks","select","--playlist-id","10","--items","1,2"]) }
     s.selectedGroups = s.groups.filter { $0.str("id") == "10" }
     await shot("library","ja")

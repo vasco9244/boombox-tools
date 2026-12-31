@@ -131,7 +131,7 @@ struct SelectionBar:View {
     @EnvironmentObject var s:Session
     var body:some View {
         HStack {
-            Label(t("selected")+" · "+t.count(s.marked.isEmpty ? s.tracks.count:s.marked.count),systemImage:"music.note.list")
+            Label(t("selected")+" · "+t.count(s.selectedCount),systemImage:"music.note.list")
             Text(verbatim:s.tracks.first?.obj("collection").str("name") ?? "").lineLimit(1)
             Spacer()
             Button(t("library")) { s.page = "library" }

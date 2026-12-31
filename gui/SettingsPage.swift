@@ -105,7 +105,7 @@ struct DestinationSetup:View {
             }
             if s.last.str("status") == "failed" { Text(verbatim:s.last.str("message")).foregroundStyle(.orange) }
             HStack {
-                Button(t("cancel")) { NSApp.terminate(nil) }.keyboardShortcut(.cancelAction)
+                Button(t("cancel")) { s.abandonSetup() }.disabled(s.running).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(t("save")) { s.launch(["config","output",path]) }
                     .buttonStyle(.borderedProminent).disabled(!path.hasPrefix("/"))
