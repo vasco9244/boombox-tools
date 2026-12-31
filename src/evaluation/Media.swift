@@ -36,6 +36,44 @@ struct FolderContents: Equatable {
     var audio = 0, folders = 0, other = [String:Int]()
     var reclaimable:Int64 = 0
     var files:Int { entries.count - folders }
+    var appleDoubleCount:Int { other["AppleDouble"] ?? 0 }
+}
+
+// Presentation only. Never drop an entry from the approved inventory.
+// Read just the big-endian AppleDouble header and entry descriptors, not
+// the resource fork. An unreadable or malformed file keeps its usual label.
+private func isAppleDouble(_ parent:Int32, _ name:String, _ original:stat) -> Bool {
+    guard name.hasPrefix("._"), name.utf8.count > 2,
+          original.st_mode & S_IFMT == S_IFREG, original.st_size >= 38 else { return false }
+    let fd = openat(parent,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var file = stat()
+    guard fstat(fd,&file) == 0, stamp(file) == stamp(original) else { return false }
+    var header = [UInt8](repeating:0,count:26)
+    guard pread(fd,&header,26,0) == 26,
+          header.starts(with:[0,5,0x16,7,0]), header[5] == 1 || header[5] == 2,
+          header[6] == 0, header[7] == 0 else { return false }
+    let count = Int(header[24]) * 256 + Int(header[25])
+    let tableSize = count * 12
+    guard count > 0, 26 + tableSize <= file.st_size else { return false }
+    var table = [UInt8](repeating:0,count:tableSize)
+    guard pread(fd,&table,tableSize,26) == tableSize else { return false }
+    return table.withUnsafeBytes { bytes in
+        func word(_ at:Int) -> Int {
+            Int(UInt32(bigEndian:bytes.loadUnaligned(fromByteOffset:at,as:UInt32.self)))
+        }
+        var ids = Set<Int>(), spans = [Range<Int>]()
+        for i in stride(from:0,to:tableSize,by:12) {
+            let id = word(i), start = word(i+4), length = word(i+8)
+            // AppleDouble never contains the data fork (ID 1).
+            guard id > 1, ids.insert(id).inserted, start >= 26 + tableSize,
+                  start + length <= file.st_size, id != 9 || length >= 32 else { return false }
+            if length > 0 { spans.append(start..<(start+length)) }
+        }
+        spans.sort { $0.lowerBound < $1.lowerBound }
+        return !spans.isEmpty && zip(spans,spans.dropFirst()).allSatisfy { $0.upperBound <= $1.lowerBound }
+    }
 }
 
 extension OutputRoot {
@@ -79,7 +117,9 @@ extension OutputRoot {
                 case S_IFREG,S_IFLNK:
                     let ext = (name as NSString).pathExtension.lowercased()
                     if st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 { result.reclaimable += st.st_blocks*512 }
-                    if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
+                    if isAppleDouble(parent,name,st) {
+                        result.other["AppleDouble",default:0] += 1
+                    } else if ["m4a","mp3","alac","flac","aac","aiff","aif","wav","ogg","opus"].contains(ext) && !name.hasPrefix("._") {
                         result.audio += 1
                     } else { result.other[ext.isEmpty ? "—":ext.uppercased(),default:0] += 1 }
                 default: throw changed

@@ -216,9 +216,10 @@ final class Output {
         let add:Object = ["allowed":addReason.isEmpty,"reason":addReason,
             "new":json(pendingExisting || conflict ? nil : rows.count-retained),"existing":retained,
             "conversions":json(pendingExisting || conflict ? nil : reencode.filter{$0["state"] as? String != "existing"}.count)]
-        let empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
+        var empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
             "music":json(old?.audio),"folders":json(old?.folders),"other":json(old.map{$0.files-$0.audio}),
             "details":details,"conversions":reencode.count]
+        if let count = old?.appleDoubleCount, count > 0 { empty["apple_double"] = count }
         response.payload["add"] = add
         response.payload["empty"] = empty
         response.payload["paths_to_remove"] = old?.entries.keys.sorted()

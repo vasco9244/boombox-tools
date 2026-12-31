@@ -180,6 +180,7 @@
   "deleteCount": "Remove",
   "audioFiles": "Audio",
   "otherFiles": "Other",
+  "appleDouble": "AppleDouble files store Mac metadata. They count toward Other and are deleted when you empty the folder.",
   "folders": "Folders",
   "writeTotal": "Write",
   "breakdown": "Show details and sample paths",

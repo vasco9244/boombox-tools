@@ -212,6 +212,9 @@ struct WritePlan:View {
                     Spacer()
                     Text(t("layout."+plan.str("layout"))+" · "+t(plan.str("order")))
                 }.font(.headline)
+                if empty.num("apple_double") > 0 {
+                    Text(t.safe("appleDouble")).font(.callout).fixedSize(horizontal:false,vertical:true)
+                }
                 ForEach(["add","empty"],id:\.self) { key in
                     let option = plan.obj(key), erase = key == "empty"
                     HStack(spacing:16) {

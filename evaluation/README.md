@@ -29,6 +29,10 @@ Every run offers **add**, **empty** and **cancel**, including an empty folder. A
 
 Settings use settings.json under the CLI configuration directory. Saving a folder does not require a player and performs no write job. A one-time override leaves the default intact. Keep output separate from sources, cache, settings and work. No migration step. Only a positively recognized obsolete config.json can be cleaned up when saving settings. Queries and previews do not clean up files. Preserve unrecognized files and check disconnected storage before trying again.
 
+On volumes such as exFAT, macOS can store metadata for documents, audio and folders in separate files. The **Other** breakdown groups these files under **AppleDouble** when both the `._` prefix and the header and entry layout match. One PDF and its metadata file count as two entries. Add retains existing metadata files. Empty includes them in the removal plan.
+
 ## Local regression
+
+Run `bash tests/evaluation-appledouble.sh "$CLI" "$NEW_DIR"` with absolute paths to the synthetic CLI and a new directory. Check the breakdown and the exact scope of cancel, add and empty with regular files, malformed headers and a link. On a fresh virtual exFAT volume, also compare the PDF and audio metadata counts in both GUI languages and verify sibling files remain intact.
 
 Follow [the launcher guide](../tests/launcher/README.md). Run tests/evaluation-folders.sh with an absolute synthetic CLI and new directory, tests/gui.sh with the synthetic app and another new directory, and tests/evaluation-cask.sh with the normal and synthetic build directories and a fresh output directory. Use dedicated dependencies. See the archive for the CLI event protocol and independent Cask checks. The old volume registration, fixed quality, migration and separate GUI preparation tests apply only to 1.9.0.
