@@ -30,9 +30,11 @@ done
 [[ -z $(find "$app" -type l -print -quit) ]] || fail "Unexpected symlink."
 # Do not let launchers, synthetic inputs or unrelated resources enter either ZIP.
 (cd "$app/Contents"
-   find . -type f | LC_ALL=C sort | diff -u - <(printf '%s\n' ./Info.plist ./MacOS/{BoomboxGUI,boombox} \
+   actual=$(find . -type f | LC_ALL=C sort)
+   expected=$(printf '%s\n' ./Info.plist ./MacOS/{BoomboxGUI,boombox} \
        ./Resources/{AppIcon.icns,Locales/en.json,Locales/ja.json,Mark.png,album_snapshot.js,music_import_bridge.js,orphan_snapshot.js} \
        ./_CodeSignature/CodeResources | LC_ALL=C sort)
+   [[ $actual == "$expected" ]]
 ) || fail "Unexpected bundle contents."
 [[ $(shasum -a 256 "$app/Contents/Resources/Mark.png" | cut -d' ' -f1) == 16ea7e823c162388941907cd98fccc7e40d3d9308b0707bba63235adde5cd164 ]] || fail "Unexpected product mark."
 for name in boombox BoomboxGUI;do

@@ -32,6 +32,12 @@ for kind in normal fixture; do
     restored="$root/$kind-copy/Boombox Tools.app"
     diff -rq "$app" "$restored"
     codesign --verify --strict --deep "$restored"
+    # An otherwise intact bundle may never contain the test launcher.
+    cp tests/launcher/launch.command "$restored/Contents/Resources/launch.command"
+    if bash "$tool" diagnostic "$restored" "$root/$kind-stray" 2 >"$root/$kind-stray.log" 2>&1; then exit 1; fi
+    grep -q 'Unexpected bundle contents' "$root/$kind-stray.log"
+    mv "$restored/Contents/Resources/launch.command" "$root/$kind-stray.command"
+    codesign --verify --strict --deep "$restored"
     ln -s "$restored" "$root/$kind-alias"
     if bash "$tool" diagnostic "$restored" "$root/$kind-alias/invalid" 1;then exit 1;fi
     [[ ! -e "$restored/invalid" ]] || exit 1
