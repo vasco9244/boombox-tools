@@ -97,22 +97,7 @@ for phase in waiting staging;do
     control|data|create|vanish|nested)
        # Independent comparison against the inventory taken by the hook, after
        # mutation and before the CLI resumes. All other entries are user data.
-       awk '{print substr($2,3)}' "$log/expected" | grep -E '^(\._(keep\.pdf|sub|extra)|sub/\._note)
-    interrupt) [[ $rc == 1 ]] && jq -e '.reason=="output.changed" and .deleted==1 and .written==0 and .verified==0 and .unconfirmed==3' "$log/result" >/dev/null && pass=1;;
-    *) [[ $rc == 1 ]] && cmp -s "$log/expected" "$log/actual" && jq -e '.reason=="output.changed" and (.deleted//0)==0 and (.written//0)==0' "$log/result" >/dev/null && pass=1;;
-    esac
-    if [[ $pass == 1 && ( $kind == same || $kind == user ) ]];then
-        "$b" write Mix --output "$out" --dry-run --format json >"$log/replan"
-        jq -se '.[0].plan_id != .[1].plan_id and .[0].managed.AppleDouble==1 and .[1].managed.AppleDouble==1' "$log/result" "$log/replan" >/dev/null || pass=0
-    fi
-    jq -r --arg k "$id" --arg rc "$rc" --arg pass "$pass" '[$k,$rc,.reason//"-",.deleted//0,.written//0,.verified//0,$pass]|@tsv' "$log/result"
-    if [[ $pass != 1 ]];then bad=$((bad+1));fi
-    if [[ $kind == unreadable ]];then chmod 600 "$out/keep.pdf";fi
- done
-done
-echo "failures=$bad"
-test "$bad" = 0
- | LC_ALL=C sort >"$log/aux" || [[ $kind == vanish ]]
+       awk '{print substr($2,3)}' "$log/expected" | grep -E '^(\._(keep\.pdf|sub|extra)|sub/\._note)$' | LC_ALL=C sort >"$log/aux" || [[ $kind == vanish ]]
        jq -r '.managed_deleted_paths[]' "$log/result" | LC_ALL=C sort >"$log/removed"
        dirs=0
        if [[ $kind == nested ]];then dirs=1;fi
