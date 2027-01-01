@@ -14,7 +14,8 @@ stage(){
     bash "$client" "$b" yes "$p/$1" Record --stage
     result=$p/$1/result
     id=$(jq -er .prepared_id "$result")
-    work=$(jq -er '.work+"/"+.run_id' "$result")
+    work=$("$b" config show --format json | jq -er .work)/$(jq -er .run_id "$result")
+    [[ $work == "$XDG_CACHE_HOME"/boombox-tools/work/* && -d $work ]]
     jq -se --argjson n "$2" '([.[]|select(.type=="recorded")]|length)==$n and
         ([.[]|select(.type=="approval")|.kind]==(if $n>0 then ["record"] else [] end)) and
         .[-1].converted==12' "$p/$1/events"

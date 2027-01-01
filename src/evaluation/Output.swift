@@ -88,10 +88,6 @@ final class Output {
     func run(_ prep:Preparation,preview:Bool) throws {
         let stagingOnly = a["stage"] != nil
         if prior != nil && preview && !a.dry && prep.pending.isEmpty { return }
-        if prior != nil && !preview {
-            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
-            response.payload["unconfirmed"] = prep.selection.rows.count
-        }
         if prior != nil && !prep.pending.isEmpty { throw PreparedWrite.changed }
         let initial = preview && prior == nil
         let inspectCandidate = a.dry && !stagingOnly && prior == nil && candidate != nil
@@ -192,6 +188,10 @@ final class Output {
             if a["output"] == nil, let path = candidate, !fm.fileExists(atPath:path) { return }
         }
         if preview && !a.dry { return }
+        if !a.dry && !stagingOnly {
+            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
+            response.payload["unconfirmed"] = rows.count
+        }
         let work = settings.work.appendingPathComponent(prior?.job ?? runID)
         if !inspectCandidate {
             guard deliveries.count == rows.count else { throw PreparedWrite.changed }
@@ -290,10 +290,6 @@ final class Output {
         // Keep plan rows intact until the choice has been made. Every live exit,
         // including cancellation and failures before the first publish, instead
         // reports only writes and final readbacks observed in this execution.
-        if !a.dry {
-            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
-            response.payload["unconfirmed"] = deliveries.count
-        }
         defer {
             if !a.dry {
                 response.payload["add"] = nil
@@ -327,7 +323,8 @@ final class Output {
         let rows = prep.selection.rows
         response.payload["mode"] = "folder"
         response.payload["phase"] = "destination"
-        response.payload["destination"] = root.url.path
+        // Keep the established CLI spelling for the GUI transport check.
+        response.payload["destination"] = root.url.standardizedFileURL.path
         response.payload["destination_device"] = String(root.device)
         response.payload["destination_inode"] = String(root.inode)
         response.payload["requested_destination"] = try root.confirmedRequest(path)

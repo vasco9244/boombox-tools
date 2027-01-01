@@ -32,3 +32,19 @@ for k in config cache both dots;do
   jq -e --arg id "$id" '.prepared_id==$id and .converted==0 and .verified==3 and .new_recording_count==0' "$p/$k.run/result"
   [[ $(cat "$d/keep.pdf") == pdf ]]
 done
+
+# Aliases do not authorize an arbitrary link or a cloned configuration.
+"$b" write Mix --stage --format json >"$p/binding"
+id=$(jq -er .prepared_id "$p/binding")
+query(){ "$b" write --prepared "$id" --stage --dry-run --format json; }
+ln -s "$p/config" "$p/link"
+if XDG_CONFIG_HOME=$p/link query >"$p/link.json";then exit 1;fi
+for k in config cache;do
+  mv "$p/$k" "$p/$k.old"
+  cp -R "$p/$k.old" "$p/$k"
+  if query >"$p/$k.clone";then exit 1;fi
+  mv "$p/$k" "$p/$k.copy"
+  mv "$p/$k.old" "$p/$k"
+  query |jq -e '.can_retry'
+done
+"$b" write --prepared "$id" --discard --format json >"$p/discard"
