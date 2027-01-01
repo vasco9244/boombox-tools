@@ -61,4 +61,6 @@ One-time and saved paths can contain combining marks. The GUI also passes the or
 
 Check reuse without a folder with `write --prepared ID --stage --dry-run`. Read `can_retry` and `next_action` before retrying. Replan after changing either folder or cancelling. Discard the affected set when changing tracks, order or the active device. At GUI exit and after a crash on next startup the CLI cleans only identified GUI staging files. Separate terminal preparations and recordings survive. Inspect leftovers when `cleanup_pending` is positive.
 
+Verified recordings are reused even with the legacy `--rerecord` flag. Only a missing or demonstrably damaged recording requires fresh consent. Index inconsistencies require review. Replacement staging files at the expected location are usable if their SHA-256 matches. Files of uncertain ownership are retained. For `next_action=recheck`, restore access and check the same ID. For `prepare`, stage the entire selection again and confirm a fresh destination plan.
+
 New, existing and conflicting files describe plans. Results and `config jobs` count writes and verified readbacks independently. Unconfirmed tracks may or may not remain. Preview again to check.

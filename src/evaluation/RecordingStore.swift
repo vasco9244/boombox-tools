@@ -71,7 +71,8 @@ struct RecordingStore {
               sqlite3_bind_text(q,1,key,-1,transient) == SQLITE_OK else { throw conflict }
         let step = sqlite3_step(q)
         if step == SQLITE_DONE { return nil }
-        // Only a genuinely absent key means that a recording is missing.
+        // Untrusted rows remain review-only. An absent or damaged take in a
+        // known location can be recorded again, without deleting the old file.
         guard step == SQLITE_ROW, sqlite3_column_type(q,4) == SQLITE_INTEGER,
               sqlite3_column_int64(q,4) == 1, let f = sqlite3_column_text(q,0), let h = sqlite3_column_text(q,1),
               let s = sqlite3_column_text(q,2), let i = sqlite3_column_text(q,3) else { throw conflict }
@@ -79,9 +80,12 @@ struct RecordingStore {
         guard let uuid = UUID(uuidString:String(name.dropLast(4))), name == uuid.uuidString+".m4a",
               try location() == String(cString:s) else { throw conflict }
         let url = settings.recordings.appendingPathComponent(name)
+        let expected = String(cString:h), inode = String(cString:i)
+        guard expected.count == 64, expected.allSatisfy(\.isHexDigit), sqlite3_step(q) == SQLITE_DONE else { throw conflict }
+        guard let info = try entryInfo(url) else { return nil }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, String(info.st_ino) == inode else { throw conflict }
+        guard try fingerprint(url) == expected else { return nil }
         try validate(url)
-        guard let info = try entryInfo(url), String(info.st_ino) == String(cString:i),
-              try fingerprint(url) == String(cString:h), sqlite3_step(q) == SQLITE_DONE else { throw conflict }
         return url
     }
     private var transient:sqlite3_destructor_type { unsafeBitCast(-1,to:sqlite3_destructor_type.self) }

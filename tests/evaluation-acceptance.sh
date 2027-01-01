@@ -171,7 +171,7 @@ case54() {
     sqlite3 "$db" 'UPDATE takes SET verified=1;'
     mv cache/boombox-tools/recordings/*.m4a missing
     run lost tracks Set --format json
-    check lost 0 '.items[0].reason=="cache.review" and .new_recording_count==null'
+    check lost 0 '.items[0].reason=="recording.missing" and .new_recording_count==1 and .recording_duration_seconds==180'
 }
 case55() {
     catalog 1

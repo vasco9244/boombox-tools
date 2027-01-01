@@ -33,7 +33,7 @@ enum Operation: String, CaseIterable {
         case .import: return "[--playlist NAME] [--dry-run] [--best] [--title TEXT] [--artist TEXT] [--album TEXT] [--cookies-from-browser BROWSER] [--] FILE|DIRECTORY|HTTP(S)-URL\nDuplicates use local SQLite history and Music track IDs. Lost history may cause duplicates. No private tags are added."
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
-        case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
+        case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID\nValid recordings are always reused, including with the legacy --rerecord flag. A test sample never replaces a recording."
         case .write: return selection + " [--stage | --output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run] [--plan-id ID] or --prepared ID [--output DIRECTORY | --discard]\nPreview without changes with --dry-run. Use --stage to prepare all tracks without a destination. Use --prepared ID --stage --dry-run to check reuse without a destination. Use --prepared ID --discard to remove that verified staging set. After recording approval and conversion, choose a folder or retry with write --prepared ID. The configured folder and --output are candidates. Supported audio is not re-encoded. Source selection skips .DS_Store. Empty folders need no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later changes, if total capacity permits. This is irreversible. Measured free space after erasure may still be insufficient. Only final readback counts as verified. Unconfirmed positions make no claim about files still present. Changing output or cancelling preserves valid staged files. Changing the active profile, discarding or finishing retires them."
         }
     }
@@ -202,9 +202,7 @@ enum CLI {
             response.send("result",response.payload)
         } catch {
             let failure = error as? Failure
-            if response.command == "write", failure?.code == "preparation.changed" || response.payload["can_retry"] == nil {
-                PreparedWrite.report(false,action:"prepare")
-            }
+            if response.command == "write" { PreparedWrite.failure(failure?.code) }
             let code = cancellation.requested ? 130 : failure?.exitCode ?? 1
             let partial = (response.payload["written"] as? Int ?? 0) > 0 || (response.payload["verified"] as? Int ?? 0) > 0 || response.payload["media_state"] != nil
             response.payload["status"] = code == 130 ? "cancelled" : (response.payload["status"] ?? (partial ? "partial" : "failed"))

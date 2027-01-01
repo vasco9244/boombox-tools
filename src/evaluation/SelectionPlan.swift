@@ -120,7 +120,7 @@ struct Preparation {
     var items = [Object](), files = [Int:URL](), pending = [Occurrence]()
     var blocked = false
     var seconds = 0.0
-    init(_ selection:Selection,_ settings:Settings,force:Bool, test:String? = nil) throws {
+    init(_ selection:Selection,_ settings:Settings, test:String? = nil) throws {
         self.selection = selection
         let plans = try makePlans(selection.rows.map(\.track))
         let store = RecordingStore(settings:settings)
@@ -138,9 +138,9 @@ struct Preparation {
                 if decisions[row.key] == nil {
                     do {
                         let saved = try store.find(row.key)
-                        if let saved, !force, test == nil { decisions[row.key] = ("reuse","recording.verified",saved) }
+                        if let saved, test == nil { decisions[row.key] = ("reuse","recording.verified",saved) }
                         else {
-                            decisions[row.key] = ("record",force || test != nil ? "recording.requested" : "recording.missing",nil)
+                            decisions[row.key] = ("record",test != nil ? "recording.requested" : "recording.missing",nil)
                             pending.append(row)
                             seconds += row.bounds.duration
                         }
@@ -160,7 +160,7 @@ struct Preparation {
             items.append(data)
         }
         if let test, !blocked {
-            guard let length = Double(test), (1...60).contains(length), pending.count == 1, !force else {
+            guard let length = Double(test), (1...60).contains(length), pending.count == 1 else {
                 throw invalid("Test requires one recording and 1–60 seconds.")
             }
             seconds = min(length,seconds)
@@ -181,7 +181,7 @@ struct Preparation {
         try selection.recheck()
         let previous = response.payload
         defer { response.payload = previous }
-        let check = try Preparation(selection,settings,force:false)
+        let check = try Preparation(selection,settings)
         guard !check.blocked,check.files == files,check.pending.isEmpty else { throw Failure(message:"Preparation changed. Plan again.") }
     }
 }
@@ -196,7 +196,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             try settings.unchanged()
             let retained = try PreparedWrite.load(id).inspect(settings,retire:true)
             response.payload = ["phase":"discarded","prepared_id":id,"cleanup_pending":retained]
-            PreparedWrite.report(false,action:"prepare")
+            PreparedWrite.State.inactive.report()
         }
         return
     }
@@ -226,8 +226,8 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     } else { selection = try select(a,names) }
     try cancellation.check()
     if command == "info", selection.rows.count != 1 { throw invalid("Select one track with --items.") }
-    if a["rerecord"] != nil && a["items"] == nil { throw invalid("Select explicit --items for rerecording.") }
-    var prep = try Preparation(selection,settings,force:a["rerecord"] != nil,test:a["test"])
+    if a["rerecord"] != nil && (a["items"] == nil || a["test"] != nil) { throw invalid("Select explicit --items without --test.") }
+    var prep = try Preparation(selection,settings,test:a["test"])
     try cancellation.check()
     if tracks {
         if command == "select" {
@@ -276,12 +276,12 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             job["seed"] = response.payload["seed"]
             job["prepared_id"] = output.prior?.id
         }
-        if !writing && sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
+        if !writing && sample == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
         if !prep.pending.isEmpty {
             let startCount = prep.pending.count
             try settings.checkDrive("work_dir")
             try settings.checkDrive("recording_cache_dir")
-            let updated = try Preparation(selection,settings,force:a["rerecord"] != nil,test:a["test"])
+            let updated = try Preparation(selection,settings,test:a["test"])
             guard !updated.blocked,updated.pending.map(\.key) == prep.pending.map(\.key) else { throw Failure(message:"Recording plan changed.") }
             for (index,row) in prep.pending.enumerated() {
                 response.progress("record",index,startCount,row:row.data)
@@ -296,7 +296,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 try fm.removeItem(at:take)
                 response.send("recorded",["ordinal":row.ordinal,"id":row.track.id])
             }
-            prep = try Preparation(selection,settings,force:false)
+            prep = try Preparation(selection,settings)
             response.payload["recorded"] = startCount
         }
         try prep.verify(settings)
@@ -314,7 +314,14 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json"))
             }
             do { try output.run(prep,preview:false) }
-            catch { try saveJob(); throw error }
+            catch {
+                if (error as? Failure)?.code == PreparedWrite.changed.code,
+                   let id = response.payload["prepared_id"] as? String ?? output.prior?.id {
+                    response.payload["cleanup_pending"] = (try? PreparedWrite.load(id).inspect(settings,retire:true)) ?? 1
+                }
+                try saveJob()
+                throw error
+            }
             try saveJob()
         }
         try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".result.json"))

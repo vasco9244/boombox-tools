@@ -212,7 +212,7 @@ assert hit '.new_recording_count==0 and .items[0].action=="reuse" and .items[2].
 run test_only prepare Repeat --test 5 --dry-run
 assert test_only '.sample_only and .recording_duration_seconds==5'
 run rerecord prepare Repeat --items 3 --rerecord --dry-run
-assert rerecord '.new_recording_count==1 and .selected==1'
+assert rerecord '.new_recording_count==0 and .reuse_count==1 and .selected==1'
 run recovered prepare --resume "$(jq -er .run_id prep.json)"
 assert recovered '.selected==2 and .new_recording_count==0'
 XDG_CACHE_HOME="$out/other-cache" bad wrong_root prepare --resume "$(jq -er .run_id prep.json)"

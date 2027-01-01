@@ -269,6 +269,15 @@ final class OutputRoot {
         return p
     }
     func publish(_ staged:URL,parts:[String],hash:String,row:Object) throws {
+        try realDirectory(staged.deletingLastPathComponent())
+        let source = open(staged.path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+        guard source >= 0 else {
+            throw errno == ENOENT || errno == ELOOP ? PreparedWrite.changed : PreparedWrite.unreadable
+        }
+        let input = FileHandle(fileDescriptor:source,closeOnDealloc:true)
+        defer { try? input.close() }
+        var start = stat()
+        guard fstat(source,&start) == 0, start.st_mode & S_IFMT == S_IFREG, start.st_nlink == 1 else { throw PreparedWrite.changed }
         let p = try directory(Array(parts.dropLast()),create:true)
         defer { close(p) }
         var fs = statfs()
@@ -279,10 +288,8 @@ final class OutputRoot {
         guard fd >= 0 else { throw changed }
         let out = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer { try? out.close() }
-        let input = try FileHandle(forReadingFrom:staged)
-        defer { try? input.close() }
         var sent:Int64 = 0
-        let since = now(), total = try entryInfo(staged)?.st_size ?? 0
+        let since = now(), total = start.st_size
         var next = since
         while let chunk = try input.read(upToCount:262144),!chunk.isEmpty {
             try cancellation.check()
@@ -301,7 +308,8 @@ final class OutputRoot {
         let target = url.appendingPathComponent(parts.joined(separator:"/"))
         let temp = target.deletingLastPathComponent().appendingPathComponent(partial)
         try check()
-        guard try fingerprint(temp) == hash,!atomic || renameatx_np(p,partial,p,parts.last!,UInt32(RENAME_EXCL)) == 0 else {
+        guard let end = try entryInfo(staged), stamp(start) == stamp(end), try fingerprint(temp,parent:p) == hash else { throw PreparedWrite.changed }
+        guard !atomic || renameatx_np(p,partial,p,parts.last!,UInt32(RENAME_EXCL)) == 0 else {
             throw Failure(message:"Unconfirmed file preserved at \(temp.path)",code:"output.unconfirmed")
         }
     }

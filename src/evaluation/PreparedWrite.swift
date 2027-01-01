@@ -6,15 +6,25 @@ import Darwin
 struct PreparedWrite {
     let id:String, job:String, selection:String, profile:String, seed:String, binding:String
     let hashes:[String], files:[String], identities:[String], directory:String
+    let storage:[String:String]
     let session:String, parent:Int32
     static let changed = Failure(message:"Prepared files or inputs changed. Prepare again.",code:"preparation.changed")
+    static let unreadable = Failure(message:"Cannot read prepared files. Check access and recheck.",code:"preparation.unavailable")
     static let owner = environment["BOOMBOX_GUI_SESSION"].flatMap { UUID(uuidString:$0)?.uuidString } ?? ""
     static var pid:Int32 { owner.isEmpty ? 0 : getppid() }
     static func receipt(_ id:String) -> URL { jobs.appendingPathComponent("ready-"+id+".json") }
     static func identity(_ s:stat) -> String { "\(s.st_dev):\(s.st_ino)" }
-    static func register(_ data:Object, work:URL, files:[URL]) throws -> String {
+    private static func storageBindings(_ settings:Settings) throws -> [String:String] {
+        var bindings = [String:String]()
+        for url in [stateDir, jobs, cacheDir, settings.work, settings.recordings, cacheDir.appendingPathComponent("cache.sqlite3")] {
+            if let info = try entryInfo(url) { bindings[url.path] = identity(info) }
+        }
+        return bindings
+    }
+    static func register(_ data:Object, settings:Settings, work:URL, files:[URL]) throws -> String {
         guard let dir = try entryInfo(work) else { throw changed }
         var row = data
+        row["storage"] = try storageBindings(settings)
         row["commit"] = buildCommit
         row["job"] = runID
         row["directory"] = identity(dir)
@@ -46,6 +56,7 @@ struct PreparedWrite {
               let seed = row["seed"] as? String, let binding = row["binding"] as? String,
               let session = row["session"] as? String,let parent = row["parent"] as? Int32,
               (session == "" && parent == 0) || (UUID(uuidString:session) != nil && parent > 1),
+              let storage = row["storage"] as? [String:String],
               let directory = row["directory"] as? String,let files = row["files"] as? [String],
               let identities = row["identities"] as? [String],
               let hashes = row["hashes"] as? [String], !files.isEmpty,
@@ -54,51 +65,89 @@ struct PreparedWrite {
             guard ["m4a","mp3","flac"].contains(where:{ file == "output-\(i)."+$0 }) else { throw changed }
         }
         return Self(id:id,job:job,selection:selection,profile:profile,seed:seed,binding:binding,hashes:hashes,
-                    files:files,identities:identities,directory:directory,session:session,parent:parent)
+                    files:files,identities:identities,directory:directory,storage:storage,session:session,parent:parent)
     }
 
-    // Caller holds the same lock as output when retiring a receipt.
+    // A matching digest authorizes use, never deletion. Compare identities
+    // across this read only; the recorded identity is for cleanup alone.
+    private func checked(_ i:Int, in work:URL, fd:Int32, deleting:Bool) throws {
+        let name = files[i]
+        func current() throws -> stat {
+            var st = stat()
+            guard fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw errno == ENOENT || errno == ENOTDIR ? Self.changed : Self.unreadable
+            }
+            guard st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
+                  !deleting || Self.identity(st) == identities[i] else { throw Self.changed }
+            return st
+        }
+        let before = try current()
+        let value:String
+        do { value = try fingerprint(work.appendingPathComponent(name),parent:fd) }
+        catch {
+            try cancellation.check()
+            _ = try current()
+            throw Self.unreadable
+        }
+        guard value == hashes[i], try stamp(current()) == stamp(before) else { throw Self.changed }
+    }
+
+    // Caller holds the activity lock on every mutating path.
     func inspect(_ settings:Settings, retire:Bool = false) throws -> Int {
         try settings.checkDrive("work_dir")
         let work = settings.work.appendingPathComponent(job)
+        if !retire {
+            let live = try Self.storageBindings(settings)
+            guard storage.allSatisfy({ live[$0.key] == $0.value }) else { throw Self.changed }
+        }
+        guard let folder = try entryInfo(work), folder.st_mode & S_IFMT == S_IFDIR,
+              Self.identity(folder) == directory else { throw Self.changed }
         try realDirectory(work)
         let fd = open(work.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
-        guard fd >= 0 else { throw Self.changed }
+        guard fd >= 0 else { throw Self.unreadable }
         defer { close(fd) }
         var dir = stat()
         guard fstat(fd,&dir) == 0, Self.identity(dir) == directory else { throw Self.changed }
         var retained = 0
         for i in files.indices {
             try cancellation.check()
-            let name = files[i]
-            var st = stat()
-            func matches() -> Bool {
-                fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW) == 0 && st.st_mode & S_IFMT == S_IFREG &&
-                st.st_nlink == 1 && Self.identity(st) == identities[i]
-            }
-            guard matches(), (try? fingerprint(work.appendingPathComponent(name),parent:fd)) == hashes[i], matches() else {
-                if !retire { throw Self.changed }
+            do { try checked(i,in:work,fd:fd,deleting:retire) }
+            catch {
+                guard retire else { throw error }
+                try cancellation.check()
                 retained += 1
                 continue
             }
-            if retire && unlinkat(fd,name,0) != 0 { throw Self.changed }
+            if retire && unlinkat(fd,files[i],0) != 0 { retained += 1 }
         }
+        guard let last = try entryInfo(work), Self.identity(last) == directory else { throw Self.changed }
         if retire {
             let url = Self.receipt(id)
             guard let bytes = try readPersonalFile(url),digest(bytes) == id,unlink(url.path) == 0 else { throw Self.changed }
-            if let s = try entryInfo(work), Self.identity(s) == directory { _ = rmdir(work.path) }
+            if retained == 0 && rmdir(work.path) != 0 { retained += 1 }
         }
         return retained
     }
 
-    static func report(_ ready:Bool, action:String) {
-        response.payload["preparation_state"] = ready ? "ready" : "inactive"
-        response.payload["can_retry"] = ready
-        response.payload["next_action"] = action
+    enum State:String {
+        case ready, inactive, unavailable
+        func report(complete:Bool = false) {
+            response.payload["preparation_state"] = rawValue
+            response.payload["can_retry"] = self == .ready
+            response.payload["next_action"] = complete ? "complete" : self == .ready ? "preview" : self == .unavailable ? "recheck" : "prepare"
+        }
+    }
+    static func failure(_ code:String?) {
+        switch code {
+        case unreadable.code: State.unavailable.report()
+        case changed.code: State.inactive.report()
+        default: if response.payload["can_retry"] == nil { State.inactive.report() }
+        }
     }
 
     static func reconcile(_ settings:Settings, mode:String, updated:Settings? = nil) throws {
         var retired = 0, retained = 0, active = [String]()
+        let storageChanged = try updated.map { try settings.storageID() != $0.storageID() } ?? false
         if try entryInfo(jobs) != nil {
             try realDirectory(jobs)
             for file in try fm.contentsOfDirectory(at:jobs,includingPropertiesForKeys:nil)
@@ -111,7 +160,7 @@ struct PreparedWrite {
                     // owners must revalidate the binding before their next write.
                     guard entry.mine else { continue }
                     let changedDefault = settings.root["default_profile"] as? String != updated.root["default_profile"] as? String
-                    shouldRemove = try settings.storageID() != updated.storageID() || settings.artist != updated.artist ||
+                    shouldRemove = storageChanged || settings.artist != updated.artist ||
                         (changedDefault && settings.root["default_profile"] as? String == entry.profile) ||
                         !(NSDictionary(dictionary:settings.profiles[entry.profile] ?? [:]).isEqual(to:updated.profiles[entry.profile] ?? [:]))
                 } else {
@@ -122,7 +171,7 @@ struct PreparedWrite {
                 if shouldRemove {
                     do { retained += try entry.inspect(settings,retire:true); retired += 1 }
                     catch { retained += 1 }
-                } else if !owner.isEmpty && entry.mine && (try? entry.inspect(settings)) != nil {
+                } else if !owner.isEmpty && entry.mine {
                     active.append(id)
                 }
             }

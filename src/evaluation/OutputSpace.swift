@@ -36,6 +36,15 @@ struct OutputSpace {
         guard size >= 0 else { throw Self.unknown }
         return try Self.sum(size,(unit-size%unit)%unit)
     }
+    struct Balance {
+        let remaining:Int64?
+        var shortfall:Int64? { remaining.map { max(0,-$0) } }
+        var reason:String {
+            guard let remaining else { return "capacity.unknown" }
+            return remaining < 0 ? "capacity.insufficient" : ""
+        }
+        init(_ available:Int64?, required:Int64) { remaining = available.map { $0-required } }
+    }
     func check(fd:Int32, required:Int64, phase:String) throws {
         let before = phase == "before_erase"
         response.payload["capacity_phase"] = phase
@@ -44,15 +53,16 @@ struct OutputSpace {
         let live = try OutputSpace(fd:fd,afterErase:phase == "after_erase")
         guard live.unit == unit, live.filesystem == filesystem else { throw Self.unknown }
         guard let value = before ? live.total : live.free else { throw Self.unknown }
+        let balance = Balance(value,required:required)
         if before {
             response.payload["total_bytes"] = value
-            response.payload["total_remaining_bytes"] = value-required
+            response.payload["total_remaining_bytes"] = balance.remaining
         } else {
             response.payload["available_bytes"] = value
         }
-        response.payload["shortfall_bytes"] = max(0,required-value)
-        guard value >= required else {
-            throw Failure(message:"Insufficient capacity. Choose another folder and retry.",code:"capacity.insufficient")
+        response.payload["shortfall_bytes"] = balance.shortfall
+        guard balance.reason.isEmpty else {
+            throw Failure(message:"Insufficient capacity. Choose another folder and retry.",code:balance.reason)
         }
     }
 }

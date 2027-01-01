@@ -43,6 +43,12 @@ snapshot() {
 prepare() {
     local name=$1 answer=$2 rc=0 i=0
     shift 2
+    # Force rollback tests through an actually missing indexed take, then
+    # reconnect that exact file before checking the previous row and audio.
+    if [[ $PWD == "$root/existing" && $name != good && $name != reuse ]];then
+        saved=$(cat good.files)
+        mv "$saved" ../offline.m4a
+    fi
     mkfifo "$name.pipe"
     exec 3<>"$name.pipe"
     "$b" prepare Recording "$@" --events --approval-events <&3 3>&- >"$name.events" 2>"$name.err" &
@@ -59,6 +65,7 @@ prepare() {
     exec 3>&-
     wait "$pid" || rc=$?
     unlink "$name.pipe"
+    if [[ -f ../offline.m4a ]];then mv ../offline.m4a "$saved";fi
     echo "$rc" >"$name.rc"
     jq -se 'select(map(.sequence)==[range(1;length+1)] and (map(.run_id)|unique|length)==1 and ([.[]|select(.type=="result")]|length)==1 and .[-1].type=="result")|last' "$name.events" >"$name.json"
     "$b" tracks Recording --format json >"$name.next"
@@ -86,6 +93,8 @@ for scenario in fresh imports control existing; do
         approvedWrite "$b" Recording --output output --format json >saved.json
         shasum -a 256 output/*/* "$rec"/*.m4a >>protected.sha
         cp ../a16.m4a lib/take.m4a
+        prepare reuse yes --items 1 --rerecord
+        jq -se 'all(.type!="approval") and .[-1].reuse_count==1 and .[-1].status=="ok"' reuse.events
         prepare rejected yes --items 1 --rerecord
         cp ../a24.m4a lib/take.m4a
         prepare cancel no --items 1 --rerecord

@@ -18,8 +18,20 @@ func fingerprint(_ url:URL, parent:Int32 = AT_FDCWD) throws -> String {
     }
     guard fstatat(parent,path,&after,AT_SYMLINK_NOFOLLOW) == 0, before.st_dev == after.st_dev, before.st_ino == after.st_ino,
           before.st_size == after.st_size, before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
-          before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec else { throw Failure(message:"File changed.") }
+          before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
+          before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec, before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else { throw Failure(message:"File changed.") }
     return hash.finalize().map { String(format:"%02x",$0) }.joined()
+}
+
+// Fold only Darwin's own aliases. Never resolve an arbitrary user link as
+// a way of accepting it. Directory and volume checks still run separately.
+func storageURL(_ url:URL) -> URL {
+    var parts = url.path.split(separator:"/").filter { $0 != "." }
+    if let root = parts.first, (root == "tmp" || root == "var"),
+       (try? fm.destinationOfSymbolicLink(atPath:"/"+root)) == "private/"+root {
+        parts.insert("private",at:0)
+    }
+    return URL(fileURLWithPath:"/"+parts.joined(separator:"/"),isDirectory:true)
 }
 
 func realDirectory(_ dir:URL, create:Bool = false) throws {
@@ -31,7 +43,7 @@ func realDirectory(_ dir:URL, create:Bool = false) throws {
         try MusicImport.privateDirectory(dir)
     }
     guard lstat(dir.path,&st) == 0, st.st_mode & S_IFMT == S_IFDIR,
-          dir.standardizedFileURL.path == dir.resolvingSymlinksInPath().standardizedFileURL.path else {
+          !dir.pathComponents.contains(".."), storageURL(dir).path == storageURL(dir.resolvingSymlinksInPath()).path else {
         throw Failure(message:"Directory changed or linked: \(dir.path)")
     }
 }
@@ -46,18 +58,9 @@ func privateFile(_ bytes:Data, _ url:URL) throws {
 }
 let environment = ProcessInfo.processInfo.environment
 let home = URL(fileURLWithPath: environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory())
-let stateDir = personalURL.deletingLastPathComponent()
-// SQLite NOFOLLOW rejects even Darwin's system /tmp alias. Translate only
-// this verified root. Leave all user-controlled components for link checks.
-let cacheDir:URL = {
-    let base = (environment["XDG_CACHE_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath:$0) : nil } ??
-    home.appendingPathComponent(".cache"))
-    if base.path.hasPrefix("/tmp/"), !base.pathComponents.contains(".."),
-       (try? fm.destinationOfSymbolicLink(atPath:"/tmp")) == "private/tmp" {
-        return URL(fileURLWithPath:"/private"+base.path,isDirectory:true).appendingPathComponent("boombox-tools")
-    }
-    return base.appendingPathComponent("boombox-tools")
-}()
+let stateDir = storageURL(personalURL.deletingLastPathComponent())
+let cacheDir = storageURL(environment["XDG_CACHE_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath:$0) : nil } ??
+    home.appendingPathComponent(".cache")).appendingPathComponent("boombox-tools")
 let jobs = stateDir.appendingPathComponent("jobs")
 func jsonObject(_ data:Data) throws -> Object { try MusicImport.object(JSONSerialization.jsonObject(with:data)) }
 func positiveInt(_ value:Any?) -> Int? {
@@ -252,12 +255,12 @@ struct Settings {
     var work:URL { directory("work_dir","work") }
     var recordings:URL { directory("recording_cache_dir","recordings") }
     func directory(_ key:String,_ suffix:String) -> URL {
-        if let path = root[key] as? String { return URL(fileURLWithPath:path) }
+        if let path = root[key] as? String { return storageURL(URL(fileURLWithPath:path)) }
         return cacheDir.appendingPathComponent(suffix)
     }
     func checkDrive(_ key:String) throws {
         if let path = root[key] as? String {
-            let dir = URL(fileURLWithPath:path)
+            let dir = storageURL(URL(fileURLWithPath:path))
             try realDirectory(dir)
             guard let id = try dir.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString,
                   id == root[key + "_uuid"] as? String else { throw Failure(message:"Reconnect the configured volume.",code:"volume.changed") }
@@ -272,6 +275,7 @@ struct Settings {
 
     static let empty:Object = ["schema_version":3,"profiles":[String:Object](),"default_profile":""]
     init(data:Data? = nil) throws {
+        if try entryInfo(stateDir) != nil { try realDirectory(stateDir) }
         original = try data ?? readPersonalFile(currentURL)
         old = data == nil ? try? readPersonalFile(personalURL) : nil
         if let bytes = original {
@@ -337,6 +341,7 @@ struct Settings {
             if try entryInfo(jobs) != nil {
                 try realDirectory(jobs)
                 let files = try fm.contentsOfDirectory(at:jobs,includingPropertiesForKeys:nil)
+                let storage = try storageID()
                 var counts = [String:Int]()
                 for file in files {
                     let parts = file.lastPathComponent.split(separator:".")
@@ -350,7 +355,7 @@ struct Settings {
                     let id = file.deletingPathExtension().lastPathComponent
                     var item = job.filter { ["command","selection_id","prepared_id","phase","folder","profile","volume","seed","written","verified","deleted","unconfirmed","unconfirmed_paths","items","operation","media_state"].contains($0.key) }
                     item["job_id"] = id
-                    item["storage_matches"] = try job["settings"] as? String == storageID()
+                    item["storage_matches"] = job["settings"] as? String == storage
                     if item["command"] as? String == "write" {
                         item["confirmed"] = counts[id,default:0]
                         if let data = try readPersonalFile(jobs.appendingPathComponent(id+".partial.json")),
@@ -367,7 +372,7 @@ struct Settings {
             response.payload["jobs"] = history.sorted { ($0["date"] as? Int ?? 0) > ($1["date"] as? Int ?? 0) }
             return
         case ("output",2):
-            let target = try OutputRoot(URL(fileURLWithPath:args[1],isDirectory:true).standardizedFileURL)
+            let target = try OutputRoot(storageURL(URL(fileURLWithPath:args[1])))
             _ = try target.confirmedRequest(args[1])
             try target.protectStorage(self)
             result["output"] = target.url.path
@@ -405,7 +410,7 @@ struct Settings {
             if args[2] == "unset" { result[k] = nil; result[k+"_uuid"] = nil }
             else if k == "playlist_album_artist" { result[k] = args[2] }
             else {
-                let dir = URL(fileURLWithPath:args[2]).standardizedFileURL
+                let dir = storageURL(URL(fileURLWithPath:args[2]))
                 try realDirectory(dir)
                 guard let id = try dir.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString else { throw invalid("Volume identity unavailable.") }
                 result[k] = dir.path; result[k+"_uuid"] = id

@@ -87,6 +87,11 @@ final class Output {
     }
     func run(_ prep:Preparation,preview:Bool) throws {
         let stagingOnly = a["stage"] != nil
+        if prior != nil && preview && !a.dry && prep.pending.isEmpty { return }
+        if prior != nil && !preview {
+            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
+            response.payload["unconfirmed"] = prep.selection.rows.count
+        }
         if prior != nil && !prep.pending.isEmpty { throw PreparedWrite.changed }
         let initial = preview && prior == nil
         let inspectCandidate = a.dry && !stagingOnly && prior == nil && candidate != nil
@@ -256,8 +261,7 @@ final class Output {
                 try fm.removeItem(at:input)
             }
             guard let info = try entryInfo(file),info.st_size > 0,info.st_mode & S_IFMT == S_IFREG else { throw PreparedWrite.changed }
-            let hash = try fingerprint(file)
-            if let prior, prior.hashes[i] != hash { throw PreparedWrite.changed }
+            let hash = try prior?.hashes[i] ?? fingerprint(file)
             hashes.append(hash)
             total = try OutputSpace.sum(total,info.st_size)
             d.staged = file
@@ -272,9 +276,9 @@ final class Output {
         if let prior { id = prior.id }
         else {
             id = try PreparedWrite.register(["selection":selection,"profile":name,"seed":seed,
-                "binding":key,"hashes":hashes],work:work,files:deliveries.compactMap(\.staged))
+                "binding":key,"hashes":hashes],settings:settings,work:work,files:deliveries.compactMap(\.staged))
         }
-        PreparedWrite.report(true,action:"preview")
+        PreparedWrite.State.ready.report()
         committed = true
         response.payload["file_bytes"] = total
         response.payload["prepared_id"] = id
@@ -316,7 +320,7 @@ final class Output {
         }
         let path = try a.dry ? (candidate ?? "") : destination()
         guard !path.isEmpty else { throw invalid("Choose an output directory.") }
-        let root = try OutputRoot(URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL)
+        let root = try OutputRoot(storageURL(URL(fileURLWithPath:path,isDirectory:true)))
         try root.protectStorage(settings)
         try root.protectOriginals()
         needsChoice = try !root.isEmpty()
@@ -401,18 +405,18 @@ final class Output {
         let retained = deliveries.filter { $0.existing != nil }.count
         func option(_ budget:OutputBudget,erase:Bool) throws -> Object {
             let need = try budget.total()
-            let available = erase ? volume.total : volume.free
+            let balance = OutputSpace.Balance(erase ? volume.total : volume.free,required:need)
             var reason = erase ? (needsChoice ? "" : "output.empty") : (conflict ? "output.conflict":"")
             if ready && reason.isEmpty {
-                reason = available.map { $0 >= need ? "" : "capacity.insufficient" } ?? "capacity.unknown"
+                reason = balance.reason
             }
             var data:Object = ["allowed":reason.isEmpty,"reason":reason,"new":json(!erase && conflict ? nil:rows.count-(erase ? 0:retained)),
                 "existing":erase ? 0:retained,"conversions":ready ? 0:response.payload["planned_conversions"]!,
                 "required_bytes":json(ready ? need:nil),"allocated_audio_bytes":json(ready ? budget.audio:nil),
-                "overhead_bytes":json(ready ? budget.overhead:nil),"shortfall_bytes":json(ready ? available.map{max(0,need-$0)}:nil)]
+                "overhead_bytes":json(ready ? budget.overhead:nil),"shortfall_bytes":json(ready ? balance.shortfall:nil)]
             if erase {
                 data["total_bytes"] = json(volume.total)
-                data["total_remaining_bytes"] = json(ready ? volume.total.map{$0-need}:nil)
+                data["total_remaining_bytes"] = json(ready ? balance.remaining:nil)
             } else { data["available_bytes"] = json(volume.free) }
             return data
         }
@@ -447,13 +451,15 @@ final class Output {
         #endif
         for d in deliveries {
             try d.verifySource()
-            guard let file = d.staged, try fingerprint(file) == d.record["sha256"] as? String else { throw PreparedWrite.changed }
             if !replacing, let existing = d.existing {
                 let dir = try root.directory(Array(d.parts.dropLast()),create:false)
                 defer { close(dir) }
                 guard try fingerprint(d.destination,parent:dir) == existing else { throw Failure(message:"Existing file changed.",code:"output.changed") }
             }
         }
+        guard let id = response.payload["prepared_id"] as? String else { throw PreparedWrite.changed }
+        let readySet = try PreparedWrite.load(id)
+        _ = try readySet.inspect(settings)
         try root.protectOriginals()
         try settings.unchanged()
         try settings.checkDrive("work_dir")
@@ -511,6 +517,12 @@ final class Output {
             response.payload["existing"] = i+1-added
         }
         try root.check()
+        #if EVALUATION_FIXTURES
+        if response.approvals && environment["BB_TEST_READBACK_SYNC"] == "1" {
+            response.send("before_readback",[:])
+            guard OrphanPlan.readTerminalLine(from:0) == runID else { throw invalid("Missing fixture acknowledgement.") }
+        }
+        #endif
         // Only the last readback creates a confirmed job row. Continue past
         // individual failures, without following replaced parent directories.
         var confirmed = 0
@@ -547,9 +559,8 @@ final class Output {
         }
         response.payload["items"] = deliveries.map(\.record)
         if replacing { response.payload["media_state"] = "verified" }
-        guard let id = response.payload["prepared_id"] as? String else { throw PreparedWrite.changed }
-        PreparedWrite.report(false,action:"complete")
-        response.payload["cleanup_pending"] = try PreparedWrite.load(id).inspect(settings,retire:true)
+        PreparedWrite.State.inactive.report(complete:true)
+        response.payload["cleanup_pending"] = (try? readySet.inspect(settings,retire:true)) ?? 1
     }
 }
 

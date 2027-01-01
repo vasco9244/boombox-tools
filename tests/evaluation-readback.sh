@@ -23,24 +23,23 @@ for kind in empty pdf multiple lost retained; do
     [[ $first == "$out/Record/001 One.mp3" && $second == "$out/Record/002 Two.mp3" ]]
     action=empty; [[ $kind != retained ]] || action=add
     mkfifo "$d/in" "$d/events.pipe"
-    "$b" write Record --output "$out" --plan-id "$(jq -r .plan_id "$d/plan")" --events --approval-events <"$d/in" >"$d/events.pipe" &
+    BB_TEST_READBACK_SYNC=1 "$b" write Record --output "$out" --plan-id "$(jq -r .plan_id "$d/plan")" --events --approval-events <"$d/in" >"$d/events.pipe" &
     pid=$!
     exec 3>"$d/in"
     while IFS= read -r line;do
         printf '%s\n' "$line" >>"$d/events"
         case "$line" in
           *'"type":"approval"'*) jq -c --arg a "$action" '{run_id,request_id,kind,answer:$a}' <<<"$line" >&3;;
-          *'"stage":"verified"'*)
-            case "$line" in
-              *'"completed":1,'*) file="$first";;
-              *'"completed":2,'*) [[ $kind == multiple ]] || continue;file="$second";;
-              *) continue;;
-            esac
-            if [[ $kind == lost ]];then mv "$file" "$d/removed";else
-                count=$(stat -f %z "$file")
-                printf 'CHANGED!' | dd of="$file" bs=1 seek=$((count-1024)) conv=notrunc 2>/dev/null
-                [[ $(stat -f %z "$file") == "$count" ]]
-            fi;;
+          *'"type":"before_readback"'*)
+            for file in "$first" "$second";do
+                [[ $file == "$first" || $kind == multiple ]] || break
+                if [[ $kind == lost ]];then mv "$file" "$d/removed";else
+                    count=$(stat -f %z "$file")
+                    printf 'CHANGED!' | dd of="$file" bs=1 seek=$((count-1024)) conv=notrunc 2>/dev/null
+                    [[ $(stat -f %z "$file") == "$count" ]]
+                fi
+            done
+            jq -er .run_id <<<"$line" >&3;;
         esac
     done <"$d/events.pipe"
     exec 3>&-
