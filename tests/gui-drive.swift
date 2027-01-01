@@ -227,11 +227,15 @@ import SwiftUI
     await prepareFiles("marked")
     let subsetWork = URL(fileURLWithPath:s.work).appendingPathComponent(s.prepared.str("run_id")).path
     let beforeLoss = s.prepared.str("prepared_id")
-    try! fm.removeItem(atPath:subsetWork+"/output-1.mp3")
+    let held = root+"/held.mp3"
+    try! fm.moveItem(atPath:subsetWork+"/output-1.mp3",toPath:held)
     await run("read-lost",1,status:"failed") { s.output("Test",s.folder,preview:true) }
     precondition(s.recoveryAction=="prepare" && !s.previewValid && s.hasFiles)
     await run("observe-lost") { s.launch(["config","show"]) }
     precondition(fm.fileExists(atPath:subsetWork+"/output-0.mp3"))
+    // Return the original owned file before explicit retirement, so this also
+    // checks that a user-requested restart still discards a complete set.
+    try! fm.moveItem(atPath:held,toPath:subsetWork+"/output-1.mp3")
     await run("reprepare-preview") { s.reprepare() }
     precondition(!s.hasFiles && s.previewValid)
     await run("reprepare") { s.stage(preview:false) }
