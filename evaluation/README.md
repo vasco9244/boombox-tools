@@ -2,6 +2,8 @@
 
 [日本語](README.ja.md) · [1.9.0 archive](README-190.md)
 
+For 1.9.1-dev and later, use [test selection](../tests/MANUAL.md#test-selection) to choose among the procedures below. The public 1.4.0 hardware procedure is separate.
+
 Use an Apple Silicon test Mac running macOS 27.3.1 or later. Keep the public 1.4 installation separate. The app runs only its bundled CLI. Its six commands are config, import, tracks, prepare, write and orphans. CLI output stays in English. See [#79](https://github.com/vasco9244/boombox-tools/issues/79) and [#80](https://github.com/vasco9244/boombox-tools/issues/80).
 
 ## Set up and write

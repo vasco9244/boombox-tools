@@ -2,6 +2,8 @@
 
 [English](README.md) ・ [旧版の資料](README-190.ja.md)
 
+1.9.1-dev以降の試験は[試験範囲の選択](../tests/MANUAL.ja.md#試験範囲の選択)に従います。以下は各試験の実行方法です。公開版1.4.0の実機手順とは区別します。
+
 Apple Silicon搭載Mac、macOS 27.3.1以降で試します。公開版1.4.0とは環境を分けてください。GUIは同梱CLIのconfig、import、tracks、prepare、write、orphansを使います。CLIは英語で表示します。[#79](https://github.com/vasco9244/boombox-tools/issues/79) と [#80](https://github.com/vasco9244/boombox-tools/issues/80) が今回の仕様です。
 
 ## 最初の操作と書き出し

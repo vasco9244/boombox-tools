@@ -1,5 +1,39 @@
 [English](MANUAL.md) / [日本語](MANUAL.ja.md)
 
+# Test procedures
+
+## Test selection
+
+Apply this procedure to ongoing 1.9.1-dev work, the next independent re-acceptance and subsequent versions. Follow the [development principles](../AGENTS.md#standing-development-principles) and [owner decision #123](https://github.com/vasco9244/boombox-tools/issues/123). Keep each issue's acceptance criteria. See the [internal evaluation guide](../evaluation/README.md) for commands. The public 1.4.0 procedure below applies only to that release line. Selective development tests and inherited passes cannot replace required release CI, distribution checks or pre-publication review.
+
+### Three stages
+
+1. **Change regression.** For each fix, Codex compares the original reproduction with the same input after the change. Trace direct and indirect callers. Cover normal behavior, failures, boundaries and data protection. When changing both layers, verify the standalone CLI and record results in the issue before editing the GUI.
+2. **Full regression.** At version completion or for broad changes such as shared infrastructure, Codex checks major features, interaction between them, serious past defects, failure protection, relevant performance and delivery routes. Provide the fixed candidate's commit, checksums, reproduction steps and outstanding items.
+3. **Independent acceptance.** Work verifies candidate identity and independently checks user operations, fixes, development results, material risks and outstanding conditions. For re-acceptance prioritize previous failures, unverified conditions, changes and affected paths. Work makes the final decision and marks only independently verified passing issues Completed.
+
+CLI tests cover business decisions, boundaries and real files. GUI tests cover operations, instructions, answers and how displays match CLI responses. Integration tests exercise representative user flows. Avoid repeating the CLI matrix in the GUI. Combine checks guaranteeing the same result through the same path. Preserve checks for different harms or stages. Test count in either direction is not a goal.
+
+### Examples
+
+Combine the required coverage for overlapping changes. Omit a check only if unaffected and not required by an individual acceptance criterion.
+
+| Change | Required checks | What may be omitted and why |
+|---|---|---|
+| GUI wording only | Actual screens in affected languages, long text, actions and answers, no rerun on language change | Skip 203 tracks and Cask reinstall when processing and packaging are unchanged |
+| CLI capacity calculation | Allocation units, added bytes, complete reuse, total before erase and measured free after erase, each below, equal, above and unknown, write protection and representative GUI display | Import and icon checks do not contribute to capacity |
+| Shared destination validation | Full regression including add, empty, cancel, replacement or disconnect after approval, aliases, links, sibling and scope protection and GUI integration | Avoid repeating every format for each route when encoding paths are unchanged |
+| Recording cache management | Valid reuse, missing or corrupt data versus temporary read failures, selective consent, cancel, restart, SQLite and files, temporary file recreation and deletion authority | Skip display order permutations that call identical storage logic |
+| Packaging, signing or dependencies | Identity, signatures, inventory, fresh install, upgrade, reinstall, Finder and Dock, links, conflicting or missing dependencies and actual tool calls. Check launcher startup separately | Skip the full recording matrix if processing and runtime dependencies are unaffected |
+
+### Evidence
+
+For each condition record version, commit, artifact, environment, input, expectation, observation, evidence and remaining work. Distinguish **independent execution now**, **independent review of saved evidence**, **inherited pass**, **simulation** and **not run or environment blocked**. For inheritance identify the baseline, differences, dependency and environment impact and why the condition is unaffected. Retest when support is insufficient. If blocked, report the stage, reason and unverified scope. Never count an unverified check as passing.
+
+Keep acceptance criteria within the specification. Separate hypotheses from confirmed defects. State reproduction conditions or concrete evidence and the user impact. Check for duplicates and file each new defect as a separate `bug` issue with reciprocal links to the feature issue. Keep personal information and private logs out of public issues.
+
+---
+
 # Acceptance tests for 1.4.0
 
 Use approved dedicated data. Actual Music writes, recording and device erasure require permission covering that test. Use the exact final bottle for any hardware claims about library, convert and write-sd. Never substitute simulations or older releases. For explicitly authorized [acceptance by review](../distribution/README.md#acceptance) leave manual unverified.
