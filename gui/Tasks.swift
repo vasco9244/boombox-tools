@@ -149,7 +149,7 @@ struct WritePage:View {
     @EnvironmentObject var t:Words
     var body:some View {
         let saved = s.config.str("output")
-        let usesDefault = s.folder.utf8.elementsEqual(saved.utf8)
+        let usesDefault = sameDirectory(s.folder,saved)
         let plan = s.approval.str("kind") == "choice" ? s.approval.obj("plan") : s.last
         VStack(alignment:.leading,spacing:10) {
             HStack {
@@ -166,7 +166,7 @@ struct WritePage:View {
                     #endif
                 }
                 Spacer()
-                if !usesDefault { Button(t("restore")) { s.folder = saved } }
+                if !usesDefault && !saved.isEmpty { Button(t("restore")) { s.folder = saved } }
                 Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
             }
             HStack {
@@ -186,12 +186,7 @@ struct WritePage:View {
         Divider()
         if s.previewValid || s.approval.str("kind") == "choice" {
             WritePlan(plan:plan)
-        } else if s.command == "write" && !s.last.isEmpty && {
-            let resultTarget = s.last.str("requested_destination").isEmpty ? s.last.str("destination") : s.last.str("requested_destination")
-            let argTarget = s.arguments.firstIndex(of:"--output").flatMap { i in s.arguments.indices.contains(i+1) ? s.arguments[i+1] : nil } ?? ""
-            let effectiveTarget = resultTarget.isEmpty ? argTarget : resultTarget
-            return !effectiveTarget.isEmpty && effectiveTarget.utf8.elementsEqual(s.folder.utf8)
-        }() {
+        } else if showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder) {
             ResultView(row:s.last)
         } else if !s.tracks.isEmpty {
             TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices)

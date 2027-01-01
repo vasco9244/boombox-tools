@@ -179,18 +179,33 @@ import SwiftUI
     await shot("library","ja")
     await shot("library","en",true,true)
     s.page = "write"; s.profile = "Test"; s.folder = root+"/out"
+    precondition(sameDirectory(s.folder,s.config.str("output")))
     for name in ["plan","write","retry"] {
         if name=="retry" { await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
         await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true,true) }
+        if name == "write" {
+            precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
+            precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.config.str("output")))
+        }
     }
     s.page = "library"
     await run("prepare") { s.launch(["prepare","--selection",s.selection]) }
     if !volume.isEmpty {
         s.page = "write"
         s.folder = "/Volumes/"+volume+"/subfolder"
+        precondition(!sameDirectory(s.folder,s.config.str("output")))
         await run("replace-preview") { s.output("Test",s.folder,replace:false,preview:true) }
         await run("replace") { s.output("Test",s.folder,replace:false,preview:false) }
+        precondition(s.last.num("deleted") >= 1 && s.last.num("verified") == 2)
+        precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
+        await shot("replace-result","ja")
+        s.folder = s.config.str("output")
+        precondition(sameDirectory(s.folder,s.config.str("output")))
+        precondition(!s.previewValid)
+        precondition(!showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
+        await shot("restore-default","ja")
+        await shot("restore-default","en",true)
     }
     s.page = "settings"
     await run("settings") { s.launch(["config","show"]) }
@@ -257,6 +272,8 @@ import SwiftUI
     await shot("diagnosis","en",true)
     s.page = "history"
     await run("jobs") { s.launch(["config","jobs"]) }
+    let jobIDs = s.jobList.map { $0.str("job_id") }
+    precondition(jobIDs.count == Set(jobIDs).count && jobIDs.allSatisfy { !$0.isEmpty })
     precondition(s.jobList.contains { $0.str("job_id") == previous && $0["finished"] as? Bool == true })
     precondition(s.jobList.contains { $0.str("command") == "write" && $0.num("confirmed") == 2 })
     await shot("history","en",true)

@@ -34,6 +34,40 @@ func matchesWriteTarget(_ plan:Row, requested:String, profile:String) -> Bool {
         (UInt64(plan.str("destination_inode")) ?? 0) > 0
 }
 
+private func canonicalPath(_ path:String) -> String {
+    var current = URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL
+    var tail = [String]()
+    while current.path != "/" && !FileManager.default.fileExists(atPath:current.path) {
+        tail.append(current.lastPathComponent)
+        current.deleteLastPathComponent()
+    }
+    var resolved = current.resolvingSymlinksInPath()
+    for component in tail.reversed() { resolved.appendPathComponent(component) }
+    return resolved.path
+}
+
+func sameDirectory(_ a:String, _ b:String) -> Bool {
+    if a.utf8.elementsEqual(b.utf8) { return true }
+    guard !a.isEmpty, !b.isEmpty, !a.utf8.contains(0), !b.utf8.contains(0) else { return false }
+    var sa = stat(), sb = stat()
+    let ra = a.withCString { lstat($0,&sa) }
+    let rb = b.withCString { lstat($0,&sb) }
+    if ra == 0 && rb == 0 {
+        return sa.st_mode & S_IFMT == S_IFDIR && sb.st_mode & S_IFMT == S_IFDIR &&
+            sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino
+    }
+    if ra == 0 || rb == 0 { return false }
+    return canonicalPath(a).utf8.elementsEqual(canonicalPath(b).utf8)
+}
+
+func showsWriteResult(command:String, last:Row, arguments:[String], folder:String) -> Bool {
+    guard command == "write", !last.isEmpty else { return false }
+    let resultTarget = last.str("requested_destination").isEmpty ? last.str("destination") : last.str("requested_destination")
+    let argTarget = arguments.firstIndex(of:"--output").flatMap { i in arguments.indices.contains(i+1) ? arguments[i+1] : nil } ?? ""
+    let effectiveTarget = resultTarget.isEmpty ? argTarget : resultTarget
+    return !effectiveTarget.isEmpty && sameDirectory(effectiveTarget,folder)
+}
+
 // One immutable request per presentation. A separate sheet flag can capture
 // the previous name before SwiftUI updates its content closure.
 struct ProfileRequest: Identifiable {

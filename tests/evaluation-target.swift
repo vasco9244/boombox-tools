@@ -31,12 +31,23 @@ let revision = "fixture"
                     matchesWriteTarget(plan,requested:requested,profile:"Player")
                 print(i,j,child.terminationStatus,good,id,plan.str("reason"))
                 if !good { failures += 1 }
+                precondition(sameDirectory(path,requested))
+                precondition(!sameDirectory(path,base))
+                precondition(showsWriteResult(command:"write",last:plan,arguments:args,folder:path))
+                precondition(showsWriteResult(command:"write",last:plan,arguments:args,folder:requested))
+                precondition(!showsWriteResult(command:"write",last:plan,arguments:args,folder:base))
                 for (k,v) in ["mode":"volume","destination":base,"requested_destination":base,"profile":"other"] {
                     var wrong = plan;wrong[k] = v
                     precondition(!matchesWriteTarget(wrong,requested:requested,profile:"Player"))
                 }
             }
+            let link = base+"/link"
+            try fm.createSymbolicLink(atPath:link,withDestinationPath:path)
+            precondition(!sameDirectory(path,link))
         }
+        precondition(sameDirectory(root+"/missing-a",root.replacingOccurrences(of:"/private/tmp/",with:"/tmp/")+"/missing-a"))
+        precondition(!sameDirectory(root+"/missing-a",root+"/missing-b"))
+        precondition(!sameDirectory(root,root+"/missing-a"))
         if failures > 0 { exit(1) }
     }
 }
