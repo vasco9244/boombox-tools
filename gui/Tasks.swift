@@ -186,7 +186,12 @@ struct WritePage:View {
         Divider()
         if s.previewValid || s.approval.str("kind") == "choice" {
             WritePlan(plan:plan)
-        } else if s.command == "write" && !s.last.isEmpty {
+        } else if s.command == "write" && !s.last.isEmpty && {
+            let resultTarget = s.last.str("requested_destination").isEmpty ? s.last.str("destination") : s.last.str("requested_destination")
+            let argTarget = s.arguments.firstIndex(of:"--output").flatMap { i in s.arguments.indices.contains(i+1) ? s.arguments[i+1] : nil } ?? ""
+            let effectiveTarget = resultTarget.isEmpty ? argTarget : resultTarget
+            return !effectiveTarget.isEmpty && effectiveTarget.utf8.elementsEqual(s.folder.utf8)
+        }() {
             ResultView(row:s.last)
         } else if !s.tracks.isEmpty {
             TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices)
@@ -279,49 +284,65 @@ struct DiagnosticPage:View {
     }
 }
 struct HistoryPage:View {
+    private struct Entry:Identifiable {
+        let id:String
+        let row:Row
+    }
     @LocalState private var opened:Row?
     @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
     var body:some View {
+        let jobEntries = s.jobList.enumerated().map { i, job in
+            let key = job.str("job_id")
+            return Entry(id:key.isEmpty ? "job.\(i)" : "job.\(key).\(i)",row:job)
+        }
+        let runEntries = s.history.enumerated().map { i, row in
+            let key = row.str("run_id")
+            return Entry(id:key.isEmpty ? "run.\(i)" : "run.\(key).\(i)",row:row)
+        }
         HStack {
             Text(t("historyHint"))
             Spacer()
             Button(t("loadJobs")) { s.launch(["config","jobs"]) }.disabled(s.running)
         }
         List {
-            ForEach(s.jobList.indices,id:\.self) { i in
-                let job = s.jobList[i]
-                let finished = job["finished"] as? Bool == true
-                HStack {
-                    Text(t(job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
-                    if let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
-                    if let count = job["unconfirmed"] as? Int {
-                        Text(t("unverified")+" \(count)").foregroundStyle(.orange)
-                        ForEach(job["unconfirmed_paths"] as? [String] ?? [],id:\.self) { path in
-                            Text(verbatim:path).font(.caption).textSelection(.enabled)
+            Section {
+                ForEach(jobEntries) { entry in
+                    let job = entry.row
+                    let finished = job["finished"] as? Bool == true
+                    HStack {
+                        Text(t(job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
+                        if let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
+                        if let count = job["unconfirmed"] as? Int {
+                            Text(t("unverified")+" \(count)").foregroundStyle(.orange)
+                            ForEach(job["unconfirmed_paths"] as? [String] ?? [],id:\.self) { path in
+                                Text(verbatim:path).font(.caption).textSelection(.enabled)
+                            }
                         }
-                    }
-                    Text(Date(timeIntervalSince1970:TimeInterval(job.num("date"))),style:.date)
-                    Text(verbatim:job.str("folder")+job.str("volume")).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if !finished && job["storage_matches"] as? Bool == false { Text(t("reconnect")) }
-                    else {
-                        Button(t("reselect")) {
-                            s.clearPinned(); s.selectedGroups = []; s.returning = job
-                            s.launch(["tracks","select","--selection",job.str("selection_id")]); s.page = "library"
-                        }.accessibilityIdentifier("jobs.reselect."+job.str("job_id"))
-                    }
-                }.disabled(s.running)
+                        Text(Date(timeIntervalSince1970:TimeInterval(job.num("date"))),style:.date)
+                        Text(verbatim:job.str("folder")+job.str("volume")).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if !finished && job["storage_matches"] as? Bool == false { Text(t("reconnect")) }
+                        else {
+                            Button(t("reselect")) {
+                                s.clearPinned(); s.selectedGroups = []; s.returning = job
+                                s.launch(["tracks","select","--selection",job.str("selection_id")]); s.page = "library"
+                            }.accessibilityIdentifier("jobs.reselect."+job.str("job_id"))
+                        }
+                    }.disabled(s.running)
+                }
             }
-            ForEach(s.history.indices,id:\.self) { i in
-                let row = s.history[i]
-                let notices = row.rows("gui_warnings")
-                HStack {
-                    DisclosureGroup(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")) { Raw(row:row) }
-                    if !notices.isEmpty {
-                        Button { opened = row } label: {
-                            Label(t("warnings")+" \(notices.count)",systemImage:"exclamationmark.triangle")
-                        }.accessibilityIdentifier("history.warnings."+row.str("run_id"))
+            Section {
+                ForEach(runEntries) { entry in
+                    let row = entry.row
+                    let notices = row.rows("gui_warnings")
+                    HStack {
+                        DisclosureGroup(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")) { Raw(row:row) }
+                        if !notices.isEmpty {
+                            Button { opened = row } label: {
+                                Label(t("warnings")+" \(notices.count)",systemImage:"exclamationmark.triangle")
+                            }.accessibilityIdentifier("history.warnings."+row.str("run_id"))
+                        }
                     }
                 }
             }

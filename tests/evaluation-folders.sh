@@ -87,7 +87,8 @@ for codec in aac mp3; do
         i=$((i+1))
     done
 done
-plan Formats | jq -e --arg d "$PWD/out" '.destination==$d'
+actual=$(plan Formats | jq -r '.destination')
+[[ -d $actual && $(stat -f '%d:%i' "$actual") == "$(stat -f '%d:%i' "$PWD/out")" ]]
 config profile Player mp3
 jq -e '.profiles.Player.preferred=="mp3"' "$cfg/settings.json"
 test "$(cat "$cfg/config.json")" = '{"user":true}'

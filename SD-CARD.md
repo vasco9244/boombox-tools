@@ -44,6 +44,12 @@ Use dedicated removable media. Back up elsewhere first. Confirm volume name, ide
 
 Before erasure the command rechecks the medium, old entries, capacity and sources. A changed or disconnected medium, unreadable input or failed cleanup stops the copy. Do not change sources or volumes during checks. Each copy checks the planned path and contents. After interruption inspect the reported removals, verified copies and the medium itself. Removed files cannot be rolled back. Do not assume an interrupted copy is complete. Preserve the sources and use a fresh preview. Eject normally after verifying results.
 
+### AppleDouble sidecar files (`._*`) on exFAT and FAT
+
+When writing to non-Apple filesystems such as exFAT or FAT32, macOS automatically creates hidden AppleDouble metadata files (`._<filename>`) to store extended attributes such as `com.apple.provenance`. By default, Boombox Tools leaves these files as created by macOS and does not alter OS extended-attribute or protection settings. Opening the volume again in Finder can also regenerate them.
+
+If a target player lists files solely by extension and misreads or skips `._*` entries, evaluate an opt-in cleanup option per device profile after confirming the behavior on the actual hardware. Any future cleanup must stay limited to verified AppleDouble sidecars created for audio files written by the current run, leaving user-created `._*` files untouched.
+
 ### Compare a plan with your settings
 
 Run inside the intended input tree. Substitute a saved profile and the exact label of your dedicated test medium. The profile must already match that device. Use the same options for the approved operation. This example only previews.

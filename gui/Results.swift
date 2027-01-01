@@ -174,6 +174,10 @@ struct ResultView:View {
                 }
             }
             if row["required_bytes"] != nil {
+                let target = row.str("requested_destination").isEmpty ? row.str("destination") : row.str("requested_destination")
+                if !target.isEmpty {
+                    Text(verbatim:target).font(.caption).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                }
                 Text(t("capacityNeed")+" "+bytesText(row["required_bytes"])+" · "+t("capacityAvailable")+" "+bytesText(row["available_bytes"]))
                     .font(.caption).textSelection(.enabled)
             }

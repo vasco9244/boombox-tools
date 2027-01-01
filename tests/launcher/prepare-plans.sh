@@ -25,6 +25,7 @@ mkdir reserve
 mv output/Large/20[1-3]* reserve/
 mkdir output/notes
 printf PDF >output/notes/file.pdf
+[[ $(find output/Large -type f | wc -l) -eq 200 && -f output/notes/file.pdf && $(find output -type f | wc -l) -eq 201 ]]
 find output -type f -exec shasum -a 256 {} + | LC_ALL=C sort >before.sha
 "$b" write Large --dry-run --format json >before.json
-jq -e '.add.new==3 and .add.existing==200 and .empty.music==200 and .empty.other==1' before.json
+jq -e '.selected==203 and .choice_required and .add.allowed and .add.new==3 and .add.existing==200 and .add.conversions==0 and .empty.allowed and .empty.new==203 and .empty.conversions==1 and (.empty|has("music")|not) and (.empty|has("other")|not) and (.empty|has("reason"))' before.json
