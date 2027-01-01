@@ -11,6 +11,7 @@ cat >"$root/change" <<'END'
 #!/bin/bash
 set -eu
 case $fault in
+  timestamp) touch -t 200101010101 "$file";;
   equal) mv "$file" "$d/original"; cp "$d/original" "$file";;
   missing) mv "$file" "$d/original";;
   link) mv "$file" "$d/original";ln -s "$d/original" "$file";;
@@ -21,8 +22,10 @@ END
 chmod 700 "$root/change"
 check(){ "$b" write --prepared "$id" --stage --dry-run --format json; }
 export d file fault
-for fault in equal missing link corrupt denied;do
-  for when in before add empty;do
+for fault in equal missing link corrupt denied timestamp;do
+  cases="before add empty"
+  [[ $fault != equal ]] || cases="$cases before-empty"
+  for when in $cases;do
     d=$root/$fault-$when
     mkdir "$d" "$d/out"
     echo protected >"$d/out/keep.pdf"
@@ -31,8 +34,8 @@ for fault in equal missing link corrupt denied;do
     file=$(jq -er '.work+"/"+.run_id+"/output-1.mp3"' "$d/ready")
     shasum -a256 "$file" >"$d/hash"
     hook="$root/change"; action=$when
-    if [[ $when == before ]];then
-      "$hook"; hook=; action=add
+    if [[ $when == before* ]];then
+      "$hook"; hook=; action=add; [[ $when != before-empty ]] || action=empty
       check >"$d/check" || :
     fi
     rc=0
@@ -41,11 +44,19 @@ for fault in equal missing link corrupt denied;do
     result=$d/run/result
     q=0; check >"$d/after" || q=$?
     jq -cr --arg n "$fault-$when" --slurpfile p "$d/after" '[$n,.status,.reason,.preparation_state,.next_action,.deleted,.written,.verified,.cleanup_pending,$p[0].next_action]' "$result"
-    [[ $when == before ]] || jq -se '[.[]|select(.kind=="choice" and .type=="approval")]|length==1' "$d/run/events" >/dev/null
-    if [[ $fault == equal ]];then
-      [[ $rc == 0 && $q == 1 && -f $d/original ]]
-      cmp "$d/original" "$file"
-      jq -e '.verified==3 and .converted==0 and .new_recording_count==0 and .cleanup_pending==1 and .next_action=="complete"' "$result" >/dev/null
+    [[ $when == before* ]] || jq -se '[.[]|select(.kind=="choice" and .type=="approval")]|length==1' "$d/run/events" >/dev/null
+    if [[ $fault == equal || $fault == timestamp ]];then
+      [[ $rc == 0 && $q == 1 ]]
+      pending=0
+      if [[ $fault == equal ]];then
+        pending=1
+        cmp "$d/original" "$file"
+      fi
+      if [[ $action == add ]];then [[ $(cat "$d/out/keep.pdf") == protected ]];else [[ ! -e $d/out/keep.pdf ]];fi
+      jq -se --arg id "$id" --argjson n "$pending" --slurpfile r "$d/ready" '
+        ([.[]|select(.type=="approval")|.kind]==["choice"]) and
+        (last|.prepared_id==$id and [.items[].relative_path]==[$r[0].items[].relative_path] and
+        .verified==3 and .written==3 and .unconfirmed==0 and .converted==0 and .new_recording_count==0 and .cleanup_pending==$n and .next_action=="complete")' "$d/run/events" >/dev/null
       (cd "$d/out";jq -r '.items[]|.sha256+"  "+.relative_path' "$result"|shasum -a256 -c - >"$d/verified")
       continue
     fi

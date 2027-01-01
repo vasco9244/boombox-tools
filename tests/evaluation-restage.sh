@@ -53,6 +53,11 @@ printf damaged >>"$rec/$bad"
 shasum -a256 "$rec/$bad" >"$p/hold.sha"
 "$b" write Record --stage --dry-run --format json >"$p/plan"
 jq -e '.new_recording_count==1 and .reuse_count==1 and (.recording_duration_seconds==180 or .recording_duration_seconds==360)' "$p/plan"
+rc=0; bash "$client" "$b" cancel "$p/declined" Record --stage || rc=$?
+[[ $rc == 130 ]]
+jq -se '([.[]|select(.type=="approval")|.kind]==["record"]) and all(.type!="recorded")' "$p/declined/events"
+rows |cmp - "$p/before"
+shasum -a256 -c "$p/hold.sha"
 stage single 1
 finish replaced
 rows >"$p/after"
