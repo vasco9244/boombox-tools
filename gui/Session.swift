@@ -12,9 +12,36 @@ import SwiftUI
     @Published var albums = true
     @Published var selectedGroups = [Row]()
     @Published private(set) var prepared = Row()
-    var hasFiles:Bool { !prepared.isEmpty }
+    var hasFiles:Bool { prepared["can_retry"] as? Bool == true }
+    func canReuse(_ result:Row) -> Bool {
+        hasFiles && result["can_retry"] as? Bool == true && prepared.str("prepared_id") == result.str("prepared_id")
+    }
+    // Serialize retirement with the next launch without replacing its result,
+    // user-facing history, progress or approval pipe.
+    private var maintenance:Task<Void,Never>?
+    @Published private(set) var cleanupPending = false
+    private func enqueue(_ args:[String]) {
+        let earlier = maintenance
+        maintenance = Task { [weak self] in
+            await earlier?.value
+            let reply:Row? = await withCheckedContinuation { continuation in
+                Companion().run(args+["--events"],onEvent:{ _ in },done:{ row,_,_ in continuation.resume(returning:row) })
+            }
+            if reply?.str("status") != "ok" || (reply?.num("cleanup_pending") ?? 0) > 0 {
+                self?.cleanupPending = true
+            }
+        }
+    }
+    func finishSession() async {
+        if ready { enqueue(["config","staging","end"]) }
+        await maintenance?.value
+    }
     var staging:Bool { command == "write" && arguments.dropFirst(3).first == "--stage" }
-    func resetFiles() { prepared = [:]; invalidatePreview() }
+    func resetFiles() {
+        if hasFiles { enqueue(["write","--prepared",prepared.str("prepared_id"),"--discard"]) }
+        prepared = [:]
+        invalidatePreview()
+    }
     @Published var marked = Set<Int>() { didSet { if oldValue != marked { resetFiles(); refreshMetrics() } } }
     @Published var profile = "" { didSet { if profile != oldValue { resetFiles() } } }
     @Published var loaded = false
@@ -150,6 +177,8 @@ import SwiftUI
             launchArgs.insert(contentsOf:live ? ["--events","--approval-events"] : ["--events"],at:index)
         }
         if writing && !preview { launchArgs += ["--plan-id",expectedPlan] }
+        let previous = maintenance
+        let start = {
         client.run(launchArgs,onEvent:{ [weak self] event in
             guard let self,self.pipe === client else { return }
             self.eventObserver?(event)
@@ -192,13 +221,17 @@ import SwiftUI
                 } else { checked = nil }
             } else if writing && !preview, let row = reply,row.str("status") == "ok" {
                 let action = row["choice_required"] as? Bool == false ? "add" : self.completedAction
-                if !self.matchesTarget(row,args) || expectedPlan != row.str("plan_id") ||
+                if !self.matchesTarget(row,args,result:true) || expectedPlan != row.str("plan_id") ||
                     action.isEmpty || action != row.str("operation") || row.num("verified") == 0 ||
                     row.num("verified") != row.num("selected") || row.rows().count != row.num("selected") ||
                     !row.rows().allSatisfy({ ["saved_verified","existing_verified"].contains($0.str("state")) }) ||
                     (action == "empty" && row.str("media_state") != "verified") ||
                     (action == "add" && row.num("deleted") != 0) { checked = nil }
                 else { self.prepared = [:] }
+            }
+            if writing && !preparing && self.hasFiles, let row = reply, row.str("status") != "ok",
+               row["can_retry"] as? Bool == false, row.str("status") != "cancelled" {
+                self.resetFiles()
             }
             if name == "tracks", args.starts(with:["tracks","select"]), let row=reply, row.str("status")=="ok" {
                 let indices = row.rows().map { $0.num("ordinal") }
@@ -220,15 +253,25 @@ import SwiftUI
             defer { self.returning = nil }
             if self.last.str("status") == "ok" {
                 switch name {
-                case "--capabilities": self.ready = true; self.capabilities = self.last
+                case "--capabilities":
+                    self.ready = true; self.capabilities = self.last
+                    self.enqueue(["config","staging","start"])
                 case "config":
                     if self.last["configuration"] != nil {
                         self.config = self.last.obj("configuration")
-                        if args.dropFirst().first != "show" { self.resetFiles() }
+                        if let ids = self.last["ready_ids"] as? [String], self.hasFiles,
+                           !ids.contains(self.prepared.str("prepared_id")) {
+                            self.prepared = [:]
+                        }
+                        if self.last.num("cleanup_pending") > 0 { self.cleanupPending = true }
+                        if !self.loaded || args.starts(with:["config","default"]) || self.config.obj("profiles")[self.profile] == nil {
+                            self.profile = self.config.str("default_profile")
+                        }
+                        if !self.loaded || args.starts(with:["config","output"]) || !self.hasFiles {
+                            self.folder = self.config.str("output")
+                        }
                         self.loaded = true
-                        self.profile = self.config.str("default_profile")
-                        self.folder = self.config.str("output")
-                        self.replaySeed = ""
+                        if !self.hasFiles { self.replaySeed = "" }
                     }
                     if let path = self.last["work"] as? String { self.work = path; self.recordings = self.last.str("recordings") }
                     if args.starts(with:["config","jobs"]) { self.jobList = self.last.rows("jobs") }
@@ -256,6 +299,8 @@ import SwiftUI
             }
             self.onFinish?(self.last,status)
         })
+        }
+        Task { await previous?.value; start() }
     }
     func duration(at date:Date) -> Double { max(0,(waiting ?? date).timeIntervalSince(started)-paused) }
     func clearPinned() { resetFiles(); replaySeed = ""; selection = ""; pinned = [:]; tracks = []; marked = []; resetMetrics([:]); resume = "" }
@@ -294,7 +339,7 @@ import SwiftUI
         if !seed.isEmpty { args += ["--seed",seed] }
         return args
     }
-    private func matchesTarget(_ plan:Row,_ args:[String]) -> Bool {
+    private func matchesTarget(_ plan:Row,_ args:[String],result:Bool = false) -> Bool {
         if args.dropFirst(3).first == "--stage" {
             return !hasFiles && plan.str("profile") == profile &&
                 ["preparation","ready"].contains(plan.str("phase")) && plan["destination"] == nil &&
@@ -305,10 +350,11 @@ import SwiftUI
               plan.str("selection_id") == prepared.str("selection_id"), args.count >= 5, args[1] == "--selection", !args[4].isEmpty else { return false }
         return args[3] == "--output" && matchesWriteTarget(plan,requested:args[4],profile:profile) &&
             plan.str("plan_id").utf8.count == 64 && plan.str("plan_id").allSatisfy(\.isHexDigit) &&
-            plan["choice_required"] is Bool && (plan["choice_required"] as? Bool == true ||
-                plan.obj("empty")["allowed"] as? Bool == false) &&
+            plan["choice_required"] is Bool &&
             plan.rows().count == plan.num("selected") && plan.num("selected") > 0 &&
-            plan.obj("add")["allowed"] is Bool && plan.obj("empty")["allowed"] is Bool
+            (result ? plan.str("next_action") == "complete" && plan["can_retry"] as? Bool == false :
+                (plan["choice_required"] as? Bool == true || plan.obj("empty")["allowed"] as? Bool == false) &&
+                plan.obj("add")["allowed"] is Bool && plan.obj("empty")["allowed"] is Bool)
     }
     func chooseWrite(_ action:String) {
         guard ["add","empty"].contains(action) else { return }

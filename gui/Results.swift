@@ -9,11 +9,7 @@ struct Metrics:View {
                 metric(t.count(row.num("selected")),t.duration(row["total_duration_seconds"]))
                 metric(t("record")+" · "+(row["new_recording_count"] is NSNull ? "—":String(row.num("new_recording_count"))),t.duration(row["recording_duration_seconds"]))
                 metric(t("totalETA"),t.duration(row["estimated_seconds"]))
-                if row["verified"] != nil {
-                    metric(t("new"),"\(row.num("new"))")
-                    metric(t("existing"),"\(row.num("existing"))")
-                    metric(t("verified"),"\(row.num("verified"))")
-                } else {
+                if row["verified"] == nil {
                     if let n = row["reuse_count"] as? Int { metric(t("reuse"),String(n)) }
                 }
             } else if row.str("command") == "import" {
@@ -91,6 +87,9 @@ struct TracksView:View {
                                 Text(t.reason(key)).font(.caption).foregroundStyle(.secondary)
                                 if row.str("action") == "record" {
                                     Text(t("range")+" "+t.duration(row["start"])+" – "+t.duration(row["end"])).font(.caption)
+                                }
+                                if row["written"] as? Bool == true && row["verified"] as? Bool == false {
+                                    Text(t("written")).font(.caption)
                                 }
                                 if !row.str("state").isEmpty { Text(t(row.str("state"))).font(.caption) }
                             }.foregroundStyle(["failed","review","unavailable"].contains(row.str("action")) || ["unavailable","conflict","unconfirmed"].contains(row.str("state")) ? Color.orange : Color.primary)
@@ -176,6 +175,7 @@ struct CapacityView:View {
     }
 }
 struct ResultView:View {
+    @EnvironmentObject var s:Session
     @EnvironmentObject var t:Words
     let row:Row
     @LocalState private var expanded = false
@@ -199,7 +199,7 @@ struct ResultView:View {
                 }
                 CapacityView(row:row)
                 if row.str("capacity_phase") == "after_erase" && row.str("reason").hasPrefix("capacity.") {
-                    Text(t.safe("afterEraseStop")).foregroundStyle(.orange)
+                    Text(t.safe(s.canReuse(row) ? "afterEraseStop" : "afterErasePrepare")).foregroundStyle(.orange)
                 }
             }
             if row["sample"] != nil { Text(verbatim:row.str("sample")).textSelection(.enabled) }

@@ -125,9 +125,12 @@ private func toolSearchPath(_ bundle:URL) -> String {
     return bin.path + ":" + system
 }
 
+// This token spans child invocations, never application launches.
+private let guiSession = UUID().uuidString
 func childEnvironment(bundle:URL = Bundle.main.bundleURL) -> [String:String] {
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = toolSearchPath(bundle)
+    env["BOOMBOX_GUI_SESSION"] = guiSession
     #if EVALUATION_FIXTURES
     if let root = env["BOOMBOX_FIXTURE"], root.hasPrefix("/") {
         let area = URL(fileURLWithPath:root).deletingLastPathComponent()

@@ -162,7 +162,7 @@ struct WritePage:View {
                 else { Text(t("layout."+p.str("layout"))+" · "+t(p.str("order"))).foregroundStyle(.secondary) }
                 Spacer()
                 if s.hasFiles {
-                    Button(t("changePlan")) { s.resetFiles(); s.last = [:] }
+                    Button(t("changePlan")) { s.resetFiles() }
                 } else {
                     Button(t("checkTracks")) { s.stage(preview:true) }
                         .buttonStyle(.borderedProminent).disabled(s.selection.isEmpty || p.isEmpty)
@@ -333,13 +333,21 @@ struct HistoryPage:View {
                     HStack {
                         Text(t(job.str("phase") == "ready" ? "stage":job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
                             .help(job.str("job_id"))
+                        if job["written"] != nil {
+                            Text(t("deleted")+" "+String(job.num("deleted")))
+                            Text(t("written")+" "+String(job.num("written")))
+                        }
                         if job.str("phase") != "ready", let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
                         if let count = job["unconfirmed"] as? Int {
                             Text(t("unverified")+" \(count)").foregroundStyle(.orange)
-                            ForEach(job["unconfirmed_paths"] as? [String] ?? [],id:\.self) { path in
-                                Text(verbatim:path).font(.caption).textSelection(.enabled)
-                            }
+                                .help((job["unconfirmed_paths"] as? [String] ?? []).joined(separator:"\n"))
                         }
+                        Button(t("details")) {
+                            var detail = job
+                            detail["run_id"] = job.str("job_id")
+                            detail["status"] = finished ? "ok" : "unconfirmed"
+                            opened = detail
+                        }.buttonStyle(.borderless).accessibilityIdentifier("jobs.details."+job.str("job_id"))
                         Text(Date(timeIntervalSince1970:TimeInterval(job.num("date"))),style:.date)
                         Text(verbatim:job.str("folder")+job.str("volume")).lineLimit(1).truncationMode(.middle)
                         Spacer()
@@ -358,7 +366,10 @@ struct HistoryPage:View {
                     let row = entry.row
                     let notices = row.rows("gui_warnings")
                     HStack {
-                        DisclosureGroup(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")) { Raw(row:row) }
+                        Text(t(row.str("command"))+" · "+t(row.str("status"))+" · "+row.str("run_id")).lineLimit(1).textSelection(.enabled)
+                        Spacer()
+                        Button(t("details")) { opened = row }.buttonStyle(.borderless)
+                            .accessibilityIdentifier("history.details."+row.str("run_id"))
                         if !notices.isEmpty {
                             Button { opened = row } label: {
                                 Label(t("warnings")+" \(notices.count)",systemImage:"exclamationmark.triangle")

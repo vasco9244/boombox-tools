@@ -55,10 +55,11 @@ import AppKit
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
-        guard let session,session.running else { return .terminateNow }
-        session.stop()
+        guard let session else { return .terminateNow }
+        if session.running { session.stop() }
         Task {
             while session.running { try? await Task.sleep(nanoseconds:100_000_000) }
+            await session.finishSession()
             sender.reply(toApplicationShouldTerminate:true)
         }
         return .terminateLater
@@ -132,6 +133,7 @@ struct Workspace:View {
                     }
                 }
                 Divider()
+                if s.cleanupPending { Text(t.safe("cleanupPending")).foregroundStyle(.orange) }
                 if s.running { ActivityBar() }
                 else {
                     HStack {

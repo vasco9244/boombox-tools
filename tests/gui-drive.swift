@@ -186,6 +186,28 @@ import SwiftUI
         await run(key+"-files") { s.stage(preview:false) }
         precondition(s.hasFiles && s.prepared.num("file_bytes") > 0 && s.prepared["destination"] == nil)
     }
+    // Exercise the real GUI owner across separate CLI processes. Only an
+    // explicit retirement or a changed selection/device may consume the set.
+    await prepareFiles("temporary")
+    let firstID = s.prepared.str("prepared_id")
+    let priorWork = URL(fileURLWithPath:s.work).appendingPathComponent(s.prepared.str("run_id")).path
+    precondition(FileManager.default.fileExists(atPath:priorWork))
+    try! FileManager.default.createDirectory(atPath:root+"/standby",withIntermediateDirectories:false)
+    await run("save-alternate") { s.launch(["config","output",root+"/standby"]) }
+    await run("save-original") { s.launch(["config","output",root+"/out"]) }
+    await run("save-same") { s.launch(["config","profile","Test","mp3"]) }
+    await run("other-player") { s.launch(["config","profile","Other","aac"]) }
+    precondition(s.hasFiles && s.prepared.str("prepared_id")==firstID)
+    let oldStop:Row = ["prepared_id":firstID,"can_retry":true]
+    precondition(s.canReuse(oldStop))
+    s.profile = "Other"; s.profile = "Test"
+    await run("changed-player") { s.launch(["config","show"]) }
+    precondition(!s.canReuse(oldStop) && !s.hasFiles && !FileManager.default.fileExists(atPath:priorWork))
+    await prepareFiles("marked")
+    let subsetWork = URL(fileURLWithPath:s.work).appendingPathComponent(s.prepared.str("run_id")).path
+    s.marked = [1]; s.marked = []
+    await run("changed-position") { s.launch(["config","show"]) }
+    precondition(!s.hasFiles && !FileManager.default.fileExists(atPath:subsetWork))
     await prepareFiles("first")
     for name in ["plan","write","retry"] {
         if name=="retry" { await prepareFiles("retry"); await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }

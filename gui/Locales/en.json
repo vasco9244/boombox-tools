@@ -201,6 +201,8 @@
   "capacityBalance": "Calculated balance",
   "capacityAfter": "Measured after clearing",
   "shortfall": "Shortfall",
+  "afterErasePrepare": "The folder was cleared. No files were written. Check the tracks and device, then prepare again.",
+  "cleanupPending": "Some staging files may remain. Check the work folder.",
   "afterEraseStop": "The folder was cleared. No files were written. Choose another folder and retry with the prepared files.",
   "preparation.changed": "Prepared files or inputs changed. Start over."
 }
