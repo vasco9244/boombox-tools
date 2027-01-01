@@ -64,8 +64,11 @@ test ! -e "$dead"; valid live
 "$b" config staging end --format json |jq -e '.discarded_sets==1'
 test ! -e "$dir"
 unset BOOMBOX_GUI_SESSION
-# This terminal set was invalidated by a deliberate active profile edit.
-id=$term;invalid terminal-edit
+# A different owner's settings and shutdown must not remove terminal files.
+id=$term dir=$td
+valid terminal
+"$b" write --prepared "$id" --discard --format json >"$p/terminal-end"
+test ! -e "$dir"
 stage standalone
 BOOMBOX_GUI_SESSION=$(uuidgen) "$b" config staging end --format json >"$p/end2"
 valid standalone

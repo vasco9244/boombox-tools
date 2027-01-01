@@ -107,6 +107,9 @@ struct PreparedWrite {
                 guard let entry = try? decode(id) else { continue }
                 let shouldRemove:Bool
                 if let updated {
+                    // A settings change can retire this client's sets only. Other
+                    // owners must revalidate the binding before their next write.
+                    guard entry.mine else { continue }
                     let changedDefault = settings.root["default_profile"] as? String != updated.root["default_profile"] as? String
                     shouldRemove = try settings.storageID() != updated.storageID() || settings.artist != updated.artist ||
                         (changedDefault && settings.root["default_profile"] as? String == entry.profile) ||
