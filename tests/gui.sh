@@ -94,11 +94,13 @@ done
 jq -se '.[-1].recording_duration_seconds==180' recPlan.ndjson
 jq -se '.[-1].recording_duration_seconds==0' reuse.ndjson
 jq -se '.[-1].recorded==1' again.ndjson
-jq -se '([.[]|select(.type=="approval")|.kind]==["choice","record"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null and .[-1].deleted==0 and .[-1].written==0' record-only.ndjson
+jq -se '([.[]|select(.type=="approval")|.kind]==["record"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null and all(.[];.destination==null) and (.[-1].deleted//0)==0 and (.[-1].written//0)==0' record-only.ndjson
 jq -se '.[-1].audio.codec=="alac"' info.ndjson
 mkdir standalone
-"$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone --dry-run --format json > solo-plan.json
-bash "$here/folder-client.sh" "$bin/boombox" add "$work/solo" --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --output standalone
+"$bin/boombox" write --selection "$(jq -sr '.[-1].selection_id' select.ndjson)" --profile Test --stage --format json > solo-ready.json
+jq -se '[.[]|select(.type=="ready")]|length==1' first-files.ndjson
+"$bin/boombox" write --prepared "$(jq -er .prepared_id solo-ready.json)" --output standalone --dry-run --format json > solo-plan.json
+bash "$here/folder-client.sh" "$bin/boombox" add "$work/solo" --prepared "$(jq -er .prepared_id solo-ready.json)" --output standalone
 cp solo/result solo-result.json
 jq -S '.items' solo-plan.json > solo-items.json
 jq -sS '.[-1].items' plan.ndjson > gui-items.json

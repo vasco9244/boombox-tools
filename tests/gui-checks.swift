@@ -82,6 +82,12 @@ let revision = "0123456789abcdef0123456789abcdef01234567"
         var aborted = start
         _ = try aborted.consume(event(2,"result",["status":"cancelled"]))
         precondition(aborted.verified(130) != nil && aborted.verified(0) == nil)
+        var staged = start
+        let ready:Row = ["phase":"ready","prepared_id":String(repeating:"a",count:64),"file_bytes":500,"selected":1,"items":[["ordinal":1]]]
+        _ = try staged.consume(event(2,"ready",ready))
+        var repeated = staged
+        precondition((try? repeated.consume(event(3,"ready",ready))) == nil)
+        precondition((try? staged.consume(event(3,"result",["status":"ok","prepared_id":"other"]))) == nil)
         let challenge:Row = ["kind":"record","request_id":UUID().uuidString,"plan":["items":[["ordinal":1]]]]
         _ = try start.consume(event(2,"approval",challenge))
         precondition((try? start.consume(event(3,"approval",challenge))) == nil)

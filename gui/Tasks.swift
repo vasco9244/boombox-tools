@@ -153,23 +153,6 @@ struct WritePage:View {
         let plan = s.approval.str("kind") == "choice" ? s.approval.obj("plan") : s.last
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                VStack(alignment:.leading,spacing:4) {
-                    Text(t(usesDefault ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
-                    // Keep even an unbroken path from setting the minimum height
-                    // of the entire split view during zero-width measurement.
-                    ScrollView(.vertical) {
-                        Text(verbatim:s.folder).font(.headline).textSelection(.enabled)
-                            .frame(maxWidth:.infinity,alignment:.leading)
-                    }.frame(height:44).help(s.folder)
-                    #if EVALUATION_FIXTURES
-                    .background(PlanViewportProbe())
-                    #endif
-                }
-                Spacer()
-                if !usesDefault && !saved.isEmpty { Button(t("restore")) { s.folder = saved } }
-                Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
-            }
-            HStack {
                 Picker(t("device"),selection:$s.profile) {
                     Text(t("choose")).tag("")
                     ForEach(s.config.obj("profiles").keys.sorted(),id:\.self) { Text(verbatim:$0).tag($0) }
@@ -178,16 +161,53 @@ struct WritePage:View {
                 if p.isEmpty { Button(t("needDevice")) { s.page = "settings" } }
                 else { Text(t("layout."+p.str("layout"))+" · "+t(p.str("order"))).foregroundStyle(.secondary) }
                 Spacer()
-                Button(t("preview")) { s.output(s.profile,s.folder,replace:false,preview:true,seed:s.replaySeed) }
-                    .buttonStyle(.borderedProminent).disabled(s.folder.isEmpty || s.selection.isEmpty || p.isEmpty)
+                if s.hasFiles {
+                    Button(t("changePlan")) { s.resetFiles(); s.last = [:] }
+                } else {
+                    Button(t("checkTracks")) { s.stage(preview:true) }
+                        .buttonStyle(.borderedProminent).disabled(s.selection.isEmpty || p.isEmpty)
+                }
             }
             SelectionBar()
+            if s.hasFiles {
+                HStack {
+                    Label(t("filesReady"),systemImage:"checkmark.circle")
+                    Text(t.count(s.prepared.num("selected"))+" · "+t.duration(s.prepared["total_duration_seconds"]))
+                    Text(t("fileTotal")+" "+exactBytes(s.prepared["file_bytes"]))
+                    Text(t("convert")+" "+String(s.prepared.num("converted")))
+                }.font(.headline).textSelection(.enabled)
+            }
+            if s.hasFiles || (s.command == "write" && !s.staging && !s.last.isEmpty) {
+                HStack {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(t(usesDefault ? "destination":"once")).font(.caption).foregroundStyle(.secondary)
+                        // Keep even an unbroken path from setting the minimum height
+                        // of the entire split view during zero-width measurement.
+                        ScrollView(.vertical) {
+                            Text(verbatim:s.folder).font(.headline).textSelection(.enabled)
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                        }.frame(height:44).help(s.folder)
+                        #if EVALUATION_FIXTURES
+                        .background(PlanViewportProbe())
+                        #endif
+                    }
+                    Spacer()
+                    if !usesDefault && !saved.isEmpty { Button(t("restore")) { s.folder = saved } }
+                    Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
+                    if s.hasFiles {
+                        Button(t("checkFolder")) { s.output(s.profile,s.folder,replace:false,preview:true,seed:s.replaySeed) }
+                            .buttonStyle(.borderedProminent).disabled(s.folder.isEmpty)
+                    }
+                }
+            }
         }.disabled(s.running)
         Divider()
         if s.previewValid || s.approval.str("kind") == "choice" {
             WritePlan(plan:plan)
-        } else if showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder) {
+        } else if (s.staging && !s.last.isEmpty && s.last.str("status") != "ok") || showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder) {
             ResultView(row:s.last)
+        } else if s.hasFiles {
+            TracksView(rows:s.prepared.rows(),editable:false,notices:s.prepared.notices)
         } else if !s.tracks.isEmpty {
             TracksView(rows:s.tracks,editable:true,notices:s.pinned.notices)
         } else { ContentUnavailableView(t("pickMusic"),systemImage:"music.note.list",description:Text(t("pinHint"))) }
@@ -213,17 +233,22 @@ struct WritePlan:View {
                     Spacer()
                     Text(t("layout."+plan.str("layout"))+" · "+t(plan.str("order")))
                 }.font(.headline)
-                if choice {
+                if s.staging {
+                    Text(t("convert")+" "+n(plan,"planned_conversions")+" · "+t("laterFolder"))
+                    Button(t("stage")) { s.stage(preview:false) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!s.canStartWrite(s.stageArguments(plan.str("seed"))))
+                } else if choice {
                     Text(t.safe("eraseQuestion")).font(.headline).fixedSize(horizontal:false,vertical:true)
                 }
-                ForEach(choice ? ["add","empty"] : ["add"],id:\.self) { key in
+                ForEach(s.staging ? [] : (choice ? ["add","empty"] : ["add"]),id:\.self) { key in
                     let option = plan.obj(key), erase = key == "empty"
                     HStack(spacing:16) {
                         VStack(alignment:.leading,spacing:5) {
                             Text(t.safe(erase ? "removeInside":"keepInside")).fontWeight(.medium)
                             if !erase { Text(t("verified")+" "+n(add,"existing")) }
-                            Text(t(erase ? "writeTotal":"new")+" "+n(option,"new")+" · "+t("convert")+" "+n(option,"conversions"))
-                            Text(t("capacityEstimate")+" "+bytesText(plan[erase ? "estimated_empty_bytes":"estimated_bytes"])).font(.caption)
+                            Text(t(erase ? "writeTotal":"new")+" "+n(option,"new"))
+                            CapacityView(row:option)
                             if !option.str("reason").isEmpty { Text(t.reason(option.str("reason"))).foregroundStyle(.orange) }
                         }
                         Spacer()
@@ -233,7 +258,7 @@ struct WritePlan:View {
                     }.padding(12).background(.quaternary.opacity(0.45),in:RoundedRectangle(cornerRadius:12))
                 }
                 HStack {
-                    Button(t.safe("cancel")) { if pending { s.stop() } else { s.invalidatePreview(); s.last = ["status":"cancelled"] } }
+                    Button(t.safe("cancel")) { if pending { s.stop() } else { s.invalidatePreview(); s.last = ["status":"cancelled","requested_destination":s.staging ? "" : s.folder] } }
                     Spacer()
                     Text(t("separateApproval")).font(.caption).foregroundStyle(.secondary)
                 }
@@ -306,8 +331,9 @@ struct HistoryPage:View {
                     let job = entry.row
                     let finished = job["finished"] as? Bool == true
                     HStack {
-                        Text(t(job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
-                        if let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
+                        Text(t(job.str("phase") == "ready" ? "stage":job.str("command"))+" · "+t(finished ? "ok":"unconfirmed"))
+                            .help(job.str("job_id"))
+                        if job.str("phase") != "ready", let count = job["confirmed"] as? Int { Text(t("verified")+" \(count)") }
                         if let count = job["unconfirmed"] as? Int {
                             Text(t("unverified")+" \(count)").foregroundStyle(.orange)
                             ForEach(job["unconfirmed_paths"] as? [String] ?? [],id:\.self) { path in

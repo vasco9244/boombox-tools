@@ -156,6 +156,25 @@ struct Raw:View {
         }
     }
 }
+func exactBytes(_ value:Any?) -> String {
+    guard let n = value as? Int64 else { return "—" }
+    return String(n)+" B"
+}
+struct CapacityView:View {
+    @EnvironmentObject var t:Words
+    let row:Row
+    var body:some View {
+        VStack(alignment:.leading,spacing:3) {
+            if row["total_bytes"] != nil {
+                Text(t("capacityTotal")+" "+exactBytes(row["total_bytes"])+" · "+t("capacityBalance")+" "+exactBytes(row["total_remaining_bytes"]))
+            }
+            if row["available_bytes"] != nil {
+                Text(t(row.str("capacity_phase") == "after_erase" ? "capacityAfter":"capacityAvailable")+" "+exactBytes(row["available_bytes"]))
+            }
+            Text(t("capacityNeed")+" "+exactBytes(row["required_bytes"])+" · "+t("shortfall")+" "+exactBytes(row["shortfall_bytes"]))
+        }.font(.caption).textSelection(.enabled)
+    }
+}
 struct ResultView:View {
     @EnvironmentObject var t:Words
     let row:Row
@@ -178,18 +197,13 @@ struct ResultView:View {
                 if !target.isEmpty {
                     Text(verbatim:target).font(.caption).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
-                Text(t("capacityNeed")+" "+bytesText(row["required_bytes"])+" · "+t("capacityAvailable")+" "+bytesText(row["available_bytes"]))
-                    .font(.caption).textSelection(.enabled)
+                CapacityView(row:row)
+                if row.str("capacity_phase") == "after_erase" && row.str("reason").hasPrefix("capacity.") {
+                    Text(t.safe("afterEraseStop")).foregroundStyle(.orange)
+                }
             }
             if row["sample"] != nil { Text(verbatim:row.str("sample")).textSelection(.enabled) }
             if !row.rows().isEmpty { Metrics(row:row) }
-            if row["estimated_bytes"] != nil && row["required_bytes"] == nil {
-                HStack {
-                    Text(t("capacityEstimate")+" "+(row["estimated_bytes"] is NSNull ? t("unknown"):bytesText(row["estimated_bytes"])))
-                    Text(verbatim:row.str("profile")).bold()
-                    Text(verbatim:row.str("destination")).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                }
-            }
             DisclosureGroup(t("technical"),isExpanded:$expanded) {
                 ScrollView { Raw(row:row.filter{$0.key != "items"}) }.frame(maxHeight:180)
             }

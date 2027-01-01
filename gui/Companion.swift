@@ -143,6 +143,7 @@ struct StreamCheck {
     var count = 0, id = ""
     var result:Row?
     var gates = Set<String>()
+    private(set) var preparedID = ""
     mutating func consume(_ data:Data) throws -> Row {
         guard result == nil, let event = try JSONSerialization.jsonObject(with:data) as? Row,
               event.str("version") == edition, event.str("commit") == revision,
@@ -158,19 +159,31 @@ struct StreamCheck {
                   Set(event["operations"] as? [String] ?? []) == ["config","import","prepare","write","tracks","orphans"] else { throw Invalid.stream }
         } else if (kind == "start") != (count == 0) { throw Invalid.stream }
         switch kind {
+        case "ready":
+            let key = event.str("prepared_id")
+            guard command == "write", preparedID.isEmpty, !gates.contains("choice"),
+                  key.count == 64, key.allSatisfy(\.isHexDigit), event.str("phase") == "ready",
+                  event.num("selected") > 0, event.num("selected") == event.rows().count,
+                  event.num("file_bytes") > 0 else { throw Invalid.stream }
+            preparedID = key
         case "approval":
             let gate = event.str("kind"), plan = event.obj("plan")
             guard UUID(uuidString:event.str("request_id")) != nil, !plan.rows().isEmpty,
                   gates.insert(event.str("request_id")).inserted else { throw Invalid.stream }
             if gate == "record" {
-                guard ["prepare","write"].contains(command),gates.insert("record").inserted else { throw Invalid.stream }
+                guard ["prepare","write"].contains(command),preparedID.isEmpty, !gates.contains("choice"), gates.insert("record").inserted else { throw Invalid.stream }
             } else {
                 guard command == "write",gate == "choice",plan.str("mode") == "folder",
                       plan.rows().count == plan.num("selected"),!plan.str("plan_id").isEmpty,
-                      plan["choice_required"] as? Bool == true, !gates.contains("record"),
+                      plan["choice_required"] as? Bool == true, !preparedID.isEmpty, plan.str("prepared_id") == preparedID,
                       gates.insert("choice").inserted else { throw Invalid.stream }
             }
-        case "result": result = event
+        case "result":
+            if command == "write", event.str("status") == "ok",
+               event.str("phase") == "ready" || !preparedID.isEmpty {
+                guard !preparedID.isEmpty, event.str("prepared_id") == preparedID else { throw Invalid.stream }
+            }
+            result = event
         case "progress":
             guard let n = event["completed"] as? Double, n >= 0, event["total"] is NSNull || (event["total"] as? Double ?? -1) >= n else { throw Invalid.stream }
         case "start","warning","recorded": break

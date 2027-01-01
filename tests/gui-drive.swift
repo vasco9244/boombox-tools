@@ -21,7 +21,7 @@ import SwiftUI
     let info:Row = ["page":session.page,"language":words.chosen,"commit":revision,"version":edition,
         "metrics":session.metrics,"positions":session.positions,"selected":session.selectedCount as Any,
         "exit":session.lastExit as Any,"selection":session.selection,
-        "command":session.arguments,"result":session.last,"capabilities":session.capabilities,
+        "command":session.arguments,"result":session.last,"prepared":session.prepared,"jobs":session.jobList,"capabilities":session.capabilities,
         "prompt":session.approval.str("kind"),"plan":session.approval.obj("plan")]
     do {
         let data = try JSONSerialization.data(withJSONObject:info,options:.sortedKeys)
@@ -180,13 +180,29 @@ import SwiftUI
     await shot("library","en",true,true)
     s.page = "write"; s.profile = "Test"; s.folder = root+"/out"
     precondition(sameDirectory(s.folder,s.config.str("output")))
+    func prepareFiles(_ key:String) async {
+        await run(key+"-check") { s.stage(preview:true) }
+        precondition(!s.hasFiles && s.previewValid && s.last["destination"] == nil)
+        await run(key+"-files") { s.stage(preview:false) }
+        precondition(s.hasFiles && s.prepared.num("file_bytes") > 0 && s.prepared["destination"] == nil)
+    }
+    await prepareFiles("first")
     for name in ["plan","write","retry"] {
-        if name=="retry" { await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
+        if name=="retry" { await prepareFiles("retry"); await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
         await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true,true) }
         if name == "write" {
             precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
             precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.config.str("output")))
+        }
+    }
+    for status in ["ok","cancelled","partial"] {
+        let targets = [root+"/out",root+"/temp1",root+"/temp2",root+"/out"]
+        for (a,b) in zip(targets,targets.dropFirst()) {
+            let result:Row = ["status":status,"destination":a,"required_bytes":20480,"deleted":1,"verified":2]
+            let args = ["write","--output",a]
+            precondition(showsWriteResult(command:"write",last:result,arguments:args,folder:a))
+            precondition(!showsWriteResult(command:"write",last:result,arguments:args,folder:b))
         }
     }
     s.page = "library"
@@ -195,6 +211,7 @@ import SwiftUI
         s.page = "write"
         s.folder = "/Volumes/"+volume+"/subfolder"
         precondition(!sameDirectory(s.folder,s.config.str("output")))
+        await prepareFiles("replace")
         await run("replace-preview") { s.output("Test",s.folder,replace:false,preview:true) }
         await run("replace") { s.output("Test",s.folder,replace:false,preview:false) }
         precondition(s.last.num("deleted") >= 1 && s.last.num("verified") == 2)
@@ -260,8 +277,8 @@ import SwiftUI
     await run("again") { s.launch(["prepare","--selection",s.selection,"--items","1","--rerecord"]) }
     s.page = "write"
     await run("record-select") { s.launch(["tracks","select","--playlist-id","21"]) }
-    await run("record-plan") { s.output("Test",s.folder,replace:false,preview:true) }
-    await run("record-only",130) { s.output("Test",s.folder,replace:false,preview:false) }
+    await run("record-plan") { s.stage(preview:true) }
+    await run("record-only",130) { s.stage(preview:false) }
     let cancelled = s.last.str("run_id")
     precondition(!cancelled.isEmpty && s.last.num("deleted") == 0 && s.last.num("written") == 0)
     await run("unconfirmed") { s.launch(["config","jobs"]) }
@@ -287,6 +304,7 @@ import SwiftUI
         await shot("mixed","ja",true,true)
         s.page = "write"; s.folder = root+"/large"
         for name in ["scale","scale-retry"] {
+            await prepareFiles(name)
             await run(name+"-preview") { s.output("Test",s.folder,replace:false,preview:true) }
             await run(name) { s.output("Test",s.folder,replace:false,preview:false) }
         }
