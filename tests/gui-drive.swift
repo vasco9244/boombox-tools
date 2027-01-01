@@ -245,13 +245,26 @@ import SwiftUI
     await run("changed-position") { s.launch(["config","show"]) }
     precondition(!s.hasFiles && !FileManager.default.fileExists(atPath:subsetWork) && !fm.fileExists(atPath:freshWork))
     await prepareFiles("first")
+    let exchanged = s.work+"/"+s.prepared.str("run_id")+"/output-1.mp3"
+    let original = root+"/held-copy.mp3"
     for name in ["plan","write","retry"] {
         if name=="retry" { await prepareFiles("retry"); await run("plan-retry") { s.output("Test",s.folder,preview:true) } }
+        if name == "write" {
+            // A byte-identical replacement is usable, but the CLI must leave it alone.
+            try! fm.moveItem(atPath:exchanged,toPath:original)
+            try! fm.copyItem(atPath:original,toPath:exchanged)
+        }
         await run(name) { s.output("Test",root+"/out",preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true,true) }
         if name == "write" {
+            precondition(s.last.num("cleanup_pending") == 1 && s.cleanupPending)
+            precondition(fm.contentsEqual(atPath:original,andPath:exchanged))
+            await shot("pending","ja"); await shot("pending","en",true)
             precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
             precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.config.str("output")))
+        }
+        if name == "retry" {
+            precondition(s.last["cleanup_pending"] as? Int == 0 && !s.cleanupPending)
         }
     }
     for status in ["ok","cancelled","partial"] {

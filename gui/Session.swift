@@ -20,7 +20,9 @@ import SwiftUI
     // Serialize retirement with the next launch without replacing its result,
     // user-facing history, progress or approval pipe.
     private var maintenance:Task<Void,Never>?
-    @Published private(set) var cleanupPending = false
+    @Published private var maintenancePending = false
+    // A write reports its own pending cleanup. Don't carry it into the next result.
+    var cleanupPending:Bool { maintenancePending || last.num("cleanup_pending") > 0 }
     private func enqueue(_ args:[String]) {
         let earlier = maintenance
         maintenance = Task { [weak self] in
@@ -29,7 +31,7 @@ import SwiftUI
                 Companion().run(args+["--events"],onEvent:{ _ in },done:{ row,_,_ in continuation.resume(returning:row) })
             }
             if reply?.str("status") != "ok" || (reply?.num("cleanup_pending") ?? 0) > 0 {
-                self?.cleanupPending = true
+                self?.maintenancePending = true
             }
         }
     }
@@ -281,7 +283,7 @@ import SwiftUI
                            !ids.contains(self.prepared.str("prepared_id")) {
                             self.prepared = [:]; self.recoveryAction = ""
                         }
-                        if self.last.num("cleanup_pending") > 0 { self.cleanupPending = true }
+                        if self.last.num("cleanup_pending") > 0 { self.maintenancePending = true }
                         if !self.loaded || args.starts(with:["config","default"]) || self.config.obj("profiles")[self.profile] == nil {
                             self.profile = self.config.str("default_profile")
                         }

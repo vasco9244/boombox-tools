@@ -1,5 +1,16 @@
 # Reusable Mac launcher · 実機用ランチャー
 
+For a standalone checkout, pin the full candidate commit from GitHub and keep these paths together. The 203-track test also uses the client, terminal helper and fixture generator below. Use a fresh directory, with Git and the existing Mac development tools.
+
+GitHubから単独取得するときは候補の完全なコミットSHAを指定し、次の配置を保ちます。203曲試験用の補助プログラムも含みます。既存のMac開発環境で、新しいディレクトリに取得してください。
+
+```sh
+git clone --filter=blob:none --no-checkout --single-branch --branch dev https://github.com/vasco9244/boombox-tools.git launcher-check
+cd launcher-check
+git cat-file -e "${COMMIT:?}^{commit}" &&
+git restore --source="$COMMIT" --worktree -- tests/launcher tests/gui-take.sh tests/folder-client.sh tests/evaluation-folders.sh tests/evaluation_terminal.swift
+```
+
 Use the repository copy of launch.command with gui-take.sh in its parent directory. Keep the same file on the same Mac and account. Approve the launcher itself if prompted. It grants no trust to an app. Use only your own locally built, signed synthetic app with a known full commit. Launch Services and normal macOS checks still apply to each build. If blocked, close the notice and stop that case. Never store credentials or remove quarantine. Do not package this directory.
 
 同じMac・同じ利用者で、リポジトリ内のlaunch.commandを固定し、親のgui-take.shと一緒に使います。初回に求められたときだけランチャー自体を確認します。各アプリには通常の起動検査があります。対象は完全SHAの分かる自前の署名済み合成版に限定します。拒否時は通知を閉じ、その試験を止めます。認証情報を保存せず、隔離属性を消さないでください。このディレクトリは配布対象外です。
