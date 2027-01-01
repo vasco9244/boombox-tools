@@ -19,6 +19,18 @@ ffmpeg -nostdin -v error -f lavfi -i sine=frequency=750:duration=0.6 -c:a flac b
 touch .new-gui-test
 echo isolated > music/library-id
 echo '[]' > music/catalog.json
+# Exercise actual sheet dismissal, CLI cleanup and process exit before other jobs.
+mkdir startup
+(
+    cd startup
+    mkdir home music
+    touch .new-gui-test
+    export HOME=$PWD/home XDG_CONFIG_HOME=$PWD/config XDG_CACHE_HOME=$PWD/cache
+    export BOOMBOX_FIXTURE=$PWD/music BB_GUI_TEST=$PWD BB_GUI_CANCEL_SETUP=1
+    "$bin/BoomboxGUI" >gui.stdout 2>gui.stderr
+    [[ -s cancel-start && ! -e config/boombox-tools/settings.json ]]
+    echo "PASS first setup cancelled, app terminated without saving"
+)
 for n in 1 3; do
     ffmpeg -nostdin -v error -f lavfi -i sine=frequency=$((200*n)):duration=0.4 -c:a flac "input/$n.flac"
 done

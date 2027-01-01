@@ -178,7 +178,7 @@ import SwiftUI
         }
         if writing && !preview { launchArgs += ["--plan-id",expectedPlan] }
         let previous = maintenance
-        let start = {
+        let start = { [weak self] in
         client.run(launchArgs,onEvent:{ [weak self] event in
             guard let self,self.pipe === client else { return }
             self.eventObserver?(event)

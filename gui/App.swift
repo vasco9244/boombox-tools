@@ -154,7 +154,12 @@ struct Workspace:View {
         .disabled(s.approval.str("kind") == "choice" && s.page != "write")
         .sheet(isPresented:Binding(get:{s.setup},set:{_ in}),onDismiss:{
             // AppKit can deny termination while a modal sheet is still attached.
-            if s.abandoningSetup { DispatchQueue.main.async { NSApp.terminate(nil) } }
+            if s.abandoningSetup {
+                // AppKit waits for the deferred termination reply in a nested loop.
+                // Enter it from a run-loop timer, outside the main dispatch queue
+                // needed by the CLI cleanup task and its completion handler.
+                NSApp.perform(#selector(NSApplication.terminate(_:)), with:nil, afterDelay:0)
+            }
         }) {
             DestinationSetup().interactiveDismissDisabled()
         }

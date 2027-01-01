@@ -132,6 +132,19 @@ import SwiftUI
     setup.abandonSetup()
     precondition(!setup.setup && setup.abandoningSetup && setup.config.isEmpty)
     await run("boot") { s.boot() }
+    if env["BB_GUI_CANCEL_SETUP"] == "1" {
+        // A model-only cancellation misses deadlocks between sheet dismissal
+        // and the asynchronous application termination delegate.
+        DispatchQueue.global().asyncAfter(deadline:.now()+15) { exit(109) }
+        await run("empty-config") { s.launch(["config","show"]) }
+        while !NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            try? await Task.sleep(nanoseconds:50_000_000)
+        }
+        precondition(s.setup)
+        save("cancel-start",Data("setup".utf8))
+        s.abandonSetup()
+        return
+    }
     if let icon = NSApp.applicationIconImage?.tiffRepresentation { save("app-icon.tiff",icon) }
     if let icon = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath).tiffRepresentation { save("workspace-icon.tiff",icon) }
     precondition(s.folder.isEmpty && s.capabilities.obj("tools")["ffmpeg"] as? Bool == true)
