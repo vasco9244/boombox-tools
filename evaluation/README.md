@@ -56,3 +56,9 @@ Only tracks passing the final readback count as verified. Inspect unconfirmed fi
 With the fixture CLI and new directories, run `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE` in Bash. In isolated Mix and Record environments run `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` and `tests/evaluation-readback.sh CLI ROOT`. Check real 4 KiB and 32 KiB allocations. Limit free space only on a disposable virtual disk and verify the exact deletion count. Run tests/evaluation-ready.sh CLI LOG NEW_DIRECTORY on the synthetic Mix.
 
 One-time and saved paths can contain combining marks. The GUI also passes the original UTF-8 spelling. The CLI checks it against the directory opened from the argument, then binds the plan and checks again at execution. Compile `tests/evaluation-target.swift` with `gui/Companion.swift` and run it with the absolute fixture CLI and a fresh directory in a Mix and Player environment.
+
+### Prepared files and results
+
+Check reuse without a folder with `write --prepared ID --stage --dry-run`. Read `can_retry` and `next_action` before retrying. Replan after changing either folder or cancelling. Discard the affected set when changing tracks, order or the active device. At GUI exit and after a crash on next startup the CLI cleans only identified GUI staging files. Separate terminal preparations and recordings survive. Inspect leftovers when `cleanup_pending` is positive.
+
+New, existing and conflicting files describe plans. Results and `config jobs` count writes and verified readbacks independently. Unconfirmed tracks may or may not remain. Preview again to check.

@@ -34,7 +34,7 @@ enum Operation: String, CaseIterable {
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " [--stage | --output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run] [--plan-id ID] or --prepared ID [--output DIRECTORY | --discard]\nPreview without changes with --dry-run. Use --stage to prepare all tracks without a destination. Use --prepared ID --discard to remove that verified staging set. After recording approval and conversion, choose a folder or retry with write --prepared ID. The configured folder and --output are candidates. Supported audio is not re-encoded. Source selection skips .DS_Store. Empty folders need no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later changes, if total capacity permits. This is irreversible. Measured free space after erasure may still be insufficient. Only final readback counts as verified."
+        case .write: return selection + " [--stage | --output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run] [--plan-id ID] or --prepared ID [--output DIRECTORY | --discard]\nPreview without changes with --dry-run. Use --stage to prepare all tracks without a destination. Use --prepared ID --stage --dry-run to check reuse without a destination. Use --prepared ID --discard to remove that verified staging set. After recording approval and conversion, choose a folder or retry with write --prepared ID. The configured folder and --output are candidates. Supported audio is not re-encoded. Source selection skips .DS_Store. Empty folders need no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later changes, if total capacity permits. This is irreversible. Measured free space after erasure may still be insufficient. Only final readback counts as verified. Unconfirmed positions make no claim about files still present. Changing output or cancelling preserves valid staged files. Changing the active profile, discarding or finishing retires them."
         }
     }
     var selection: String {
@@ -107,14 +107,14 @@ final class Response {
         if !machine && type == "result" {
             if let rows = data["items"] as? [Object] {
                 if command == "write" {
-                    printPlan(data)
-                    for k in ["planned_conversions","file_bytes","converted","capacity_phase","required_bytes","total_bytes","total_remaining_bytes","available_bytes","shortfall_bytes","media_state","prepared_id"] {
+                    if data["written"] == nil { printPlan(data) }
+                    for k in ["planned_conversions","file_bytes","converted","capacity_phase","required_bytes","total_bytes","total_remaining_bytes","available_bytes","shortfall_bytes","media_state","prepared_id","next_action","cleanup_pending"] {
                         if let value = data[k] { report("\(k)  \(value)") }
                     }
                     if data["media_state"] as? String == "erased" && data["written"] as? Int == 0 { report("Erasure completed. Nothing written. Choose another folder and retry.") }
                 }
                 for row in rows {
-                    print(["ordinal","title","action","operation","reason","relative_path"].compactMap {
+                    print(["ordinal","title","action","operation","state","reason","relative_path"].compactMap {
                         row[$0].map { clean(String(describing:$0)) }
                     }.joined(separator:"  "))
                 }
@@ -202,6 +202,9 @@ enum CLI {
             response.send("result",response.payload)
         } catch {
             let failure = error as? Failure
+            if response.command == "write", failure?.code == "preparation.changed" || response.payload["can_retry"] == nil {
+                PreparedWrite.report(false,action:"prepare")
+            }
             let code = cancellation.requested ? 130 : failure?.exitCode ?? 1
             let partial = (response.payload["written"] as? Int ?? 0) > 0 || (response.payload["verified"] as? Int ?? 0) > 0 || response.payload["media_state"] != nil
             response.payload["status"] = code == 130 ? "cancelled" : (response.payload["status"] ?? (partial ? "partial" : "failed"))

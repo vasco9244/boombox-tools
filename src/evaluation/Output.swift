@@ -42,10 +42,7 @@ final class Output {
         name = a["profile"] ?? prior?.profile ?? (settings.root["default_profile"] as? String ?? "")
         seed = a["seed"] ?? prior?.seed ?? runID
         guard a["seed"] == nil || (profile.order == "shuffle" && UUID(uuidString:seed) != nil) else { throw invalid("Supply the shuffle seed from your plan.") }
-        guard a["discard"] == nil || (prior != nil && !a.dry && a["output"] == nil && a["plan-id"] == nil) else {
-            throw invalid("Use --discard only with --prepared ID.")
-        }
-        guard a["stage"] == nil || (prior == nil && a["output"] == nil) else { throw invalid("Use --stage without a destination or --prepared.") }
+        guard a["stage"] == nil || ((prior == nil || a.dry) && a["output"] == nil) else { throw invalid("Use --stage without a destination. Inspect prepared files with --dry-run.") }
     }
 
     var candidate:String? { a["output"] ?? settings.root["output"] as? String }
@@ -199,11 +196,6 @@ final class Output {
             response.payload["items"] = deliveries.map(\.record)
             response.payload["phase"] = "ready"
             response.payload["mode"] = "preparation"
-            if a["discard"] != nil {
-                try removePreparedFiles(deliveries,work:work)
-                response.payload["phase"] = "discarded"
-                return
-            }
             if !a.dry {
                 response.send("ready",response.payload)
                 if !response.machine {
@@ -213,13 +205,13 @@ final class Output {
             }
             if stagingOnly { return }
         }
-        try planFolder(&deliveries,prep:prep,counts:counts,work:work,ready:!inspectCandidate)
+        try planFolder(&deliveries,prep:prep,counts:counts,ready:!inspectCandidate)
     }
 
     private func stage(_ deliveries:inout [Delivery],work:URL,key:String,counts:[Int:Int],selection:String) throws {
         if let prior {
             guard prior.binding == key, prior.hashes.count == deliveries.count else { throw PreparedWrite.changed }
-            try realDirectory(work)
+            _ = try PreparedWrite.load(prior.id).inspect(settings)
         } else {
             var scratch:Int64 = 0
             for d in deliveries {
@@ -246,7 +238,7 @@ final class Output {
             let file = work.appendingPathComponent("output-\(i)."+d.action.target.ext)
             let actual:AudioSpec
             if let prior {
-                guard try fingerprint(file) == prior.hashes[i] else { throw PreparedWrite.changed }
+                guard file.lastPathComponent == prior.files[i] else { throw PreparedWrite.changed }
                 actual = try inspect(file)
             } else {
                 let input = work.appendingPathComponent("input-\(i)."+d.source.pathExtension)
@@ -279,10 +271,10 @@ final class Output {
         let id:String
         if let prior { id = prior.id }
         else {
-            let data = try encoded(["commit":buildCommit,"job":runID,"selection":selection,"profile":name,"seed":seed,"binding":key,"hashes":hashes] as Object)
-            id = digest(data)
-            try privateFile(data,jobs.appendingPathComponent("ready-"+id+".json"))
+            id = try PreparedWrite.register(["selection":selection,"profile":name,"seed":seed,
+                "binding":key,"hashes":hashes],work:work,files:deliveries.compactMap(\.staged))
         }
+        PreparedWrite.report(true,action:"preview")
         committed = true
         response.payload["file_bytes"] = total
         response.payload["prepared_id"] = id
@@ -290,7 +282,31 @@ final class Output {
         response.payload["converted"] = prior == nil ? deliveries.filter { !$0.action.copy }.count : 0
     }
 
-    private func planFolder(_ deliveries:inout [Delivery],prep:Preparation,counts:[Int:Int],work:URL,ready:Bool) throws {
+    private func planFolder(_ deliveries:inout [Delivery],prep:Preparation,counts:[Int:Int],ready:Bool) throws {
+        // Keep plan rows intact until the choice has been made. Every live exit,
+        // including cancellation and failures before the first publish, instead
+        // reports only writes and final readbacks observed in this execution.
+        if !a.dry {
+            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
+            response.payload["unconfirmed"] = deliveries.count
+        }
+        defer {
+            if !a.dry {
+                response.payload["add"] = nil
+                response.payload["empty"] = nil
+                response.payload["new"] = response.payload["written"]
+                response.payload["existing"] = deliveries.filter { $0.record["state"] as? String == "existing_verified" }.count
+                response.payload["items"] = deliveries.map { d -> Object in
+                    var row = d.record
+                    let state = row["state"] as? String
+                    if state != "saved_verified" && state != "existing_verified" { row["state"] = "unconfirmed" }
+                    if row.removeValue(forKey:"conflict") != nil { row["reason"] = nil }
+                    row["written"] = row["written"] as? Bool ?? false
+                    row["verified"] = state == "saved_verified" || state == "existing_verified"
+                    return row
+                }
+            }
+        }
         let path = try a.dry ? (candidate ?? "") : destination()
         guard !path.isEmpty else { throw invalid("Choose an output directory.") }
         let root = try OutputRoot(URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL)
@@ -305,10 +321,6 @@ final class Output {
         response.payload["destination_inode"] = String(root.inode)
         response.payload["requested_destination"] = try root.confirmedRequest(path)
         response.payload["choice_required"] = needsChoice
-        if !a.dry {
-            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
-            response.payload["unconfirmed"] = rows.count
-        }
         let identity:Object = ["plan":plannedToken,"prepared":json(prior?.id),
             "folder":root.url.path.precomposedStringWithCanonicalMapping,"device":Int(root.device),"inode":String(root.inode),
             "volume":(try? root.url.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString) ?? ""]
@@ -456,7 +468,6 @@ final class Output {
         }
         try root.check()
         try volume.check(fd:root.fd,required:bytes,phase:replacing ? "after_erase":"before_write")
-        defer { response.payload["items"] = deliveries.map(\.record) }
         response.progress("verified",0,rows.count)
         var added = 0
         for i in deliveries.indices {
@@ -464,12 +475,17 @@ final class Output {
             var d = deliveries[i]
             let hash = d.existing ?? (d.record["sha256"] as! String)
             d.record["sha256"] = hash
-            if d.existing == nil { d.record["state"] = "planned" }
+            if d.record.removeValue(forKey:"conflict") != nil { d.record["reason"] = nil }
             deliveries[i].record["state"] = "unconfirmed"
             if d.existing == nil, let staged = d.staged {
                 try root.publish(staged,parts:d.parts,hash:hash,row:d.record)
                 added += 1
                 response.payload["written"] = added
+                d.record["written"] = true
+                deliveries[i] = d
+                #if EVALUATION_FIXTURES
+                if environment["BB_TEST_STOP_WRITE"] == String(added) { throw Failure(message:"Stopped after publish.",code:"output.changed") }
+                #endif
             }
             try root.check()
             guard try fingerprint(d.destination) == hash else { throw Failure(message:"Readback failed.",code:"output.unconfirmed") }
@@ -509,6 +525,9 @@ final class Output {
             confirmed += 1
             response.payload["verified"] = confirmed
             response.payload["unconfirmed"] = rows.count-confirmed
+            #if EVALUATION_FIXTURES
+            if environment["BB_TEST_STOP_VERIFY"] == String(confirmed) { throw Failure(message:"Stopped after readback.",code:"output.changed") }
+            #endif
         }
         try root.check()
         if confirmed != rows.count {
@@ -518,20 +537,9 @@ final class Output {
         }
         response.payload["items"] = deliveries.map(\.record)
         if replacing { response.payload["media_state"] = "verified" }
-        try removePreparedFiles(deliveries,work:work)
-    }
-
-    private func removePreparedFiles(_ deliveries:[Delivery],work:URL) throws {
-        try settings.checkDrive("work_dir")
-        try realDirectory(work)
-        let fd = open(work.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
-        guard fd >= 0 else { throw PreparedWrite.changed }
-        defer { close(fd) }
-        for d in deliveries {
-            guard let file = d.staged, try fingerprint(file,parent:fd) == d.record["prepared_sha256"] as? String,
-                  unlinkat(fd,file.lastPathComponent,0) == 0 else { throw PreparedWrite.changed }
-        }
-        guard rmdir(work.path) == 0 else { throw Failure(message:"Check remaining work files.") }
+        guard let id = response.payload["prepared_id"] as? String else { throw PreparedWrite.changed }
+        PreparedWrite.report(false,action:"complete")
+        response.payload["cleanup_pending"] = try PreparedWrite.load(id).inspect(settings,retire:true)
     }
 }
 

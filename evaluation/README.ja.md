@@ -56,3 +56,9 @@ CLIの設定領域のsettings.jsonを使います。機器未設定でも出力�
 合成専用CLIと新規領域で `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE`、隔離した Mix と Record の環境で `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` と `tests/evaluation-readback.sh CLI ROOT` を Bash で実行します。4 KiB と32 KiBで実割当と照合し、仮想媒体でのみ空きを制限して消去実績と照合します。合成Mixで tests/evaluation-ready.sh CLI LOG NEW_DIRECTORY も実行してください。
 
 一時指定と既定の保存先は、濁点を含む名前でも同じフォルダに対して同じ計画を返します。GUIは選択時のUTF-8表記もCLIに渡します。CLIはその表記が引数と同じフォルダ実体を指すことを確認し、計画IDと実行時の再確認で交換を拒否します。合成版で `tests/evaluation-target.swift` を `gui/Companion.swift` と一緒にコンパイルし、Mix と Player を設定した環境でCLIの絶対パスと新しい試験フォルダ名を渡します。
+
+### 準備の有効期間と実績
+
+`write --prepared ID --stage --dry-run` で出力先なしに再利用を確認できます。`can_retry` と `next_action` は現在の準備に対する回答です。既定先変更・一時変更・取消後も同じ準備から再計画します。選曲・曲順・使用機器を変える場合は該当する準備を破棄してください。GUIの終了時と異常終了後の次回起動時には、CLIが所有を確認できたGUI用の作業ファイルだけを整理します。録音キャッシュや別の単独CLIの準備は残ります。`cleanup_pending` が正なら残ったファイルを確認してください。
+
+新規・既存・競合は計画です。書き出し結果と `config jobs` の `written` と `verified` は別々の実績で、未確認は残存や消去を意味しません。次のプレビューで残存を確認してください。

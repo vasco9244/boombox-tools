@@ -329,6 +329,9 @@ struct Settings {
         case ("show",0...1):
             response.payload = ["configuration":root,"configuration_path":currentURL.path,"work":work.path,"recordings":recordings.path,"jobs":jobs.path]
             return
+        case ("staging",2):
+            try PreparedWrite.lifecycle(self,mode:args[1])
+            return
         case ("jobs",1):
             var history = [Object]()
             if try entryInfo(jobs) != nil {
@@ -345,7 +348,7 @@ struct Settings {
                     guard let bytes = try readPersonalFile(file),let st = try entryInfo(file) else { throw invalid("Unavailable job.") }
                     let job = try jsonObject(bytes)
                     let id = file.deletingPathExtension().lastPathComponent
-                    var item = job.filter { ["command","selection_id","prepared_id","phase","folder","profile","volume","seed"].contains($0.key) }
+                    var item = job.filter { ["command","selection_id","prepared_id","phase","folder","profile","volume","seed","written","verified","deleted","unconfirmed","unconfirmed_paths","items","operation","media_state"].contains($0.key) }
                     item["job_id"] = id
                     item["storage_matches"] = try job["settings"] as? String == storageID()
                     if item["command"] as? String == "write" {
@@ -422,6 +425,7 @@ struct Settings {
             try unchanged()
             try bytes.write(to:currentURL,options:.atomic)
             guard try readPersonalFile(currentURL) == bytes else { throw Failure(message:"Cannot verify settings.") }
+            try PreparedWrite.reconcile(self,mode:"settings",updated:validated)
             // Never follow, truncate or remove an unknown file, or a link.
             if let old, let previous = try? obsolete(old), previous["language"] == nil,
                let st = try? entryInfo(personalURL), st.st_nlink == 1, st.st_uid == getuid(),
@@ -429,6 +433,6 @@ struct Settings {
                 if unlink(personalURL.path) != 0 { report("Previous settings retained.") }
             }
         }
-        response.payload = ["configuration":result,"configuration_path":currentURL.path,"work":validated.work.path,"recordings":validated.recordings.path]
+        response.payload.merge(["configuration":result,"configuration_path":currentURL.path,"work":validated.work.path,"recordings":validated.recordings.path]) { _,new in new }
     }
 }

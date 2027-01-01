@@ -187,6 +187,19 @@ struct Preparation {
 }
 
 func operate(_ a:Arguments,_ settings:Settings) throws {
+    if a["discard"] != nil {
+        guard let id = a["prepared"], a.words.isEmpty,
+              a.values.keys.allSatisfy({ ["--prepared","--discard","--format","--events"].contains($0) }) else { throw invalid("Use --prepared ID --discard.") }
+        let lock = try activityLock()
+        defer { lock.release() }
+        try MusicImport.withLock(stateDir) {
+            try settings.unchanged()
+            let retained = try PreparedWrite.load(id).inspect(settings,retire:true)
+            response.payload = ["phase":"discarded","prepared_id":id,"cleanup_pending":retained]
+            PreparedWrite.report(false,action:"prepare")
+        }
+        return
+    }
     var names = a.words
     let tracks = a.operation == .tracks
     if !tracks {
@@ -292,6 +305,12 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 job["folder"] = response.payload["destination"]
                 job["prepared_id"] = response.payload["prepared_id"]
                 job["phase"] = response.payload["phase"]
+                if response.payload["written"] != nil {
+                    for key in ["deleted","written","verified","unconfirmed","operation","media_state"] { job[key] = response.payload[key] }
+                    let rows = response.payload["items"] as? [Object] ?? []
+                    job["items"] = rows.map { $0.filter { ["ordinal","write_ordinal","relative_path","state","written","verified","id"].contains($0.key) } }
+                    job["unconfirmed_paths"] = rows.filter { $0["state"] as? String == "unconfirmed" }.compactMap { $0["relative_path"] as? String }
+                }
                 try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json"))
             }
             do { try output.run(prep,preview:false) }
