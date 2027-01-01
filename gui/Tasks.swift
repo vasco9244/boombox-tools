@@ -161,15 +161,17 @@ struct WritePage:View {
                 if p.isEmpty { Button(t("needDevice")) { s.page = "settings" } }
                 else { Text(t("layout."+p.str("layout"))+" · "+t(p.str("order"))).foregroundStyle(.secondary) }
                 Spacer()
-                if s.hasFiles {
-                    Button(t("changePlan")) { s.resetFiles() }
+                if s.recoveryAction == "prepare" {
+                    Button(t("reprepare")) { s.reprepare() }.buttonStyle(.borderedProminent)
+                } else if s.hasFiles {
+                    Button(t("changePlan")) { s.discardPreparation() }
                 } else {
                     Button(t("checkTracks")) { s.stage(preview:true) }
                         .buttonStyle(.borderedProminent).disabled(s.selection.isEmpty || p.isEmpty)
                 }
             }
             SelectionBar()
-            if s.hasFiles {
+            if s.hasFiles && s.recoveryAction.isEmpty {
                 HStack {
                     Label(t("filesReady"),systemImage:"checkmark.circle")
                     Text(t.count(s.prepared.num("selected"))+" · "+t.duration(s.prepared["total_duration_seconds"]))
@@ -194,8 +196,8 @@ struct WritePage:View {
                     Spacer()
                     if !usesDefault && !saved.isEmpty { Button(t("restore")) { s.folder = saved } }
                     Button(t("once")) { s.invalidatePreview(); if let p = pick() { s.folder = p } }
-                    if s.hasFiles {
-                        Button(t("checkFolder")) { s.output(s.profile,s.folder,replace:false,preview:true,seed:s.replaySeed) }
+                    if s.hasFiles && s.recoveryAction != "prepare" {
+                        Button(t(s.recoveryAction == "recheck" ? "checkAgain":"checkFolder")) { s.output(s.profile,s.folder,preview:true,seed:s.replaySeed) }
                             .buttonStyle(.borderedProminent).disabled(s.folder.isEmpty)
                     }
                 }
@@ -222,7 +224,7 @@ struct WritePlan:View {
     var body:some View {
         let add = plan.obj("add"), choice = plan["choice_required"] as? Bool == true
         let pending = s.approval.str("kind") == "choice"
-        let can = pending || s.canStartWrite(s.writeArguments(s.profile,s.folder,replace:false,seed:plan.str("seed")))
+        let can = pending || s.canStartWrite(s.writeArguments(s.profile,s.folder,seed:plan.str("seed")))
         ScrollView {
             VStack(alignment:.leading,spacing:13) {
                 if pending { Label(t("updated"),systemImage:"arrow.clockwise").foregroundStyle(.orange) }

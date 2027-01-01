@@ -88,7 +88,7 @@ import SwiftUI
         }
         if let data = windowImage(window,view) { save(name+"-"+lang+".png",data) } else { exit(102) }
     }
-    @MainActor func run(_ name:String,_ expected:Int32 = 0,_ action:()->Void) async {
+    @MainActor func run(_ name:String,_ expected:Int32 = 0,status:String? = nil,_ action:()->Void) async {
         var log = Data()
         s.eventObserver = { row in
             log.append(try! JSONSerialization.data(withJSONObject:row,options:.sortedKeys))
@@ -124,7 +124,7 @@ import SwiftUI
         s.eventObserver = nil; s.onFinish = nil
         save(name+".ndjson",log)
         save(name+".status",Data("\(rc)\n\(s.diagnostics)".utf8))
-        guard rc == expected,s.last.str("status") == (expected == 0 ? "ok" : expected == 130 ? "cancelled":"partial") else { exit(94) }
+        guard rc == expected,s.last.str("status") == (status ?? (expected == 0 ? "ok" : expected == 130 ? "cancelled":"partial")) else { exit(94) }
     }
     let setup = Session()
     setup.loaded = true
@@ -149,7 +149,7 @@ import SwiftUI
     if let icon = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath).tiffRepresentation { save("workspace-icon.tiff",icon) }
     precondition(s.folder.isEmpty && s.capabilities.obj("tools")["ffmpeg"] as? Bool == true)
     s.page = "import"; s.source = root+"/input"
-    s.output("Test","",replace:false,preview:false)
+    s.output("Test","",preview:false)
     precondition(!s.busy && s.folder.isEmpty)
     await run("empty-jobs") { s.launch(["config","jobs"]) }
     precondition(s.last["jobs"] is [Row] && s.jobList.isEmpty)
@@ -211,6 +211,14 @@ import SwiftUI
     await run("save-same") { s.launch(["config","profile","Test","mp3"]) }
     await run("other-player") { s.launch(["config","profile","Other","aac"]) }
     precondition(s.hasFiles && s.prepared.str("prepared_id")==firstID)
+    let temporary = priorWork+"/output-1.mp3"
+    let fm = FileManager.default
+    try! fm.setAttributes([.posixPermissions:0],ofItemAtPath:temporary)
+    await run("read-denied",1,status:"failed") { s.output("Test",s.folder,preview:true) }
+    precondition(s.hasFiles && s.recoveryAction=="recheck" && !s.previewValid)
+    try! fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:temporary)
+    await run("read-restored") { s.output("Test",s.folder,preview:true) }
+    precondition(s.previewValid && s.recoveryAction.isEmpty && s.last.str("prepared_id")==firstID)
     let oldStop:Row = ["prepared_id":firstID,"can_retry":true]
     precondition(s.canReuse(oldStop))
     s.profile = "Other"; s.profile = "Test"
@@ -218,13 +226,24 @@ import SwiftUI
     precondition(!s.canReuse(oldStop) && !s.hasFiles && !FileManager.default.fileExists(atPath:priorWork))
     await prepareFiles("marked")
     let subsetWork = URL(fileURLWithPath:s.work).appendingPathComponent(s.prepared.str("run_id")).path
+    let beforeLoss = s.prepared.str("prepared_id")
+    try! fm.removeItem(atPath:subsetWork+"/output-1.mp3")
+    await run("read-lost",1,status:"failed") { s.output("Test",s.folder,preview:true) }
+    precondition(s.recoveryAction=="prepare" && !s.previewValid && s.hasFiles)
+    await run("observe-lost") { s.launch(["config","show"]) }
+    precondition(fm.fileExists(atPath:subsetWork+"/output-0.mp3"))
+    await run("reprepare-preview") { s.reprepare() }
+    precondition(!s.hasFiles && s.previewValid)
+    await run("reprepare") { s.stage(preview:false) }
+    precondition(s.hasFiles && s.prepared.str("prepared_id") != beforeLoss)
+    let freshWork = URL(fileURLWithPath:s.work).appendingPathComponent(s.prepared.str("run_id")).path
     s.marked = [1]; s.marked = []
     await run("changed-position") { s.launch(["config","show"]) }
-    precondition(!s.hasFiles && !FileManager.default.fileExists(atPath:subsetWork))
+    precondition(!s.hasFiles && !FileManager.default.fileExists(atPath:subsetWork) && !fm.fileExists(atPath:freshWork))
     await prepareFiles("first")
     for name in ["plan","write","retry"] {
-        if name=="retry" { await prepareFiles("retry"); await run("plan-retry") { s.output("Test",s.folder,replace:false,preview:true) } }
-        await run(name) { s.output("Test",root+"/out",replace:false,preview:name=="plan") }
+        if name=="retry" { await prepareFiles("retry"); await run("plan-retry") { s.output("Test",s.folder,preview:true) } }
+        await run(name) { s.output("Test",root+"/out",preview:name=="plan") }
         if name == "plan" { await shot("plan","ja"); await shot("plan","en",true,true) }
         if name == "write" {
             precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
@@ -247,8 +266,8 @@ import SwiftUI
         s.folder = "/Volumes/"+volume+"/subfolder"
         precondition(!sameDirectory(s.folder,s.config.str("output")))
         await prepareFiles("replace")
-        await run("replace-preview") { s.output("Test",s.folder,replace:false,preview:true) }
-        await run("replace") { s.output("Test",s.folder,replace:false,preview:false) }
+        await run("replace-preview") { s.output("Test",s.folder,preview:true) }
+        await run("replace") { s.output("Test",s.folder,preview:false) }
         precondition(s.last.num("deleted") >= 1 && s.last.num("verified") == 2)
         precondition(showsWriteResult(command:s.command,last:s.last,arguments:s.arguments,folder:s.folder))
         await shot("replace-result","ja")
@@ -340,8 +359,8 @@ import SwiftUI
         s.page = "write"; s.folder = root+"/large"
         for name in ["scale","scale-retry"] {
             await prepareFiles(name)
-            await run(name+"-preview") { s.output("Test",s.folder,replace:false,preview:true) }
-            await run(name) { s.output("Test",s.folder,replace:false,preview:false) }
+            await run(name+"-preview") { s.output("Test",s.folder,preview:true) }
+            await run(name) { s.output("Test",s.folder,preview:false) }
         }
     }
     exit(0)

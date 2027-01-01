@@ -12,9 +12,10 @@ import SwiftUI
     @Published var albums = true
     @Published var selectedGroups = [Row]()
     @Published private(set) var prepared = Row()
+    @Published private(set) var recoveryAction = ""
     var hasFiles:Bool { prepared["can_retry"] as? Bool == true }
     func canReuse(_ result:Row) -> Bool {
-        hasFiles && result["can_retry"] as? Bool == true && prepared.str("prepared_id") == result.str("prepared_id")
+        hasFiles && recoveryAction.isEmpty && result["can_retry"] as? Bool == true && prepared.str("prepared_id") == result.str("prepared_id")
     }
     // Serialize retirement with the next launch without replacing its result,
     // user-facing history, progress or approval pipe.
@@ -37,13 +38,19 @@ import SwiftUI
         await maintenance?.value
     }
     var staging:Bool { command == "write" && arguments.dropFirst(3).first == "--stage" }
-    func resetFiles() {
+    func discardPreparation() {
         if hasFiles { enqueue(["write","--prepared",prepared.str("prepared_id"),"--discard"]) }
         prepared = [:]
+        recoveryAction = ""
         invalidatePreview()
     }
-    @Published var marked = Set<Int>() { didSet { if oldValue != marked { resetFiles(); refreshMetrics() } } }
-    @Published var profile = "" { didSet { if profile != oldValue { resetFiles() } } }
+    func reprepare() {
+        guard !busy, recoveryAction == "prepare" else { return }
+        discardPreparation()
+        stage(preview:true)
+    }
+    @Published var marked = Set<Int>() { didSet { if oldValue != marked { discardPreparation(); refreshMetrics() } } }
+    @Published var profile = "" { didSet { if profile != oldValue { discardPreparation() } } }
     @Published var loaded = false
     @Published private(set) var abandoningSetup = false
     var setup:Bool { loaded && !abandoningSetup && config.str("output").isEmpty }
@@ -217,7 +224,7 @@ import SwiftUI
                 if requestGeneration == self.generation, row.str("phase") == "ready",
                    row.str("mode") == "preparation", self.matchesTarget(row,args),
                    row.str("prepared_id").count == 64, row.num("file_bytes") > 0 {
-                    self.prepared = row
+                    self.prepared = row; self.recoveryAction = ""
                 } else { checked = nil }
             } else if writing && !preview, let row = reply,row.str("status") == "ok" {
                 let action = row["choice_required"] as? Bool == false ? "add" : self.completedAction
@@ -227,11 +234,22 @@ import SwiftUI
                     !row.rows().allSatisfy({ ["saved_verified","existing_verified"].contains($0.str("state")) }) ||
                     (action == "empty" && row.str("media_state") != "verified") ||
                     (action == "add" && row.num("deleted") != 0) { checked = nil }
-                else { self.prepared = [:] }
+                else { self.prepared = [:]; self.recoveryAction = "" }
             }
-            if writing && !preparing && self.hasFiles, let row = reply, row.str("status") != "ok",
-               row["can_retry"] as? Bool == false, row.str("status") != "cancelled" {
-                self.resetFiles()
+            // A preview never retires files. Keep the receipt across a transient
+            // failure so that the next check uses the same preparation.
+            if writing && !preparing, let row = checked, requestGeneration == self.generation,
+               let i = args.firstIndex(of:"--prepared"), args.indices.contains(i+1),
+               args[i+1] == self.prepared.str("prepared_id"),
+               row.str("prepared_id").isEmpty || row.str("prepared_id") == args[i+1] {
+                switch row.str("next_action") {
+                case "prepare" where row.str("reason") == "preparation.changed":
+                    if !preview { self.prepared = [:] }
+                    self.recoveryAction = "prepare"
+                case "recheck": self.recoveryAction = "recheck"
+                case "preview": self.recoveryAction = ""
+                default: break
+                }
             }
             if name == "tracks", args.starts(with:["tracks","select"]), let row=reply, row.str("status")=="ok" {
                 let indices = row.rows().map { $0.num("ordinal") }
@@ -261,7 +279,7 @@ import SwiftUI
                         self.config = self.last.obj("configuration")
                         if let ids = self.last["ready_ids"] as? [String], self.hasFiles,
                            !ids.contains(self.prepared.str("prepared_id")) {
-                            self.prepared = [:]
+                            self.prepared = [:]; self.recoveryAction = ""
                         }
                         if self.last.num("cleanup_pending") > 0 { self.cleanupPending = true }
                         if !self.loaded || args.starts(with:["config","default"]) || self.config.obj("profiles")[self.profile] == nil {
@@ -278,7 +296,7 @@ import SwiftUI
                 case "tracks":
                     if args.starts(with:["tracks","list"]) { self.groups = self.last.rows("collections") }
                     if args.starts(with:["tracks","select"]) {
-                        self.resetFiles(); self.pinned = self.last; self.marked = []; self.resume = ""
+                        self.discardPreparation(); self.pinned = self.last; self.marked = []; self.resume = ""
                         self.selection = self.last.str("selection_id")
                         self.tracks = self.last.rows()
                         self.resetMetrics(self.pinned)
@@ -303,7 +321,7 @@ import SwiftUI
         Task { await previous?.value; start() }
     }
     func duration(at date:Date) -> Double { max(0,(waiting ?? date).timeIntervalSince(started)-paused) }
-    func clearPinned() { resetFiles(); replaySeed = ""; selection = ""; pinned = [:]; tracks = []; marked = []; resetMetrics([:]); resume = "" }
+    func clearPinned() { discardPreparation(); replaySeed = ""; selection = ""; pinned = [:]; tracks = []; marked = []; resetMetrics([:]); resume = "" }
     // Checkboxes identify original occurrences. Only the pinned array (never
     // its sorted presentation) defines the one-based --items namespace.
     func itemArguments(for originals:Set<Int>) -> [String] {
@@ -333,8 +351,8 @@ import SwiftUI
         guard !hasFiles,!selection.isEmpty,!profile.isEmpty else { return }
         launch(stageArguments(preview ? replaySeed:last.str("seed")) + (preview ? ["--dry-run"]:[]))
     }
-    func writeArguments(_ profile:String,_ path:String,replace:Bool,seed:String) -> [String] {
-        var args = ["write","--selection",selection,"--output",replace ? "" : path] + positions + ["--prepared",prepared.str("prepared_id")]
+    func writeArguments(_ profile:String,_ path:String,seed:String) -> [String] {
+        var args = ["write","--selection",selection,"--output",path] + positions + ["--prepared",prepared.str("prepared_id")]
         if !profile.isEmpty { args += ["--profile",profile] }
         if !seed.isEmpty { args += ["--seed",seed] }
         return args
@@ -359,7 +377,7 @@ import SwiftUI
     func chooseWrite(_ action:String) {
         guard ["add","empty"].contains(action) else { return }
         if approval.str("kind") == "choice" { confirm(action); return }
-        let args = writeArguments(profile,folder,replace:false,seed:last.str("seed"))
+        let args = writeArguments(profile,folder,seed:last.str("seed"))
         guard canStartWrite(args), last.obj(action)["allowed"] as? Bool == true else { return }
         requestedAction = action
         launch(args)
@@ -372,18 +390,17 @@ import SwiftUI
             return last.str("phase") == "preparation" && args == stageArguments(last.str("seed")) &&
                 arguments == stageArguments(replaySeed) + ["--dry-run"]
         }
-        let replace = false, target = folder
-        let preview = writeArguments(profile,target,replace:replace,seed:replaySeed)+["--dry-run"]
-        let live = writeArguments(profile,target,replace:replace,seed:last.str("seed"))
+        let preview = writeArguments(profile,folder,seed:replaySeed)+["--dry-run"]
+        let live = writeArguments(profile,folder,seed:last.str("seed"))
         func same(_ a:[String],_ b:[String]) -> Bool {
             a.elementsEqual(b) { $0.utf8.elementsEqual($1.utf8) }
         }
         return same(arguments,preview) && same(args,live) &&
             (replaySeed.isEmpty || replaySeed == last.str("seed"))
     }
-    func output(_ profile:String,_ path:String,replace:Bool,preview:Bool,seed:String = "") {
-        guard hasFiles,!replace,!path.isEmpty,!selection.isEmpty else { return }
-        let args = writeArguments(profile,path,replace:replace,seed:seed)
+    func output(_ profile:String,_ path:String,preview:Bool,seed:String = "") {
+        guard hasFiles,recoveryAction != "prepare",!path.isEmpty,!selection.isEmpty else { return }
+        let args = writeArguments(profile,path,seed:seed)
         launch(args + (preview ? ["--dry-run"] : []))
     }
 }
