@@ -299,6 +299,13 @@ final class Output {
                 response.payload["items"] = deliveries.map { d -> Object in
                     var row = d.record
                     let state = row["state"] as? String
+                    // A refused add is a planning rejection. Preserve the actionable
+                    // conflict, never carry that diagnostic across an erase decision.
+                    if state == "conflict" && response.payload["phase"] as? String == "blocked" {
+                        row["written"] = false
+                        row["verified"] = false
+                        return row
+                    }
                     if state != "saved_verified" && state != "existing_verified" { row["state"] = "unconfirmed" }
                     if row.removeValue(forKey:"conflict") != nil { row["reason"] = nil }
                     row["written"] = row["written"] as? Bool ?? false
@@ -416,7 +423,10 @@ final class Output {
         let chosen = try choose(token,root:root)
         let replacing = chosen == "empty"
         response.payload["operation"] = chosen
-        if !replacing && conflict { throw Failure(message:"Existing output conflicts with this write.",code:"output.conflict") }
+        if !replacing && conflict {
+            response.payload["phase"] = "blocked"
+            throw Failure(message:"Existing output conflicts with this write.",code:"output.conflict")
+        }
         let budget = replacing ? replacement:addition
         let bytes = try budget.total()
         response.payload["allocated_audio_bytes"] = budget.audio

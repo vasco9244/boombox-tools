@@ -309,7 +309,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                     for key in ["deleted","written","verified","unconfirmed","operation","media_state"] { job[key] = response.payload[key] }
                     let rows = response.payload["items"] as? [Object] ?? []
                     job["items"] = rows.map { $0.filter { ["ordinal","write_ordinal","relative_path","state","written","verified","id"].contains($0.key) } }
-                    job["unconfirmed_paths"] = rows.filter { $0["state"] as? String == "unconfirmed" }.compactMap { $0["relative_path"] as? String }
+                    job["unconfirmed_paths"] = rows.filter { $0["verified"] as? Bool != true }.compactMap { $0["relative_path"] as? String }
                 }
                 try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json"))
             }
