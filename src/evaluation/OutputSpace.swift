@@ -4,18 +4,29 @@ import Foundation
 // Query the held destination, not the staging disk. f_iosize is an I/O hint.
 struct OutputSpace {
     static let unknown = Failure(message:"Cannot determine output allocation. Check the destination and retry.",code:"capacity.unknown")
-    let unit:Int64, free:Int64, filesystem:String
-    init(fd:Int32) throws {
+    let unit:Int64, total:Int64?, free:Int64?, filesystem:String
+    init(fd:Int32, afterErase:Bool = false) throws {
         var fs = statfs()
-        guard fstatfs(fd,&fs) == 0, fs.f_bsize > 0, fs.f_bavail <= fs.f_blocks,
-              let blocks = Int64(exactly:fs.f_bavail) else { throw Self.unknown }
+        guard fstatfs(fd,&fs) == 0, fs.f_bsize > 0 else { throw Self.unknown }
         unit = Int64(fs.f_bsize)
         filesystem = withUnsafeBytes(of:&fs.f_fstypename) { String(decoding:$0.prefix(while:{$0 != 0}),as:UTF8.self) }
-        guard !filesystem.isEmpty, blocks <= Int64.max/unit else { throw Self.unknown }
-        free = blocks*unit
+        guard !filesystem.isEmpty else { throw Self.unknown }
+        func bytes(_ blocks:UInt64, _ size:Int64) -> Int64? {
+            guard let n = Int64(exactly:blocks), n <= Int64.max/size else { return nil }
+            return n*size
+        }
+        var t = fs.f_blocks > 0 ? bytes(fs.f_blocks,unit) : nil
+        var f = fs.f_bavail <= fs.f_blocks ? bytes(fs.f_bavail,unit) : nil
         #if EVALUATION_FIXTURES
         if environment["BB_TEST_UNKNOWN_ALLOCATION"] == "1" { throw Self.unknown }
+        // Fixture limits can only reduce reported capacity, never grant extra space.
+        if let v = environment["BB_TEST_TOTAL"] { t = Int64(v).flatMap { $0 >= 0 && $0 <= (t ?? -1) ? $0 : nil } }
+        if let v = environment[afterErase ? "BB_TEST_AFTER_FREE":"BB_TEST_FREE"] {
+            f = Int64(v).flatMap { $0 >= 0 && $0 <= (f ?? -1) ? $0 : nil }
+        }
         #endif
+        total = t
+        free = f
     }
     static func sum(_ a:Int64,_ b:Int64) throws -> Int64 {
         guard a >= 0, b >= 0, a <= Int64.max-b else { throw unknown }
@@ -25,23 +36,23 @@ struct OutputSpace {
         guard size >= 0 else { throw Self.unknown }
         return try Self.sum(size,(unit-size%unit)%unit)
     }
-    // Only count ordinary, unique allocations on non-sharing volumes.
-    // APFS clones/snapshots and remote quotas make st_blocks unsafe credit.
-    func credit(_ st:stat) throws -> Int64 {
-        guard filesystem == "exfat" || filesystem == "msdos",
-              st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
-              st.st_blocks > 0, st.st_blocks <= Int64.max/512 else { return 0 }
-        return try min(allocated(st.st_size),st.st_blocks*512/unit*unit)
-    }
-    func check(fd:Int32, required:Int64, recovered:Int64 = 0) throws {
-        let live = try OutputSpace(fd:fd)
+    func check(fd:Int32, required:Int64, phase:String) throws {
+        let before = phase == "before_erase"
+        response.payload["capacity_phase"] = phase
+        response.payload["available_bytes"] = nil
+        response.payload["shortfall_bytes"] = nil
+        let live = try OutputSpace(fd:fd,afterErase:phase == "after_erase")
         guard live.unit == unit, live.filesystem == filesystem else { throw Self.unknown }
-        // Do not count a concurrent increase in free space twice.
-        let usable = try Self.sum(min(live.free,free),recovered)
-        response.payload["available_bytes"] = usable
-        response.payload["reclaimable_bytes"] = recovered
-        guard usable >= required else {
-            throw Failure(message:"Insufficient usable space. Free space or choose another folder.",code:"capacity.insufficient")
+        guard let value = before ? live.total : live.free else { throw Self.unknown }
+        if before {
+            response.payload["total_bytes"] = value
+            response.payload["total_remaining_bytes"] = value-required
+        } else {
+            response.payload["available_bytes"] = value
+        }
+        response.payload["shortfall_bytes"] = max(0,required-value)
+        guard value >= required else {
+            throw Failure(message:"Insufficient capacity. Choose another folder and retry.",code:"capacity.insufficient")
         }
     }
 }

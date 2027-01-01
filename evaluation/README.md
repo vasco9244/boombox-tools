@@ -45,10 +45,14 @@ Run `bash tests/evaluation-managed.sh "$CLI" "$NEW_DIR" "$NEW_OUTPUT" "$FINDER_S
 
 ### Capacity and final verification
 
-Preview sizes for adding and replacing are estimates. After staging, each new file is rounded up to the destination allocation unit, with room for folders and sidecars. Only replacement can credit reclaimable regular files on exFAT or FAT. APFS sharing, snapshots and network storage make reclamation uncertain, so these destinations may require extra free space. Unknown or insufficient capacity stops removal. Free space or choose another folder and preview again. Other apps can still consume space during transfer.
+Choose the profile first. After recording and conversion the terminal shows track count, duration and exact bytes. Enter `use` for the candidate, a different directory or `cancel`. The candidate can be offline during preparation.
+
+`write Mix --stage --dry-run` is read-only. Run `write Mix --stage` to prepare files. Use the `prepared_id` from the ready event or result in `write --prepared ID --output DIRECTORY --dry-run`. Drop the dry-run flag to proceed. After a capacity stop use the same ID with a different folder and a new plan and consent. Verified completion removes staging files. To release an unused prepared set use `write --prepared ID --discard` under the same settings. Changes invalidate reuse.
+
+`file_bytes` is the sum before choosing storage. Round each new file up to the destination allocation unit and reserve room for folders and sidecars. Adding all verified files requires zero bytes. Before replacing, subtract the full requirement from total volume capacity. A negative balance prevents erasure. **If measured free space is insufficient or unknown after erasure, no tracks are written. Deleted contents cannot be restored.** In `capacity_phase`, before_erase compares total size, after_erase and before_write compare measured free space. Unknown is distinct from zero.
 
 Only tracks passing the final readback count as verified. Inspect unconfirmed files and job history before retrying. Protect existing outputs first.
 
-With the fixture CLI and new directories, run `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE` in Bash. In isolated Mix and Record environments run `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` and `tests/evaluation-readback.sh CLI ROOT`. Check real 4 KiB and 32 KiB allocations. Limit free space only on a disposable virtual disk and check that existing contents survive.
+With the fixture CLI and new directories, run `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE` in Bash. In isolated Mix and Record environments run `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` and `tests/evaluation-readback.sh CLI ROOT`. Check real 4 KiB and 32 KiB allocations. Limit free space only on a disposable virtual disk and verify the exact deletion count. Run tests/evaluation-ready.sh CLI LOG NEW_DIRECTORY on the synthetic Mix.
 
 One-time and saved paths can contain combining marks. The GUI also passes the original UTF-8 spelling. The CLI checks it against the directory opened from the argument, then binds the plan and checks again at execution. Compile `tests/evaluation-target.swift` with `gui/Companion.swift` and run it with the absolute fixture CLI and a fresh directory in a Mix and Player environment.

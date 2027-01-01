@@ -2,34 +2,252 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Boombox Tools 1.9.1-dev write preview or approval plan",
   "type": "object",
-  "required": ["destination","requested_destination","destination_device","destination_inode","plan_id","choice_required","add","empty","items"],
+  "required": [
+    "phase",
+    "items",
+    "plan_id",
+    "planned_conversions"
+  ],
   "properties": {
-    "destination": {"type":"string","pattern":"^/"},
-    "requested_destination": {"type":"string"},
-    "destination_device": {"type":"string"},
-    "destination_inode": {"type":"string"},
-    "plan_id": {"type":"string","pattern":"^[a-f0-9]{64}$"},
-    "choice_required": {"type":"boolean"},
-    "add": {"$ref":"#/$defs/action"},
-    "empty": {"$ref":"#/$defs/action"},
-    "items": {"type":"array","minItems":1},
+    "destination": {
+      "type": "string",
+      "pattern": "^/"
+    },
+    "requested_destination": {
+      "type": "string"
+    },
+    "destination_device": {
+      "type": "string"
+    },
+    "destination_inode": {
+      "type": "string"
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "choice_required": {
+      "type": "boolean"
+    },
+    "add": {
+      "$ref": "#/$defs/action"
+    },
+    "empty": {
+      "$ref": "#/$defs/action"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1
+    },
     "managed": false,
-    "paths_to_remove": false
-  },
-  "if":{"properties":{"choice_required":{"const":false}}},
-  "then":{"properties":{"empty":{"properties":{"allowed":{"const":false}}}}},
-  "$defs":{
-    "action":{
-      "type":"object",
-      "required":["allowed","reason","new","conversions"],
-      "properties":{
-        "allowed":{"type":"boolean"},
-        "reason":{"type":"string"},
-        "new":{"type":["integer","null"],"minimum":0},
-        "existing":{"type":"integer","minimum":0},
-        "conversions":{"type":["integer","null"],"minimum":0}
-      },
-      "additionalProperties":false
+    "paths_to_remove": false,
+    "phase": {
+      "enum": [
+        "preparation",
+        "ready",
+        "destination",
+        "discarded"
+      ]
+    },
+    "prepared_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "file_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "converted": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "planned_conversions": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "required_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "total_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "available_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "shortfall_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
     }
-  }
+  },
+  "$defs": {
+    "action": {
+      "type": "object",
+      "required": [
+        "allowed",
+        "reason",
+        "new",
+        "conversions",
+        "allocated_audio_bytes",
+        "required_bytes",
+        "overhead_bytes",
+        "shortfall_bytes"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "new": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "existing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conversions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "required_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "allocated_audio_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "overhead_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "shortfall_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "available_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "total_remaining_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "const": "destination"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "destination",
+          "requested_destination",
+          "destination_device",
+          "destination_inode",
+          "plan_id",
+          "choice_required",
+          "add",
+          "empty"
+        ],
+        "if": {
+          "properties": {
+            "choice_required": {
+              "const": false
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "empty": {
+              "properties": {
+                "allowed": {
+                  "const": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "file_bytes",
+          "prepared_id",
+          "converted"
+        ]
+      }
+    }
+  ]
 }

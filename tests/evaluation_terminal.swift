@@ -37,6 +37,11 @@ while true {
     FileHandle.standardOutput.write(b)
     received.append(b)
     let text = String(decoding:received,as:UTF8.self)
+    if text.contains("Enter output folder, use for the candidate, or cancel:") {
+        try masterHandle.write(contentsOf:Data("use\n".utf8))
+        received.removeAll()
+        continue
+    }
     if !sent && (text.contains("Type add to keep") || text.contains("exact volume name") || text.contains("Type yes to continue")) {
         if args[0] == "RECORD-ONLY" {
             if !repliedToRecording && text.contains("Type yes to continue") {

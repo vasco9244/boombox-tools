@@ -150,8 +150,6 @@ extension OutputRoot {
     // Preflight the mount boundary and available space after staging, then
     // traverse live names for removal. Neither pass opens file data.
     func clear(required:Int64, space:OutputSpace) throws {
-        var recovered:Int64 = 0
-        var counted = Set<ino_t>()
         var removed = [String]()
         defer { response.payload["deleted_paths"] = removed }
         let failed = Failure(message:"Could not empty the selected folder. Check access and retry.",code:"output.erase_failed")
@@ -178,8 +176,6 @@ extension OutputRoot {
                     var opened = stat()
                     guard fstat(child,&opened) == 0, opened.st_dev == device else { throw boundary }
                     try walk(child,parts+[name],remove:remove)
-                } else if !remove && counted.insert(st.st_ino).inserted {
-                    recovered = try OutputSpace.sum(recovered,space.credit(st))
                 }
                 guard remove else { return true }
                 // A moved ancestor must never turn an open descriptor into
@@ -205,7 +201,7 @@ extension OutputRoot {
         }
         try check()
         try walk(fd,[],remove:false)
-        try space.check(fd:fd,required:required,recovered:recovered)
+        try space.check(fd:fd,required:required,phase:"before_erase")
         try check()
         try walk(fd,[],remove:true)
         try check()

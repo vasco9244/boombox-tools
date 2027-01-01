@@ -11,6 +11,12 @@ b=$1 run=$2 inputs=$3
 (cd "$inputs"; shasum -a 256 -c before.sha)
 cd "$run"
 [[ $PWD == "$(pwd -P)" && ! -L config && ! -L music && ! -L output && ! -L cache && ! -L home ]]
+checkInputs(){
+    [[ -d output/Large && -f output/notes/file.pdf && $(cat output/notes/file.pdf) == PDF ]] || return 1
+    [[ $(find output/Large -type f | wc -l) -eq 200 && $(find output -type f | wc -l) -eq 201 ]] || return 1
+    jq -r '.items[:200][] | .sha256+"  output/"+.relative_path' seed/result | shasum -a 256 -c -
+}
+if [[ ${4:-} == --check ]];then checkInputs; exit;fi
 [[ ! -e config/boombox-tools/settings.json && -z $(ls -A output) && ! -e music/take-360.m4a ]]
 shasum -a 256 -c sources.sha256
 export HOME=$PWD/home XDG_CONFIG_HOME=$PWD/config XDG_CACHE_HOME=$PWD/cache BOOMBOX_FIXTURE=$PWD/music
@@ -25,7 +31,7 @@ mkdir reserve
 mv output/Large/20[1-3]* reserve/
 mkdir output/notes
 printf PDF >output/notes/file.pdf
-[[ $(find output/Large -type f | wc -l) -eq 200 && -f output/notes/file.pdf && $(find output -type f | wc -l) -eq 201 ]]
+checkInputs
 find output -type f -exec shasum -a 256 {} + | LC_ALL=C sort >before.sha
 "$b" write Large --dry-run --format json >before.json
-jq -e '.selected==203 and .choice_required and .add.allowed and .add.new==3 and .add.existing==200 and .add.conversions==0 and .empty.allowed and .empty.new==203 and .empty.conversions==1 and (.empty|has("music")|not) and (.empty|has("other")|not) and (.empty|has("reason"))' before.json
+jq -e '.selected==203 and .choice_required and .add.allowed and .add.new==3 and .add.existing==200 and .planned_conversions==1 and .add.conversions==1 and .empty.allowed and .empty.new==203 and .empty.conversions==1 and (.empty|has("music")|not) and (.empty|has("other")|not) and (.empty|has("reason"))' before.json

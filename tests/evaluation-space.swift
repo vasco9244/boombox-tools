@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 struct Failure:Error { let message:String, code:String }
-struct Result { var payload = [String:Int64]() }
+struct Result { var payload = [String:Any]() }
 var response = Result()
 @main struct SpaceChecks {
     static func main() throws {

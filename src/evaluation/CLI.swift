@@ -34,7 +34,7 @@ enum Operation: String, CaseIterable {
         case .orphans: return "[--trash] MEDIA_DIRECTORY"
         case .tracks: return "[list | [select | info] " + selection + "]"
         case .prepare: return selection + " [--dry-run] [--rerecord | --test SECONDS] or --resume RUN_ID"
-        case .write: return selection + " [--output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run]\nUse the configured folder or override it once. An empty destination needs no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later additions and changes. Pass --plan-id ID from a preview to require the same folder and selection. Recording needs separate approval. Supported formats keep their audio. Source selection skips the exact name .DS_Store. Space is rechecked after staging, before removal. Only final readback counts as verified."
+        case .write: return selection + " [--stage | --output DIRECTORY] [--profile NAME] [--seed UUID] [--dry-run] [--plan-id ID] or --prepared ID [--output DIRECTORY | --discard]\nPreview without changes with --dry-run. Use --stage to prepare all tracks without a destination. Use --prepared ID --discard to remove that verified staging set. After recording approval and conversion, choose a folder or retry with write --prepared ID. The configured folder and --output are candidates. Supported audio is not re-encoded. Source selection skips .DS_Store. Empty folders need no erase approval. Otherwise choose add, empty or cancel once. Empty removes everything inside, including later changes, if total capacity permits. This is irreversible. Measured free space after erasure may still be insufficient. Only final readback counts as verified."
         }
     }
     var selection: String {
@@ -47,7 +47,7 @@ enum Operation: String, CaseIterable {
         case .import: return ["--playlist","--title","--album","--artist","--best","--cookies-from-browser","--dry-run"]
         case .tracks: return select
         case .prepare: return select.union(["--dry-run","--approval-events","--rerecord","--resume","--test"])
-        case .write: return select.union(["--approval-events","--profile","--output","--plan-id","--seed","--dry-run"])
+        case .write: return select.union(["--discard","--stage","--prepared","--approval-events","--profile","--output","--plan-id","--seed","--dry-run"])
         case .orphans: return ["--trash"]
         }
     }
@@ -69,7 +69,7 @@ struct Arguments {
                   values[a] == nil || (operation != .import && ["--album","--album-id"].contains(a)) else {
                 throw invalid("Unknown or repeated option \(a).")
             }
-            if ["--dry-run","--approval-events","--events","--rerecord","--best","--trash"].contains(a) {
+            if ["--discard","--stage","--dry-run","--approval-events","--events","--rerecord","--best","--trash"].contains(a) {
                 values[a] = ["true"]
             } else {
                 guard let val = it.next(), !val.hasPrefix("--"),
@@ -106,7 +106,13 @@ final class Response {
         object["commit"] = buildCommit
         if !machine && type == "result" {
             if let rows = data["items"] as? [Object] {
-                if command == "write" { printPlan(data) }
+                if command == "write" {
+                    printPlan(data)
+                    for k in ["planned_conversions","file_bytes","converted","capacity_phase","required_bytes","total_bytes","total_remaining_bytes","available_bytes","shortfall_bytes","media_state","prepared_id"] {
+                        if let value = data[k] { report("\(k)  \(value)") }
+                    }
+                    if data["media_state"] as? String == "erased" && data["written"] as? Int == 0 { report("Erasure completed. Nothing written. Choose another folder and retry.") }
+                }
                 for row in rows {
                     print(["ordinal","title","action","operation","reason","relative_path"].compactMap {
                         row[$0].map { clean(String(describing:$0)) }

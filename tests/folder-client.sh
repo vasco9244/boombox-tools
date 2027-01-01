@@ -7,6 +7,7 @@ shift 3
 [[ $b == /* && $log == /* && ! -e $log && -n ${BOOMBOX_FIXTURE:-} ]]
 "$b" --capabilities | jq -e '.fixtures and .internal and .version=="1.9.1-dev"' >/dev/null
 mkdir "$log"
+if [[ -n ${BB_AT_VALIDATE:-} ]];then export BB_TEST_VALIDATED_INPUT="$log/continue";fi
 mkfifo "$log/in" "$log/out"
 "$b" write "$@" --events --approval-events <"$log/in" >"$log/out" 2>"$log/err" &
 pid=$!
@@ -15,6 +16,7 @@ exec 3>"$log/in"
 while IFS= read -r line; do
     printf '%s\n' "$line" >> "$log/events"
     case $line in
+      *'"stage":"validate"'*) if [[ -n ${BB_AT_VALIDATE:-} ]];then "$BB_AT_VALIDATE" "$log";touch "$log/continue";unset BB_AT_VALIDATE;fi;;
       *'"stage":"stage"'*) if [[ -n ${BB_AT_STAGE:-} ]];then "$BB_AT_STAGE" "$log";unset BB_AT_STAGE;fi;;
       *'"type":"approval"'*)
         answer=${answers%%,*}

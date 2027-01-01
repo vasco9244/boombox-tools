@@ -143,3 +143,5 @@ Choose **one row** for your device. Run the preview first. Check the displayed v
 
 Choose copy-only first in `boombox-config --new Player` or `--edit Player`. With `y`, bitrate, rate, depth and channel limits apply to all four formats. Only preserve or exclude multichannel audio. `--format mp3 --copy-only` still accepts compatible MP3, AAC, ALAC and FLAC. With `n`, select format, additional passthrough formats and applicable encoder options. Review before saving. Invalid names such as `--Player` stop loading. Back up and repair the file, including the default name.
 [Evaluation GUI translation guide](TRANSLATING.md)
+
+For 1.9.1-dev internal tests see the [evaluation write workflow](evaluation/README.md).

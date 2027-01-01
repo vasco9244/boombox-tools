@@ -200,7 +200,10 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
         return
     }
     let selection:Selection
-    if let resume = a["resume"] {
+    if let ready = a["prepared"], names.isEmpty, a["selection"] == nil, a["album"] == nil, a["album-id"] == nil, a["playlist"] == nil, a["playlist-id"] == nil {
+        guard a["items"] == nil else { throw invalid("Cannot change prepared positions.") }
+        selection = try Selection.load(PreparedWrite.load(ready).selection,library:Library())
+    } else if let resume = a["resume"] {
         guard UUID(uuidString:resume) != nil,names.isEmpty,a.values.keys.allSatisfy({ ["--format","--events","--approval-events","--resume","--dry-run"].contains($0) }),
               let bytes = try readPersonalFile(jobs.appendingPathComponent(resume+".json")),
               let job = try? jsonObject(bytes), job["command"] as? String == "prepare",
@@ -231,7 +234,7 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
     let sample = a["test"] == nil ? nil : prep.seconds
     if !writing && !prep.pending.isEmpty {
         try settings.checkDrive("work_dir")
-        try capacityBudget(settings:settings,recording:sample ?? prep.seconds,stage:0,output:nil)
+        try capacityBudget(settings:settings,recording:sample ?? prep.seconds,stage:0)
     }
     if a.dry { return }
     if !prep.pending.isEmpty {
@@ -246,7 +249,6 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             guard OrphanPlan.readTerminalLine(from:0) == "yes" else { throw Failure(message:"Cancelled.",exitCode:130) }
         }
     }
-    try output?.root.check()
     let lock = try activityLock()
     defer { lock.release() }
     try MusicImport.withLock(stateDir) {
@@ -259,9 +261,9 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
         if let output {
             job["profile"] = output.name
             job["seed"] = response.payload["seed"]
-            job["folder"] = output.root.url.path
+            job["prepared_id"] = output.prior?.id
         }
-        if sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
+        if !writing && sample == nil && a["rerecord"] == nil { try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json")) }
         if !prep.pending.isEmpty {
             let startCount = prep.pending.count
             try settings.checkDrive("work_dir")
@@ -274,7 +276,6 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
                 try settings.checkDrive("work_dir")
                 try settings.checkDrive("recording_cache_dir")
                 try selection.recheck()
-                try output?.root.check()
                 let take = try capture(row,settings:settings,sample:sample)
                 response.progress("record",index+1,startCount,row:row.data)
                 if sample != nil { response.payload["sample"] = take.path; return }
@@ -286,7 +287,17 @@ func operate(_ a:Arguments,_ settings:Settings) throws {
             response.payload["recorded"] = startCount
         }
         try prep.verify(settings)
-        try output?.run(prep,preview:false)
+        if let output {
+            func saveJob() throws {
+                job["folder"] = response.payload["destination"]
+                job["prepared_id"] = response.payload["prepared_id"]
+                job["phase"] = response.payload["phase"]
+                try privateFile(encoded(job),jobs.appendingPathComponent(runID+".json"))
+            }
+            do { try output.run(prep,preview:false) }
+            catch { try saveJob(); throw error }
+            try saveJob()
+        }
         try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".result.json"))
     }
 }

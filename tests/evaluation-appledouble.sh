@@ -37,7 +37,7 @@ ln -s "$PWD/outside" out/._link.txt
 metadata >out/regular.dat
 shasum -a 256 out/{keep.pdf,._*,regular.dat} out/old/{tone.mp3,._tone.mp3} outside music/a.mp3 >initial.sha
 plan >before
-jq -e '.choice_required and (.empty|keys)==["allowed","conversions","new","reason"] and (has("paths_to_remove") or has("managed")|not)' before
+jq -e '.choice_required and (.empty|keys)==["allocated_audio_bytes","allowed","conversions","existing","new","overhead_bytes","reason","required_bytes","shortfall_bytes","total_bytes","total_remaining_bytes"] and (has("paths_to_remove") or has("managed")|not)' before
 rc=0
 write cancel cancelled || rc=$?
 test "$rc" = 130

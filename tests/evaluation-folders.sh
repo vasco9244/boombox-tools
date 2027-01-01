@@ -187,7 +187,7 @@ check recording '.recorded==2 and .verified==12 and .new_recording_count==0'
 jq -se '([.[]|select(.type=="recorded")]|length)==2 and [.[]|select(.type=="approval")|.kind]==["record"]' recording/events
 verify recording
 plan Record --output "$PWD/takes" > reuse
-jq -e '.recording_duration_seconds==0 and .add.conversions==0 and .empty.conversions==12' reuse
+jq -e '.recording_duration_seconds==0 and .planned_conversions==12 and .add.conversions==12 and .empty.conversions==12' reuse
 live rewrite empty Record --output "$PWD/takes"
 check rewrite '.new==12 and .new_recording_count==0 and .recorded==null'
 verify rewrite
@@ -199,13 +199,13 @@ printf PDF >out/notes/file.pdf
 mv out/Large/20[1-3]* staged/
 hash out >large.before
 plan Large >large.plan
-jq -e '.selected==203 and .add.new==3 and .add.existing==200 and .add.conversions==0 and .empty.conversions==1 and .choice_required and (.empty|has("music")|not) and .empty.new==203' large.plan
+jq -e '.selected==203 and .add.new==3 and .add.existing==200 and .planned_conversions==1 and .add.conversions==1 and .empty.conversions==1 and .choice_required and (.empty|has("music")|not) and .empty.new==203' large.plan
 fail live cancelled cancel Large
 check cancelled '.status=="cancelled"'
 hash out |cmp large.before -
 printf '%s\n' '#!/bin/bash' 'touch -t 202501021100 out/notes' > touch-parent
 chmod 700 touch-parent
-BB_AT_STAGE="$PWD/touch-parent" live plus add Large
+BB_AT_VALIDATE="$PWD/touch-parent" live plus add Large
 check plus '.new==3 and .existing==200 and .verified==203'
 verify plus
 shasum -a 256 -c large.before >kept

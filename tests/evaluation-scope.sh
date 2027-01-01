@@ -14,10 +14,10 @@ for kind in blank late only-pdf only-hidden finder apple damaged dotted nested r
   export out=$dest/$kind
   mkdir "$out"
   request=1 rc=0 expect=0 answer=empty
-  unset BB_AT_STAGE BB_TEST_POST_ERASE
+  unset BB_AT_VALIDATE BB_TEST_POST_ERASE
   case $kind in
     blank) request=0;;
-    late) request=0; export BB_AT_STAGE="$log/late-hook";;
+    late) request=0; export BB_AT_VALIDATE="$log/late-hook";;
     only-hidden) echo keep >"$out/.hidden";;
     finder) cat "$4" >"$out/.DS_Store";;
     apple) cat "$5" >"$out/._note";;

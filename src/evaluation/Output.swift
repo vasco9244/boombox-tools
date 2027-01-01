@@ -3,7 +3,8 @@ import Darwin
 
 private struct Delivery {
     let row:Occurrence, source:URL, parts:[String], hash:String, sourceStamp:String
-    let action:Conversion, evidence:URL, destination:URL, number:Int
+    let action:Conversion, number:Int
+    var evidence:URL!, destination:URL!
     var record:Object
     var existing:String?, staged:URL?
     func verifySource() throws {
@@ -29,27 +30,42 @@ private func ordered(_ selection:Selection,profile:Profile,seed:String) -> [Occu
 }
 
 final class Output {
-    let a:Arguments, settings:Settings, profile:Profile, name:String, root:OutputRoot
+    let a:Arguments, settings:Settings, profile:Profile, name:String
+    let prior:PreparedWrite?
     let seed:String
     var needsChoice = false
-    var chosen:String?
-    var approvedPlan = ""
     var expected = [Int:String]()
     init(_ args:Arguments,settings:Settings) throws {
         a = args; self.settings = settings
-        profile = try settings.profile(a["profile"])
-        name = a["profile"] ?? (settings.root["default_profile"] as? String ?? "")
-        seed = a["seed"] ?? runID
+        prior = try a["prepared"].map(PreparedWrite.load)
+        profile = try settings.profile(a["profile"] ?? prior?.profile)
+        name = a["profile"] ?? prior?.profile ?? (settings.root["default_profile"] as? String ?? "")
+        seed = a["seed"] ?? prior?.seed ?? runID
         guard a["seed"] == nil || (profile.order == "shuffle" && UUID(uuidString:seed) != nil) else { throw invalid("Supply the shuffle seed from your plan.") }
-        guard let folder = a["output"] ?? settings.root["output"] as? String else {
-            throw Failure(message:"Set a folder with boombox config output DIRECTORY or pass --output DIRECTORY.",code:"output.required")
+        guard a["discard"] == nil || (prior != nil && !a.dry && a["output"] == nil && a["plan-id"] == nil) else {
+            throw invalid("Use --discard only with --prepared ID.")
         }
-        root = try OutputRoot(URL(fileURLWithPath:folder,isDirectory:true).standardizedFileURL)
-        try root.protectStorage(settings)
-        try root.protectOriginals()
+        guard a["stage"] == nil || (prior == nil && a["output"] == nil) else { throw invalid("Use --stage without a destination or --prepared.") }
     }
 
-    private func choose(_ token:String) throws {
+    var candidate:String? { a["output"] ?? settings.root["output"] as? String }
+    var plannedToken = ""
+
+    private func destination() throws -> String {
+        if !response.machine, isatty(0)==1,isatty(1)==1 {
+            if let path = candidate { report("Candidate  "+clean(path)) }
+            report("Enter output folder, use for the candidate, or cancel:")
+            guard let line = OrphanPlan.readTerminalLine(from:0), !line.isEmpty, line != "cancel" else {
+                throw Failure(message:"Cancelled.",exitCode:130)
+            }
+            if line != "use" { return line }
+        }
+        guard let path = candidate else {
+            throw Failure(message:"Choose a directory with --prepared ID --output DIRECTORY.",code:"output.required")
+        }
+        return path
+    }
+    private func choose(_ token:String, root:OutputRoot) throws -> String {
         if let expected = a["plan-id"], expected != token {
             throw Failure(message:"Output or selection changed. Preview again.",code:"preview.changed")
         }
@@ -62,22 +78,21 @@ final class Output {
                 throw Failure(message:"Choose an action interactively.",code:"output.approval_required")
             }
             printPlan(response.payload)
-            report("The output folder is not empty. Erase everything inside, including later additions and changes?")
+            report("The output folder is not empty. Erase everything inside, including later additions and changes? Erased contents cannot be restored. Space may still be insufficient after erasure.")
             report("Type add to keep existing files, empty to erase everything and write, or cancel.")
             answer = OrphanPlan.readTerminalLine(from:0) ?? ""
         }
         guard ["add","empty"].contains(answer) else { throw Failure(message:"Cancelled.",exitCode:130) }
-        guard let option = response.payload[answer] as? Object, option["allowed"] as? Bool == true else {
-            throw Failure(message:"Requested action unavailable. Review the plan.",code:"output.blocked")
-        }
         try settings.unchanged()
         try root.check()
-        chosen = answer
-        approvedPlan = token
+        return answer
+
     }
     func run(_ prep:Preparation,preview:Bool) throws {
-        try root.check()
-        if preview { needsChoice = try !root.isEmpty() }
+        let stagingOnly = a["stage"] != nil
+        if prior != nil && !prep.pending.isEmpty { throw PreparedWrite.changed }
+        let initial = preview && prior == nil
+        let inspectCandidate = a.dry && !stagingOnly && prior == nil && candidate != nil
         try settings.checkDrive("work_dir")
         let flat = profile.order == "shuffle" || profile.layout == "flat"
         let rows = ordered(prep.selection,profile:profile,seed:seed)
@@ -86,10 +101,7 @@ final class Output {
         var numbers = [Int:Int](), owners = [String:Int](), paths = Set<String>()
         var planned = [Object](), deliveries = [Delivery]()
         var audio = [URL:(AudioSpec,String,String)]()
-        var failed = false, conflict = false
-        let volume = try OutputSpace(fd:root.fd)
-        var addEstimate = OutputBudget(volume), emptyEstimate = OutputBudget(volume)
-        var required:Int64 = 0
+        var failed = false
         let width = max(3,String(rows.count).count)
         for (i,row) in rows.enumerated() {
             try cancellation.check()
@@ -128,7 +140,6 @@ final class Output {
                 try parts.forEach(checkName)
                 let relative = parts.joined(separator:"/")
                 guard paths.insert(folded(relative)).inserted else { throw invalid("Destination collision.") }
-                let dest = root.url.appendingPathComponent(relative)
                 record["relative_path"] = relative
                 record["operation"] = action.copy ? "copy" : "convert"
                 record["format_reason"] = action.copy ? "supported" : "unsupported"
@@ -136,67 +147,14 @@ final class Output {
                 record["output_audio"] = input == nil ? ["codec":action.target.codec] : action.target.data
                 guard let input else {
                     record["state"] = "pending"
-                    if chosen != "empty", (try? realDirectory(dest.deletingLastPathComponent())) != nil, (try? entryInfo(dest)) != nil { record["pending_existing"] = true }
                     planned.append(record)
                     continue
                 }
-                guard !overlap(root.url,input) else { throw invalid("Cannot use source as output.") }
-                let receipt:Object = ["hash":hash,"key":row.key,"settings":profile.raw,"artist":settings.artist,
-                    "track":row.data,"number":number,"count":counts[row.group]!,"path":dest.path,"root":"\(root.device):\(root.inode)"]
-                let key = digest(try encoded(receipt))
-                let evidence = jobs.appendingPathComponent("check-\(key).json")
-                var existing:String?
                 record["constraints"] = action.reasons
                 record["input_sha256"] = hash
-                do {
-                    if chosen != "empty" {
-                        var dir = root.url
-                        for part in parts.dropLast() {
-                            dir.appendPathComponent(part)
-                            if let info = try entryInfo(dir) {
-                                guard info.st_mode & S_IFMT == S_IFDIR,info.st_dev == root.device,access(dir.path,W_OK|X_OK) == 0 else { throw invalid("Unsafe destination folder.") }
-                            }
-                        }
-                        if let info = try entryInfo(dest) {
-                            guard info.st_mode & S_IFMT == S_IFREG,info.st_dev == root.device else { throw invalid("Conflicting destination.") }
-                            let found = try fingerprint(dest)
-                            // Receipts and byte equality cannot prove the tags match Music.
-                            do {
-                                let actual = try found == hash ? spec : inspect(dest)
-                                try action.verifyTags(actual,row)
-                                record["output_audio"] = actual.data
-                            } catch { record["state"] = "conflict"; throw error }
-                            let exact = !playlist && action.copy && !row.track.needsTrim && found == hash
-                            let check = try readPersonalFile(evidence).map(jsonObject)
-                            guard exact || (check?["key"] as? String == key && check?["output"] as? String == found) else {
-                                record["state"] = "conflict"
-                                throw Failure(message:"Unverified existing output.",code:"output.conflict")
-                            }
-                            existing = found
-                        }
-                    }
-                } catch {
-                    try cancellation.check()
-                    conflict = true
-                    record["state"] = "conflict"
-                    record["reason"] = (error as? Failure)?.code ?? "output.conflict"
-                    record["conflict"] = error.localizedDescription
-                }
-                do {
-                    guard let size = try entryInfo(input)?.st_size else { throw invalid("Source unavailable.") }
-                    let seconds = row.bounds.valid ? row.bounds.duration : 0
-                    guard seconds < 1e8 else { throw invalid("Invalid duration.") }
-                    let estimate = action.copy ? size : Int64(seconds * Double(action.target.kbps > 0 ? action.target.kbps * 125 : action.target.rate * action.target.channels * 4))
-                    let reserve = try OutputSpace.sum(estimate,65536)
-                    try emptyEstimate.include(size:reserve,parts:parts)
-                    if existing == nil {
-                        try addEstimate.include(size:reserve,parts:parts)
-                        required = try OutputSpace.sum(required,reserve)
-                    }
-                }
-                record["state"] = record["state"] ?? (existing == nil ? "planned" : "existing")
+                record["state"] = "planned"
                 deliveries.append(Delivery(row:row,source:input,parts:parts,hash:hash,sourceStamp:stamp,action:action,
-                    evidence:evidence,destination:dest,number:number,record:record,existing:existing))
+                    number:number,record:record))
             } catch {
                 record["state"] = record["state"] ?? "unavailable"
                 record["reason"] = (error as? Failure)?.code ?? "conversion.failed"
@@ -206,76 +164,91 @@ final class Output {
             planned.append(record)
         }
         response.payload["items"] = planned
-        response.payload["mode"] = "folder"
-        response.payload["destination"] = root.url.path
-        response.payload["destination_device"] = String(root.device)
-        response.payload["destination_inode"] = String(root.inode)
         response.payload["profile"] = name
         response.payload["layout"] = profile.layout
         response.payload["order"] = profile.order
         if profile.order == "shuffle" { response.payload["seed"] = seed }
-        let retained = deliveries.filter { $0.existing != nil }.count
-        let pendingExisting = planned.contains { $0["pending_existing"] as? Bool == true }
-        let reencode = planned.filter { $0["operation"] as? String == "convert" }
-        let estimate = deliveries.count == rows.count
-        let addBytes = try addEstimate.total()
-        response.payload["estimated_bytes"] = json(estimate ? addBytes : nil)
-        response.payload["allocation_unit"] = volume.unit
-        let addReason = failed ? "output.blocked" : conflict ? "output.conflict" : addBytes > volume.free ? "capacity.insufficient" : ""
-        let emptyReason = failed ? "output.blocked" : needsChoice ? "" : "output.empty"
-        response.payload["estimated_empty_bytes"] = json(estimate ? try emptyEstimate.total() : nil)
-        let add:Object = ["allowed":addReason.isEmpty,"reason":addReason,
-            "new":json(pendingExisting || conflict ? nil : rows.count-retained),"existing":retained,
-            "conversions":json(pendingExisting || conflict ? nil : reencode.filter{$0["state"] as? String != "existing"}.count)]
-        let empty:Object = ["allowed":emptyReason.isEmpty,"reason":emptyReason,"new":rows.count,
-            "conversions":reencode.count]
-        response.payload["choice_required"] = needsChoice
-        response.payload["requested_destination"] = try root.confirmedRequest(a["output"] ?? root.url.path)
-        response.payload["add"] = add
-        response.payload["empty"] = empty
         var seen = Set<Int>(), samples = [String]()
         for (row,plan) in zip(rows,planned) {
             if let path = plan["relative_path"] as? String, flat ? samples.count < 3 : seen.insert(row.group).inserted { samples.append(path) }
         }
         response.payload["examples"] = samples
-        let identity:Object = ["settings":settings.root,"profile":name,"selection":prep.selection.id,
-            "folder":root.url.path,"device":Int(root.device),"inode":String(root.inode),
-            "volume":(try? root.url.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString) ?? "",
-            "items":planned.map { row in
-                row.filter { ["ordinal","relative_path","input_sha256","operation","action","input_audio","recording_id"].contains($0.key) }
-            }]
-        let token = preview ? try digest(encoded(identity)) : approvedPlan
-        response.payload["plan_id"] = token
-        if !a.dry {
-            response.payload["written"] = 0
-            response.payload["deleted"] = 0
-            response.payload["verified"] = 0
-            response.payload["unconfirmed"] = rows.count
-        }
+        let binding:Object = ["profile":name,"settings":profile.raw,"artist":settings.artist,
+            "storage":try settings.storageID(),"selection":prep.selection.id,"rows":rows.map(\.data),
+            "paths":planned.map { $0.filter { ["relative_path","input_sha256","action","recording_id"].contains($0.key) } }]
+        let key = try digest(encoded(binding))
+        response.payload["planned_conversions"] = planned.filter { $0["operation"] as? String == "convert" }.count
+        response.payload["candidate"] = json(candidate)
+        response.payload["phase"] = "preparation"
+        response.payload["plan_id"] = key
         guard !failed,!rows.isEmpty else { throw Failure(message:"Resolve all unavailable outputs.",code:"output.blocked") }
-        if preview {
-            try capacityBudget(settings:settings,recording:prep.seconds,stage:0,output:nil)
-            try root.check()
-            if !a.dry { try choose(token) }
-            return
+        if initial || prior != nil { plannedToken = key }
+        if initial {
+            try capacityBudget(settings:settings,recording:prep.seconds,stage:0)
+            if stagingOnly, let requested = a["plan-id"], requested != key { throw Failure(message:"Prepare again.",code:"preview.changed") }
+            if !inspectCandidate { return }
+            if a["output"] == nil, let path = candidate, !fm.fileExists(atPath:path) { return }
         }
-        guard let chosen, !approvedPlan.isEmpty else { throw invalid("Missing output decision.") }
-        let replacing = chosen == "empty"
-        response.payload["operation"] = chosen
-        if !replacing && conflict { throw Failure(message:"Existing output conflicts with this write.",code:"output.conflict") }
-        try capacityBudget(settings:settings,recording:0,stage:required,output:replacing ? nil : root.url)
-        guard deliveries.count == rows.count else { throw Failure(message:"Incomplete preparation.") }
-        try realDirectory(settings.work,create:settings.root["work_dir"] == nil)
-        let work = settings.work.appendingPathComponent(runID)
-        try MusicImport.privateDirectory(work)
-        let same = try entryInfo(work)?.st_dev == root.device
-        let staging = try OutputSpace.sum(required,same && !replacing ? addBytes : 0)
-        guard try capacity(work) >= staging else { throw Failure(message:"Insufficient staging space.",code:"capacity.insufficient") }
-        response.progress("stage",0,rows.count)
-        var budget = OutputBudget(volume)
+        if preview && !a.dry { return }
+        let work = settings.work.appendingPathComponent(prior?.job ?? runID)
+        if !inspectCandidate {
+            guard deliveries.count == rows.count else { throw PreparedWrite.changed }
+            try stage(&deliveries,work:work,key:key,counts:counts,selection:prep.selection.id)
+            for d in deliveries { try d.verifySource() }
+            try prep.verify(settings)
+            response.payload["items"] = deliveries.map(\.record)
+            response.payload["phase"] = "ready"
+            response.payload["mode"] = "preparation"
+            if a["discard"] != nil {
+                try removePreparedFiles(deliveries,work:work)
+                response.payload["phase"] = "discarded"
+                return
+            }
+            if !a.dry {
+                response.send("ready",response.payload)
+                if !response.machine {
+                    report("Prepared  \(rows.count) tracks / \(response.payload["total_duration_seconds"]!) seconds / \(response.payload["file_bytes"]!) bytes")
+                    report("Retry with write --prepared \(response.payload["prepared_id"]!) --output DIRECTORY")
+                }
+            }
+            if stagingOnly { return }
+        }
+        try planFolder(&deliveries,prep:prep,counts:counts,work:work,ready:!inspectCandidate)
+    }
+
+    private func stage(_ deliveries:inout [Delivery],work:URL,key:String,counts:[Int:Int],selection:String) throws {
+        if let prior {
+            guard prior.binding == key, prior.hashes.count == deliveries.count else { throw PreparedWrite.changed }
+            try realDirectory(work)
+        } else {
+            var scratch:Int64 = 0
+            for d in deliveries {
+                guard let size = try entryInfo(d.source)?.st_size else { throw PreparedWrite.changed }
+                scratch = try OutputSpace.sum(scratch,size)
+            }
+            try capacityBudget(settings:settings,recording:0,stage:scratch)
+            try realDirectory(settings.work,create:settings.root["work_dir"] == nil)
+            guard mkdir(work.path,0o700) == 0 else { throw Failure(message:"Cannot create staging folder.") }
+            response.progress("stage",0,deliveries.count)
+        }
+        var total:Int64 = 0, hashes = [String]()
+        var temporary = [URL]()
+        var committed = false
+        defer {
+            if prior == nil && !committed {
+                for url in temporary { _ = unlink(url.path) }
+                _ = rmdir(work.path)
+            }
+        }
         for i in deliveries.indices {
+            try cancellation.check()
             var d = deliveries[i]
-            if d.existing == nil {
+            let file = work.appendingPathComponent("output-\(i)."+d.action.target.ext)
+            let actual:AudioSpec
+            if let prior {
+                guard try fingerprint(file) == prior.hashes[i] else { throw PreparedWrite.changed }
+                actual = try inspect(file)
+            } else {
                 let input = work.appendingPathComponent("input-\(i)."+d.source.pathExtension)
                 // Stage only the data fork. Copying xattrs may implicitly open
                 // an unrelated sidecar on exFAT and even fail before rendering.
@@ -283,58 +256,217 @@ final class Output {
                     copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW)) == 0 else {
                     throw Failure(message:"Cannot stage the source audio.")
                 }
+                temporary.append(input)
                 guard try fingerprint(input) == d.hash else { throw Failure(message:"Input changed.") }
-                let file = work.appendingPathComponent("output-\(i)."+d.action.target.ext)
-                let actual = try d.action.render(input:input,to:file,row:d.row,profile:profile,artist:settings.artist,
+                temporary.append(file)
+                actual = try d.action.render(input:input,to:file,row:d.row,profile:profile,artist:settings.artist,
                     playlistOrdinal:d.number,total:counts[d.row.group]!,recorded:d.record["action"] as? String == "reuse")
                 try fm.removeItem(at:input)
-                d.staged = file
-                d.record["output_audio"] = actual.data
-                d.record["sha256"] = try fingerprint(file)
-                guard let size = try entryInfo(file)?.st_size,size > 0 else { throw invalid("Invalid staged output.") }
-                try budget.include(size:size,parts:d.parts)
-            } else { d.record["sha256"] = d.existing }
+            }
+            guard let info = try entryInfo(file),info.st_size > 0,info.st_mode & S_IFMT == S_IFREG else { throw PreparedWrite.changed }
+            let hash = try fingerprint(file)
+            if let prior, prior.hashes[i] != hash { throw PreparedWrite.changed }
+            hashes.append(hash)
+            total = try OutputSpace.sum(total,info.st_size)
+            d.staged = file
+            d.record["output_audio"] = actual.data
+            d.record["sha256"] = hash
+            d.record["prepared_sha256"] = hash
+            d.record["bytes"] = info.st_size
             deliveries[i] = d
-            response.progress("stage",i+1,rows.count,row:d.record)
+            if prior == nil { response.progress("stage",i+1,deliveries.count,row:d.record) }
         }
-        response.payload["items"] = deliveries.map(\.record)
+        let id:String
+        if let prior { id = prior.id }
+        else {
+            let data = try encoded(["commit":buildCommit,"job":runID,"selection":selection,"profile":name,"seed":seed,"binding":key,"hashes":hashes] as Object)
+            id = digest(data)
+            try privateFile(data,jobs.appendingPathComponent("ready-"+id+".json"))
+        }
+        committed = true
+        response.payload["file_bytes"] = total
+        response.payload["prepared_id"] = id
+        response.payload["prepared_reused"] = prior != nil
+        response.payload["converted"] = prior == nil ? deliveries.filter { !$0.action.copy }.count : 0
+    }
+
+    private func planFolder(_ deliveries:inout [Delivery],prep:Preparation,counts:[Int:Int],work:URL,ready:Bool) throws {
+        let path = try a.dry ? (candidate ?? "") : destination()
+        guard !path.isEmpty else { throw invalid("Choose an output directory.") }
+        let root = try OutputRoot(URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL)
+        try root.protectStorage(settings)
+        try root.protectOriginals()
+        needsChoice = try !root.isEmpty()
+        let rows = prep.selection.rows
+        response.payload["mode"] = "folder"
+        response.payload["phase"] = "destination"
+        response.payload["destination"] = root.url.path
+        response.payload["destination_device"] = String(root.device)
+        response.payload["destination_inode"] = String(root.inode)
+        response.payload["requested_destination"] = try root.confirmedRequest(path)
+        response.payload["choice_required"] = needsChoice
+        if !a.dry {
+            for field in ["written","verified","deleted"] { response.payload[field] = 0 }
+            response.payload["unconfirmed"] = rows.count
+        }
+        let identity:Object = ["plan":plannedToken,"prepared":json(prior?.id),
+            "folder":root.url.path.precomposedStringWithCanonicalMapping,"device":Int(root.device),"inode":String(root.inode),
+            "volume":(try? root.url.resourceValues(forKeys:[.volumeUUIDStringKey]).volumeUUIDString) ?? ""]
+        let token = try digest(encoded(identity))
+        response.payload["plan_id"] = token
+        var planned = response.payload["items"] as! [Object]
+        var conflict = false
+        response.payload["capacity_phase"] = "allocation"
+        let volume = try OutputSpace(fd:root.fd)
+        var addition = OutputBudget(volume), replacement = OutputBudget(volume)
+        for i in deliveries.indices {
+            var d = deliveries[i]
+            let row = d.row, parts = d.parts, input = d.source, hash = d.hash, action = d.action
+            let dest = root.url.appendingPathComponent(parts.joined(separator:"/"))
+            let playlist = row.collection.kind == .playlist, number = d.number
+            var record = d.record
+            guard !overlap(root.url,input) else { throw invalid("Cannot use source as output.") }
+            let receipt:Object = ["hash":hash,"key":row.key,"settings":profile.raw,"artist":settings.artist,
+                "track":row.data,"number":number,"count":counts[row.group]!,"path":dest.path,"root":"\(root.device):\(root.inode)"]
+            let key = digest(try encoded(receipt))
+            let evidence = jobs.appendingPathComponent("check-\(key).json")
+            var existing:String?
+            record["constraints"] = action.reasons
+            record["input_sha256"] = hash
+            do {
+                var dir = root.url
+                for part in parts.dropLast() {
+                    dir.appendPathComponent(part)
+                    if let info = try entryInfo(dir) {
+                        guard info.st_mode & S_IFMT == S_IFDIR,info.st_dev == root.device,access(dir.path,W_OK|X_OK) == 0 else { throw invalid("Unsafe destination folder.") }
+                    }
+                }
+                if let info = try entryInfo(dest) {
+                    guard info.st_mode & S_IFMT == S_IFREG,info.st_dev == root.device else { throw invalid("Conflicting destination.") }
+                    let found = try fingerprint(dest)
+                    // Receipts and byte equality cannot prove the tags match Music.
+                    do {
+                        let actual = try inspect(dest)
+                        try action.verifyTags(actual,row)
+                        record["output_audio"] = actual.data
+                    } catch { record["state"] = "conflict"; throw error }
+                    let exact = !playlist && action.copy && !row.track.needsTrim && found == hash
+                    let check = try readPersonalFile(evidence).map(jsonObject)
+                    guard exact || (check?["key"] as? String == key && check?["output"] as? String == found) else {
+                        record["state"] = "conflict"
+                        throw Failure(message:"Unverified existing output.",code:"output.conflict")
+                    }
+                    existing = found
+                }
+            } catch {
+                try cancellation.check()
+                conflict = true
+                record["state"] = "conflict"
+                record["reason"] = (error as? Failure)?.code ?? "output.conflict"
+                record["conflict"] = error.localizedDescription
+            }
+            d.existing = existing
+            d.destination = dest
+            d.evidence = evidence
+            if existing != nil { record["state"] = "existing" }
+            d.record = record
+            deliveries[i] = d
+            planned[record["write_ordinal"] as! Int - 1] = record
+            if let bytes = record["bytes"] as? Int64 {
+                try replacement.include(size:bytes,parts:parts)
+                if existing == nil { try addition.include(size:bytes,parts:parts) }
+            }
+        }
+        response.payload["items"] = planned
+        response.payload["allocation_unit"] = volume.unit
+        let retained = deliveries.filter { $0.existing != nil }.count
+        func option(_ budget:OutputBudget,erase:Bool) throws -> Object {
+            let need = try budget.total()
+            let available = erase ? volume.total : volume.free
+            var reason = erase ? (needsChoice ? "" : "output.empty") : (conflict ? "output.conflict":"")
+            if ready && reason.isEmpty {
+                reason = available.map { $0 >= need ? "" : "capacity.insufficient" } ?? "capacity.unknown"
+            }
+            var data:Object = ["allowed":reason.isEmpty,"reason":reason,"new":json(!erase && conflict ? nil:rows.count-(erase ? 0:retained)),
+                "existing":erase ? 0:retained,"conversions":ready ? 0:response.payload["planned_conversions"]!,
+                "required_bytes":json(ready ? need:nil),"allocated_audio_bytes":json(ready ? budget.audio:nil),
+                "overhead_bytes":json(ready ? budget.overhead:nil),"shortfall_bytes":json(ready ? available.map{max(0,need-$0)}:nil)]
+            if erase {
+                data["total_bytes"] = json(volume.total)
+                data["total_remaining_bytes"] = json(ready ? volume.total.map{$0-need}:nil)
+            } else { data["available_bytes"] = json(volume.free) }
+            return data
+        }
+        response.payload["add"] = try option(addition,erase:false)
+        response.payload["empty"] = try option(replacement,erase:true)
+        if a.dry { return }
+        try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".plan.json"))
+        let chosen = try choose(token,root:root)
+        let replacing = chosen == "empty"
+        response.payload["operation"] = chosen
+        if !replacing && conflict { throw Failure(message:"Existing output conflicts with this write.",code:"output.conflict") }
+        let budget = replacing ? replacement:addition
         let bytes = try budget.total()
         response.payload["allocated_audio_bytes"] = budget.audio
+        response.payload["overhead_bytes"] = budget.overhead
         response.payload["required_bytes"] = bytes
         try prep.verify(settings)
-        try privateFile(encoded(response.payload),jobs.appendingPathComponent(runID+".plan.json"))
+        response.progress("validate",0,rows.count)
+        #if EVALUATION_FIXTURES
+        // Deterministic rendezvous for changes after consent and before revalidation.
+        if let marker = environment["BB_TEST_VALIDATED_INPUT"] {
+            let deadline = now()+15
+            while !fm.fileExists(atPath:marker) {
+                try cancellation.check()
+                guard now() < deadline else { throw invalid("Fixture timed out.") }
+                usleep(10000)
+            }
+        }
+        #endif
         for d in deliveries {
             try d.verifySource()
-            if let file = d.staged {
-                guard try fingerprint(file) == d.record["sha256"] as? String else { throw Failure(message:"Staged file changed.") }
-            } else { guard try fingerprint(d.destination) == d.existing else { throw Failure(message:"Existing file changed.") } }
+            guard let file = d.staged, try fingerprint(file) == d.record["sha256"] as? String else { throw PreparedWrite.changed }
+            if !replacing, let existing = d.existing {
+                let dir = try root.directory(Array(d.parts.dropLast()),create:false)
+                defer { close(dir) }
+                guard try fingerprint(d.destination,parent:dir) == existing else { throw Failure(message:"Existing file changed.",code:"output.changed") }
+            }
         }
         try root.protectOriginals()
         try settings.unchanged()
         try settings.checkDrive("work_dir")
         try root.check()
         try cancellation.check()
-        defer { response.payload["items"] = deliveries.map(\.record) }
-        _ = try root.confirmedRequest(a["output"] ?? root.url.path)
-        let live = try OutputSpace(fd:root.fd)
-        guard volume.unit == live.unit, volume.filesystem == live.filesystem else { throw OutputSpace.unknown }
-        if !replacing { try live.check(fd:root.fd,required:bytes) }
-        else {
-            try root.clear(required:bytes,space:live)
+        _ = try root.confirmedRequest(path)
+        let entered = response.payload[chosen] as! Object
+        if let reason = entered["reason"] as? String, !reason.isEmpty {
+            response.payload["capacity_phase"] = replacing ? "before_erase":"before_write"
+            for k in ["available_bytes","total_bytes","shortfall_bytes","total_remaining_bytes"] { response.payload[k] = entered[k] }
+            if reason == "capacity.unknown" { throw OutputSpace.unknown }
+            throw Failure(message:"Insufficient capacity. Choose another folder.",code:reason)
+        }
+        if replacing {
+            try root.clear(required:bytes,space:volume)
             #if EVALUATION_FIXTURES
             if environment["BB_TEST_POST_ERASE"] == "1" {
                 try privateFile(Data("regenerated".utf8),root.url.appendingPathComponent(".DS_Store"))
             }
             #endif
+            for i in deliveries.indices { deliveries[i].existing = nil }
         }
+        try root.check()
+        try volume.check(fd:root.fd,required:bytes,phase:replacing ? "after_erase":"before_write")
+        defer { response.payload["items"] = deliveries.map(\.record) }
         response.progress("verified",0,rows.count)
         var added = 0
         for i in deliveries.indices {
             try cancellation.check()
             var d = deliveries[i]
-            let hash = d.record["sha256"] as! String
+            let hash = d.existing ?? (d.record["sha256"] as! String)
+            d.record["sha256"] = hash
+            if d.existing == nil { d.record["state"] = "planned" }
             deliveries[i].record["state"] = "unconfirmed"
-            if let staged = d.staged {
+            if d.existing == nil, let staged = d.staged {
                 try root.publish(staged,parts:d.parts,hash:hash,row:d.record)
                 added += 1
                 response.payload["written"] = added
@@ -386,9 +518,18 @@ final class Output {
         }
         response.payload["items"] = deliveries.map(\.record)
         if replacing { response.payload["media_state"] = "verified" }
+        try removePreparedFiles(deliveries,work:work)
+    }
+
+    private func removePreparedFiles(_ deliveries:[Delivery],work:URL) throws {
         try settings.checkDrive("work_dir")
+        try realDirectory(work)
+        let fd = open(work.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
+        guard fd >= 0 else { throw PreparedWrite.changed }
+        defer { close(fd) }
         for d in deliveries {
-            if let file = d.staged, try fingerprint(file) == d.record["sha256"] as? String { try fm.removeItem(at:file) }
+            guard let file = d.staged, try fingerprint(file,parent:fd) == d.record["prepared_sha256"] as? String,
+                  unlinkat(fd,file.lastPathComponent,0) == 0 else { throw PreparedWrite.changed }
         }
         guard rmdir(work.path) == 0 else { throw Failure(message:"Check remaining work files.") }
     }
@@ -396,7 +537,7 @@ final class Output {
 
 // Dry-run resolves the nearest existing ancestor without creating any folders.
 // Group concurrent reservations by device, including temporary PCM and the new take.
-func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) throws {
+func capacityBudget(settings:Settings,recording:Double,stage:Int64) throws {
     var paths = [dev_t:[String]]()
     var needs = [dev_t:Int64](), free = [dev_t:Int64]()
     func add(_ dir:URL,_ bytes:Int64) throws {
@@ -417,7 +558,6 @@ func capacityBudget(settings:Settings,recording:Double,stage:Int64,output:URL?) 
     let takes = Int64(recording.rounded(.up))*48000*2*4
     try add(settings.work,OutputSpace.sum(stage,takes*2))
     try add(settings.recordings,takes)
-    if let output { try add(output,stage) }
     for (dev,bytes) in needs where free[dev,default:0] < bytes {
         throw Failure(message:"Insufficient free space on shared storage.",code:"capacity.insufficient")
     }

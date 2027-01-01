@@ -83,9 +83,9 @@ for phase in waiting staging;do
     if [[ $dest == /Volumes/* && $kind == unreadable ]];then
       echo "$id unsupported on exFAT";continue
     fi
-    unset BB_TEST_INTERRUPT_ERASE BB_AT_STAGE BB_BEFORE_REPLY
+    unset BB_TEST_INTERRUPT_ERASE BB_AT_VALIDATE BB_BEFORE_REPLY
     if [[ $kind == interrupt ]];then export BB_TEST_INTERRUPT_ERASE=1;fi
-    if [[ $phase == waiting ]];then export BB_BEFORE_REPLY="$root/mutate";else export BB_AT_STAGE="$root/mutate";fi
+    if [[ $phase == waiting ]];then export BB_BEFORE_REPLY="$root/mutate";else export BB_AT_VALIDATE="$root/mutate";fi
     rc=0
     bash "$here/folder-client.sh" "$b" empty "$log" Mix --output "$out" || rc=$?
     test -s "$log/expected"; test -s "$log/result"

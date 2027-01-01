@@ -47,8 +47,17 @@ func privateFile(_ bytes:Data, _ url:URL) throws {
 let environment = ProcessInfo.processInfo.environment
 let home = URL(fileURLWithPath: environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory())
 let stateDir = personalURL.deletingLastPathComponent()
-let cacheDir = (environment["XDG_CACHE_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath:$0) : nil } ??
-    home.appendingPathComponent(".cache")).appendingPathComponent("boombox-tools")
+// SQLite NOFOLLOW rejects even Darwin's system /tmp alias. Translate only
+// this verified root. Leave all user-controlled components for link checks.
+let cacheDir:URL = {
+    let base = (environment["XDG_CACHE_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath:$0) : nil } ??
+    home.appendingPathComponent(".cache"))
+    if base.path.hasPrefix("/tmp/"), !base.pathComponents.contains(".."),
+       (try? fm.destinationOfSymbolicLink(atPath:"/tmp")) == "private/tmp" {
+        return URL(fileURLWithPath:"/private"+base.path,isDirectory:true).appendingPathComponent("boombox-tools")
+    }
+    return base.appendingPathComponent("boombox-tools")
+}()
 let jobs = stateDir.appendingPathComponent("jobs")
 func jsonObject(_ data:Data) throws -> Object { try MusicImport.object(JSONSerialization.jsonObject(with:data)) }
 func positiveInt(_ value:Any?) -> Int? {
@@ -336,7 +345,7 @@ struct Settings {
                     guard let bytes = try readPersonalFile(file),let st = try entryInfo(file) else { throw invalid("Unavailable job.") }
                     let job = try jsonObject(bytes)
                     let id = file.deletingPathExtension().lastPathComponent
-                    var item = job.filter { ["command","selection_id","folder","profile","volume","seed"].contains($0.key) }
+                    var item = job.filter { ["command","selection_id","prepared_id","phase","folder","profile","volume","seed"].contains($0.key) }
                     item["job_id"] = id
                     item["storage_matches"] = try job["settings"] as? String == storageID()
                     if item["command"] as? String == "write" {

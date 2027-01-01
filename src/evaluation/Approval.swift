@@ -46,6 +46,11 @@ func printPlan(_ plan:Object) {
     report("Output folder  \(clean(folder))")
     report("Profile  \(clean(plan["profile"] as? String ?? "")) / \(plan["layout"]!) / \(plan["order"]!)")
     report("Selection  \(plan["selected"]!) / new recordings \(plan["new_recording_count"]!) / seconds \(plan["recording_duration_seconds"]!)")
+    for option in [add,empty] {
+        for key in ["required_bytes","total_bytes","total_remaining_bytes","available_bytes","shortfall_bytes"] {
+            if let v = option[key], !(v is NSNull) { report("\(key)  \(v)") }
+        }
+    }
     report("Add  new \(add["new"]!), verified \(add["existing"]!), convert \(add["conversions"]!). Keep all existing files. \(add["reason"]!)")
     if plan["choice_required"] as? Bool == true {
         report("Empty and write  write \(empty["new"]!), convert \(empty["conversions"]!). \(empty["reason"]!)")

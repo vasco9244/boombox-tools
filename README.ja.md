@@ -267,3 +267,5 @@ Boombox Tools のコードとドキュメントは、[GNU General Public License
 
 `boombox-config --new Player` と `--edit Player` では最初に無変換のみかを選びます。`y` ではビットレート・周波数・深度の上限とチャンネルの条件が4形式すべてに適用されます。多チャンネルは維持または除外を選びます。`--format mp3 --copy-only` でも条件内のMP3・AAC・ALAC・FLACが対象です。`n` では出力形式、追加の無変換形式、該当するエンコード設定を選びます。保存前に条件を確認してください。`--Player` など無効な名前で停止したときは、設定を退避し既定名も含めて修正してください。
 [評価版GUIの翻訳ガイド](TRANSLATING.md)
+
+1.9.1-devの内部試験は[評価版の書き出し手順](evaluation/README.ja.md)を参照してください。

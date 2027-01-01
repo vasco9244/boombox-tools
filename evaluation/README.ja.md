@@ -33,9 +33,9 @@ CLIの設定領域のsettings.jsonを使います。機器未設定でも出力�
 
 [書き出し計画のJSON仕様](write-plan.schema.json) は `--dry-run --format json` とイベントで共通です。`--plan-id ID` で今回のプレビューと同じ出力先実体・選曲・設定に限定できます。IDは許可ではありません。`--events --approval-events` では、`choice_required` が真のときだけ `choice` に `add` または `empty`、録音時は別の `record` に `yes` を同じプロセスへ返します。各行は `run_id`・`request_id`・`kind`・`answer` を持つJSONです。拒否時は `cancel`。`deleted`・`deleted_paths` は実際の削除、`written`・`verified`・`unconfirmed` は曲の実績です。
 
-回帰試験は合成専用CLIと未作成の絶対パスで `bash tests/evaluation-erase.sh "$CLI" "$NEW_DIR"` を実行します。新規の仮想exFATで試す場合はその中の未作成サブフォルダを第3引数に追加し、ログはMacに保管します。回答前と準備中の更新日時を保った変更、新計画、中断、無変更の対照を確認します。
+回帰試験は合成専用CLIと未作成の絶対パスで `bash tests/evaluation-erase.sh "$CLI" "$NEW_DIR"` を実行します。新規の仮想exFATで試す場合はその中の未作成サブフォルダを第3引数に追加し、ログはMacに保管します。回答前と回答後の更新日時を保った変更、新計画、中断、無変更の対照を確認します。
 
-通常と新規仮想exFATで `bash tests/evaluation-erase.sh "$CLI" "$LOG" "$DEST"` を実行し、回答前・準備中の変更は継続、出力先の交換は拒否、中断時は実績を確認します。
+通常と新規仮想exFATで `bash tests/evaluation-erase.sh "$CLI" "$LOG" "$DEST"` を実行し、回答前・回答後の変更は継続、出力先の交換は拒否、中断時は実績を確認します。
 
 `bash tests/evaluation-appledouble.sh "$CLI" "$NEW_DIR"` で追加・取消と一括消去を比較します。合成Mixを含む隔離環境で `bash tests/evaluation-scope.sh "$CLI" "$LOG" "$DEST" "$FINDER_SAMPLE" "$SIDECAR"` を実行し、空・非空、EOF、消去後の再生成、兄弟ファイルの保持を確認します。各試験に新規の絶対パスを使ってください。
 
@@ -45,10 +45,14 @@ CLIの設定領域のsettings.jsonを使います。機器未設定でも出力�
 
 ### 容量と最終照合
 
-プレビューの追加・全入替の容量は概算です。全曲準備後に出力先の割当単位で新規ファイルを個別に切り上げ、フォルダと補助ファイルの余裕を加えます。全入替では exFAT・FAT の回収を見込める通常ファイル分だけ加算します。共有ブロックやスナップショットのある APFS、ネットワーク先では回収を見込まず、空きを多めに要する場合があります。算定不能・不足なら消去前に停止します。空きを増やすか別フォルダで再計画してください。実行中に別アプリが消費する容量の予約はできません。
+機器設定の確定後、まず録音と変換を済ませます。対話実行では全曲数・総演奏時間・実バイト数を確認してから、候補を使う場合は `use`、変更する場合はフォルダのパス、中止は `cancel` と入力します。既定先が未接続でも準備できます。
+
+`write Mix --stage --dry-run` は読み取り専用です。`write Mix --stage` で準備だけを行い、`ready` イベントまたは結果の `prepared_id` を使って `write --prepared ID --output DIRECTORY --dry-run` で出力先を確認します。末尾の `--dry-run` を外すと書き出しに進みます。録音・変換済みのファイルは容量不足でも保持されます。再試行には同じIDと新しいフォルダを指定してください。新しい計画と承認が必要です。照合完了で作業用コピーを片付けます。不要な準備一式は同じ設定で `write --prepared ID --discard` を使います。改変や不一致があれば停止します。
+
+`file_bytes` は出力先選択前の合計です。出力先確定後はファイルごとに割当単位で切り上げ、フォルダ・補助ファイルの余裕を加えます。追加は新規分のみで全件再利用なら0 Bです。全入替の消去前は総容量から全曲の必要量を引き、負なら消去しません。**消去後に実測した空きが不足または不明なら書き込みは0件で停止します。消去済みの内容は戻りません。** `capacity_phase` の before_erase は総容量、after_erase と before_write は実測空きとの比較です。0 Bと不明は別です。
 
 照合済みは書き込み後の最終再読込に合格した曲数です。不一致・消失時は未確認の曲と履歴を調べ、既存ファイルを保護してから再試行してください。
 
-合成専用CLIと新規領域で `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE`、隔離した Mix と Record の環境で `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` と `tests/evaluation-readback.sh CLI ROOT` を Bash で実行します。4 KiB と32 KiBで実割当と照合し、仮想媒体でのみ空きを制限して既存内容の保持を確認します。
+合成専用CLIと新規領域で `tests/evaluation-reserved.sh CLI ROOT FINDER_SAMPLE`、隔離した Mix と Record の環境で `tests/evaluation-capacity.sh CLI LOG OUTPUT UNIT_BYTES` と `tests/evaluation-readback.sh CLI ROOT` を Bash で実行します。4 KiB と32 KiBで実割当と照合し、仮想媒体でのみ空きを制限して消去実績と照合します。合成Mixで tests/evaluation-ready.sh CLI LOG NEW_DIRECTORY も実行してください。
 
 一時指定と既定の保存先は、濁点を含む名前でも同じフォルダに対して同じ計画を返します。GUIは選択時のUTF-8表記もCLIに渡します。CLIはその表記が引数と同じフォルダ実体を指すことを確認し、計画IDと実行時の再確認で交換を拒否します。合成版で `tests/evaluation-target.swift` を `gui/Companion.swift` と一緒にコンパイルし、Mix と Player を設定した環境でCLIの絶対パスと新しい試験フォルダ名を渡します。
