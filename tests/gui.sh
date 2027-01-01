@@ -105,7 +105,7 @@ for n in 0 1; do
 done
 jq -se '.[-1].recording_duration_seconds==180' recPlan.ndjson
 jq -se '.[-1].recording_duration_seconds==0' reuse.ndjson
-jq -se '.[-1].recorded==1' again.ndjson
+jq -se 'all(.type!="approval" and .type!="recorded") and (.[-1]|.status=="ok" and .new_recording_count==0 and .reuse_count==1 and .items[0].action=="reuse")' again.ndjson
 jq -se '([.[]|select(.type=="approval")|.kind]==["record"]) and ([.[].run_id]|unique|length)==1 and .[-1].status=="cancelled" and .[-1].media_state==null and all(.[];.destination==null) and (.[-1].deleted//0)==0 and (.[-1].written//0)==0' record-only.ndjson
 jq -se '.[-1].audio.codec=="alac"' info.ndjson
 mkdir standalone
